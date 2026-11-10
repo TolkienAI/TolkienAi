@@ -1,0 +1,4 @@
+#!/bin/sh
+# TolkienAI launcher. Runs the package from this repo with the system Python.
+REPO="$(dirname "$(dirname "$(readlink -f "$0")")")"
+PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 -m tolkienai "$@"

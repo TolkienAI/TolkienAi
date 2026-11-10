@@ -1,0 +1,60 @@
+"""Where things live.
+
+Code lives in the repo. Secrets, sign-ins and the owner's data live in
+~/.tolkienai, outside the code, so a future public copy of the repo never
+carries the owner's life inside it. Logs go to the repo's logs/ folder.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_FILE = REPO_ROOT / "config.default.json"
+LOG_DIR = REPO_ROOT / "logs"
+LOG_FILE = LOG_DIR / "tolkienai.log"
+
+
+def home_dir() -> Path:
+    """The private data folder. TOLKIENAI_HOME overrides it (used by tests)."""
+    override = os.environ.get("TOLKIENAI_HOME")
+    return Path(override) if override else Path.home() / ".tolkienai"
+
+
+def secrets_file() -> Path:
+    return home_dir() / "secrets.env"
+
+
+def user_config_file() -> Path:
+    return home_dir() / "config.json"
+
+
+def state_dir() -> Path:
+    return home_dir() / "state"
+
+
+def usage_file() -> Path:
+    return state_dir() / "usage.json"
+
+
+def sessions_dir() -> Path:
+    return state_dir() / "sessions"
+
+
+def codex_home() -> Path:
+    """TolkienAI's own Codex CLI sign-in store — separate from any other app's."""
+    return home_dir() / "codex-home"
+
+
+def codex_tools_dir() -> Path:
+    return home_dir() / "tools" / "codex"
+
+
+def ensure_private_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        path.chmod(0o700)
+    except OSError:
+        pass
+    return path

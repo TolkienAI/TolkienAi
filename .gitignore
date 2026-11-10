@@ -1,0 +1,8 @@
+# Runtime output — preserved on disk, never committed
+logs/*
+!logs/.gitkeep
+__pycache__/
+*.pyc
+# Secrets and owner data live in ~/.tolkienai, outside the repo. Belt and braces:
+*.env
+auth.json

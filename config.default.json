@@ -1,0 +1,63 @@
+{
+  "owner": {"name": "Errin Tolkien"},
+  "agent": {
+    "default_brain": "gemini",
+    "max_history_messages": 40
+  },
+  "brains": {
+    "gemini": {
+      "enabled": true,
+      "kind": "standard",
+      "label": "Gemini (free API tier)",
+      "model": "gemini-flash-latest",
+      "fallback_models": ["gemini-3.5-flash", "gemini-flash-lite-latest"],
+      "api_base": "https://generativelanguage.googleapis.com/v1beta",
+      "timeout_s": 30,
+      "pricing": {"input_per_mtok_usd": 0.0, "output_per_mtok_usd": 0.0}
+    },
+    "chatgpt": {
+      "enabled": true,
+      "kind": "standard",
+      "label": "ChatGPT (existing subscription, official Codex CLI sign-in)",
+      "route": "codex-cli",
+      "model": "",
+      "codex_bin": "",
+      "timeout_s": 300,
+      "pricing": {"input_per_mtok_usd": 0.0, "output_per_mtok_usd": 0.0}
+    }
+  },
+  "abliterated_warning": {
+    "full_text": "Abliterated brain selected. NOT for long runs — metered / heavy context can burn NanoGPT balance fast (one MausBot turn used 1.28M input tokens), local runs are slow. Short jobs only.",
+    "short_text": "Reminder: abliterated brain still active. Short jobs only — switch back to ChatGPT / Gemini?",
+    "remind_after_minutes": 15,
+    "remind_after_turns": 10,
+    "remind_after_tokens": 100000,
+    "switch_back_options": ["chatgpt", "gemini"]
+  },
+  "policy": {
+    "command_policy": "STRICT",
+    "allowlist_doc": "docs/ALLOWLIST-APPROVED.md",
+    "command_execution_enabled": false,
+    "unknown_forms": "approval_required",
+    "command_approval_timeout_s": 600,
+    "capability_consent_timeout_s": 120,
+    "sandbox": {"required": true, "host_fallback": false, "timeout_s": 30, "max_output_bytes_per_stream": 1048576, "outbound_network": false}
+  },
+  "doors": {
+    "test_chat": {"enabled": true, "domain": "private"},
+    "telegram": {"enabled": false, "domain": "private"},
+    "web": {"enabled": false, "domain": "private"},
+    "watch": {"enabled": false, "domain": "private"},
+    "public_tryit": {"enabled": false, "domain": "public"}
+  },
+  "nodes": {
+    "paired": [],
+    "pairing_requires_owner_approval": true,
+    "capabilities_default": "deny"
+  },
+  "service": {
+    "bind": "127.0.0.1",
+    "port": 8787,
+    "heartbeat_s": 900
+  }
+}

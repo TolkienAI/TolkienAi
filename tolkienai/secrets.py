@@ -1,0 +1,72 @@
+"""Secrets loader.
+
+Reads KEY=VALUE lines from ~/.tolkienai/secrets.env. Values are never logged,
+printed or put in an exception message; `redact()` scrubs them from any text.
+"""
+
+from __future__ import annotations
+
+import stat
+from pathlib import Path
+
+from . import paths
+
+
+class SecretsError(Exception):
+    pass
+
+
+class Secrets:
+    def __init__(self, path: Path | None = None):
+        self.path = Path(path) if path else paths.secrets_file()
+        self._values: dict[str, str] = {}
+        self.loaded = False
+        self.problem: str | None = None
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            self.problem = "secrets file not found"
+            return
+        if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            # Fail closed: a secrets file other users can read is not a secrets file.
+            self.problem = "secrets file is readable by other users (want mode 600)"
+            return
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except OSError as exc:
+            self.problem = f"secrets file unreadable ({exc.__class__.__name__})"
+            return
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].lstrip()
+            key, value = line.split("=", 1)
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            if key.strip() and value:
+                self._values[key.strip()] = value
+        self.loaded = True
+
+    def get(self, name: str) -> str | None:
+        return self._values.get(name)
+
+    def has(self, name: str) -> bool:
+        return name in self._values
+
+    def names(self) -> list[str]:
+        return sorted(self._values)
+
+    def redact(self, text: str) -> str:
+        for value in self._values.values():
+            if len(value) >= 6 and value in text:
+                text = text.replace(value, "[REDACTED]")
+        return text
+
+    def __repr__(self) -> str:  # never show values
+        return f"Secrets(path={str(self.path)!r}, names={self.names()!r})"
