@@ -80,3 +80,21 @@ def audit_file() -> Path:
 
 def approvals_file() -> Path:
     return state_dir() / "approvals.json"
+
+
+# --- Slice B: builder-driver ----------------------------------------------
+
+BUILD_ROOT = REPO_ROOT / ".build"          # staging copies live here (git-ignored)
+JAIL_HELPER = REPO_ROOT / "tolkienai" / "builder" / "jail_exec.py"
+BUILDER_HOOK = REPO_ROOT / "tolkienai" / "builder" / "tool_hook.py"
+BUILDER_RULES = REPO_ROOT / "docs" / "BUILDER-STANDING-RULES.md"
+
+
+def builds_dir() -> Path:
+    """One JSON file per build job, beside the token counter."""
+    return state_dir() / "builds"
+
+
+def builder_usage_file() -> Path:
+    """Builder (Claude subscription) usage — never mixed into usage.json."""
+    return state_dir() / "builder-usage.json"

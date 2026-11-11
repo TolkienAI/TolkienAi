@@ -80,6 +80,18 @@ def validate(cfg: dict) -> None:
         if door.get("tools") and door.get("domain") != "private":
             raise ConfigError(f"doors.{name}: only private doors may use tools")
 
+    builder = cfg.get("builder") or {}
+    if builder:
+        # The merge gate cannot be loosened: the owner's deadline is at most 10
+        # minutes, and a build is only ever accepted from the one named model.
+        wait = builder.get("merge_approval_timeout_s", 600)
+        if not isinstance(wait, (int, float)) or isinstance(wait, bool) or not 0 < wait <= 600:
+            raise ConfigError("builder.merge_approval_timeout_s must be between 1 and 600 seconds")
+        if not str(builder.get("expected_model") or "").strip():
+            raise ConfigError("builder.expected_model must name the one model a build may run on")
+        if int(builder.get("slice0_tests_min", 31)) < 31:
+            raise ConfigError("builder.slice0_tests_min cannot be lowered below 31")
+
     brains = cfg.get("brains") or {}
     for name, bcfg in brains.items():
         if bcfg.get("kind") not in ("standard", "abliterated"):

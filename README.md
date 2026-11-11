@@ -21,6 +21,23 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md
 | `tolkienai allowlist` | The exact command forms that run without asking. |
 | `systemctl --user restart tolkienai` | Restart the service. |
 
+## Builds — TolkienAI commissions Claude to build itself (Slice B)
+
+TolkienAI is the chief; Claude Code (your existing Claude subscription, on this machine) is its builder. A build runs in a sealed staging copy of this repo, the chief checks the result with scripts — never the builder's word — and **nothing reaches this repo or the running service without your yes**.
+
+| Command | What it does |
+|---|---|
+| `tolkienai build <prompt-file> [--slice NAME]` | Commission a build. Refuses if this repo has uncommitted changes. Returns at once; the build runs in the background. |
+| `tolkienai builds` | List builds with status and merge state. |
+| `tolkienai builds <id>` | One build: status, real PID, log tail, model, usage, checks, diff stat, report summary. `--diff` prints the full diff, `--json` the raw record. |
+| `tolkienai builds approve <id>` / `deny <id>` | The merge gate. Yes = merge, commit, restart the service, roll back if it does not come back healthy. No, or no answer in 10 minutes = nothing happens. (`tolkienai approve <request-id>` does the same thing — one queue, several doors.) |
+| `tolkienai builds request <id>` | Ask again after a request expired. |
+| `tolkienai build <prompt-file> --slice NAME --resume <id>` | Continue a build that stopped on the Claude usage limit (or failed), in its kept staging copy. |
+| `tolkienai builds discard <id>` | Remove a finished, unmerged build's staging copy now (otherwise kept 24 hours after a no). |
+| `tolkienai builds usage` | Builder usage — kept apart from the brain token counter. |
+
+A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude's 5-hour window ran out — not a failure, resume it after the reset) or `blocked` (it never ran, or ran on the wrong model). Builder runs share your Claude 5-hour window with your own Claude Code sessions.
+
 ## Where things live
 
 | What | Where |
@@ -36,6 +53,10 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md
 | Command allowlist | `policy/allowlist.v1.json` (must match `docs/ALLOWLIST-APPROVED.md`, or nothing is allowlisted) |
 | Approval queue | `~/.tolkienai/state/approvals.json` |
 | Audit log | `~/.tolkienai/audit/audit.jsonl` (append-only JSON lines, mode 600) |
+| Build jobs | `~/.tolkienai/state/builds/<id>.json` (one plain JSON file per build) |
+| Builder usage | `~/.tolkienai/state/builder-usage.json` (separate from `usage.json`) |
+| Staging copies | `.build/<id>/` in this repo (git-ignored; removed after a merge) |
+| Build logs | `logs/<id>.json` (Claude Code's output), `logs/<id>.err`, `logs/<id>.verify.log` (the chief's own test runs) |
 
 ## Layout
 
@@ -47,6 +68,7 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md
     tolkienai/approvals.py  the ask-first queue (CLI today; Telegram and web plug in later)
     tolkienai/audit.py      the append-only audit log
     tolkienai/sessions.py   durable conversations
+    tolkienai/builder/      the builder-driver: jobs, staging, jail, watcher, verifier, merge gate
     tolkienai/service.py    the systemd service (loopback health/status only)
     tolkienai/cli.py        the `tolkienai` command
     systemd/                the user service unit

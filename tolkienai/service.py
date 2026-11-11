@@ -75,6 +75,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"ok": False, "error": "not found"})
 
 
+def _watch_builds(cfg: dict, stop: threading.Event) -> None:
+    """The scheduled build watcher (Slice B). It looks, verifies, files the
+    owner's approval request and lapses what has lapsed. It never merges and
+    never relaunches a build: a merge restarts this very service, so it is
+    carried out by the process that takes the owner's yes."""
+    from .builder.driver import Builder
+    interval = max(15.0, float((cfg.get("builder") or {}).get("watch_interval_s", 60)))
+    while not stop.wait(interval):
+        try:
+            Builder(cfg).tick(execute_merges=False)
+        except Exception as exc:  # the watcher must never take the service down
+            log.error("build_watch_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
+
+
 def serve() -> int:
     agent = Agent()
     logs.setup_logging(agent.secrets.redact)
@@ -105,6 +119,7 @@ def serve() -> int:
     signal.signal(signal.SIGINT, _stop)
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
     thread.start()
+    threading.Thread(target=_watch_builds, args=(agent.cfg, stop), daemon=True, name="build-watcher").start()
     heartbeat = float(svc.get("heartbeat_s", 900))
     while not stop.wait(heartbeat):
         log.info("heartbeat", extra={"uptime_s": round(time.time() - started, 1)})

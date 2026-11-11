@@ -51,6 +51,21 @@
     "files": {"max_read_bytes": 262144, "max_write_bytes": 1048576},
     "web_fetch": {"owner_linked_only": true, "timeout_s": 20, "max_bytes": 2000000, "max_text_chars": 20000, "max_redirects": 5}
   },
+  "builder": {
+    "claude_bin": "~/.hermes/tools/node-26.12.1-linux-x64/bin/claude",
+    "claude_credentials": "~/.claude/.credentials.json",
+    "model_flag": "fable",
+    "expected_model": "claude-fable-5-2",
+    "max_runtime_s": 18000,
+    "min_signin_validity_s": 1200,
+    "watch_interval_s": 60,
+    "merge_approval_timeout_s": 600,
+    "keep_after_no_s": 86400,
+    "test_timeout_s": 900,
+    "slice0_tests_min": 31,
+    "service_unit": "tolkienai.service",
+    "health_wait_s": 30
+  },
   "doors": {
     "test_chat": {"enabled": true, "domain": "private", "tools": true},
     "telegram": {"enabled": false, "domain": "private"},

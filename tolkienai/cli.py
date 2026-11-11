@@ -6,6 +6,8 @@
   deny        say NO to one request:   tolkienai deny <id>
   audit       show the audit log (every tool call, request, decision, result)
   allowlist   show the approved command forms
+  build       commission a build from a slice prompt (sealed staging copy)
+  builds      list builds, show one, approve / deny its merge
   brains      show each brain's readiness
   usage       show the token counter (and where its file is)
   usage-reset the owner's manual counter reset
@@ -281,6 +283,14 @@ def cmd_approvals(args) -> int:
 def _decide(args, approve: bool) -> int:
     queue, _ = _queue()
     try:
+        from .builder.commands import cmd_builds, merge_job_for
+        job_id = merge_job_for(queue.get(args.id))
+        if job_id:  # a build merge: same queue entry, and this door also carries the merge out
+            return cmd_builds(argparse.Namespace(items=["approve" if approve else "deny", job_id], diff=False,
+                                                 json=False, note=getattr(args, "note", "") or ""))
+    except ApprovalError:
+        pass
+    try:
         req = queue.decide(args.id, approve, by=f"cli:{getpass.getuser()}", note=getattr(args, "note", "") or "")
     except ApprovalError as exc:
         print(f"Not done: {exc}")
@@ -384,6 +394,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("brains", help="show each brain's readiness")
     p.set_defaults(func=cmd_brains)
+
+    from .builder import commands as build_commands
+    build_commands.register(sub)
 
     p = sub.add_parser("usage", help="show the token counter")
     p.add_argument("--json", action="store_true", help="print the raw counter file")

@@ -10,3 +10,6 @@ auth.json
 # The agent's file jail: its contents are the owner's data, never committed
 workspace/*
 !workspace/.gitkeep
+
+# Builder staging copies (Slice B): each is its own sealed clone, never committed
+.build/

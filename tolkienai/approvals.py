@@ -12,6 +12,11 @@ Rules (fail closed):
 * If the turn that asked is gone (crash, restart, Ctrl-C), the request is
   abandoned: approving it later runs nothing.
 * Every request and every decision is written to the audit log first.
+
+Slice B adds one kind of request with no waiting turn behind it: a build
+merge. It is filed `detached` — it outlives the process that asked, and the
+merge is carried out by whoever calls `consume()` after the owner's yes. The
+deadline, the one-yes-one-action rule and the audit trail are the same.
 """
 
 from __future__ import annotations
@@ -83,7 +88,8 @@ class ApprovalQueue:
             if req["status"] == PENDING and now >= req["expires_epoch"]:
                 self._close(req, EXPIRED, by="timeout", note="no decision before the deadline = no")
                 changed = True
-            elif req["status"] in (PENDING, APPROVED) and not self._requester_alive(req):
+            elif (req["status"] in (PENDING, APPROVED) and not req.get("detached")
+                  and not self._requester_alive(req)):
                 self._close(req, ABANDONED, by="system",
                             note="the turn that asked is no longer waiting; nothing ran")
                 changed = True
@@ -106,7 +112,7 @@ class ApprovalQueue:
     # -- the asking side (the tool gate) ---------------------------------
     def request(self, *, kind: str, action: str, why: str, agent_reason: str = "", effects: str = "",
                 timeout_s: float = MAX_TIMEOUT_S, session: str = "", turn_id: str = "", call_id: str = "",
-                door: str = "", brain: str = "") -> dict:
+                door: str = "", brain: str = "", detached: bool = False, meta: dict | None = None) -> dict:
         timeout_s = max(1.0, min(float(timeout_s), MAX_TIMEOUT_S))
         now = self._clock()
         req = {
@@ -123,6 +129,10 @@ class ApprovalQueue:
             "requester": {"pid": os.getpid(), "start": _process_start(os.getpid())},
             "decided_at": None, "decided_by": None, "decision_note": "",
         }
+        if detached:
+            req["detached"] = True
+        if meta:
+            req["meta"] = dict(meta)
         with locked(self.path):
             data = self._load()
             self.audit.write("approval_requested", approval_id=req["id"], kind=kind, action=action,
@@ -155,6 +165,27 @@ class ApprovalQueue:
                 if req["status"] != PENDING:
                     return dict(req)
             sleep(poll_s)
+
+    def consume(self, request_id: str) -> dict:
+        """Take an approved, detached request to carry it out — exactly once.
+        Raises ApprovalError unless it is approved and not yet consumed."""
+        with locked(self.path):
+            data = self._load()
+            changed = self._sweep(data)
+            try:
+                req = self._find(data, request_id)
+                if not req.get("detached"):
+                    raise ApprovalError("Only the turn that asked can use this approval.")
+                if req["status"] != APPROVED:
+                    raise ApprovalError(f"Request {request_id} is {req['status']}, not approved — nothing will run.")
+                self.audit.write("approval_consumed", approval_id=req["id"], kind=req["kind"],
+                                 action=req["action"], session=req.get("session"))
+                req["status"] = RUNNING
+                changed = True
+                return dict(req)
+            finally:
+                if changed:
+                    self._save(data)
 
     def finish(self, request_id: str, outcome: str) -> None:
         with locked(self.path):

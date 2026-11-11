@@ -67,6 +67,25 @@ class Form:
     purpose: str
 
 
+def _root_owned(uid: int) -> bool:
+    """Owned by root. One more case counts (Slice B): inside a user namespace
+    that maps neither root nor the kernel's stand-in id — the builder jail,
+    where a build's tests are run — the machine's root-owned files show up
+    under that stand-in id. A process in there can no more write such a file
+    than a root-owned one. Outside a user namespace nothing changes: root is id 0."""
+    if uid == 0:
+        return True
+    try:
+        with open("/proc/self/uid_map") as handle:
+            rows = [tuple(int(n) for n in line.split()) for line in handle if line.strip()]
+        with open("/proc/sys/kernel/overflowuid") as handle:
+            stand_in = int(handle.read())
+    except (OSError, ValueError):
+        return False
+    mapped = lambda ident: any(len(r) == 3 and r[0] <= ident < r[0] + r[2] for r in rows)   # noqa: E731
+    return bool(rows) and uid == stand_in and not mapped(0) and not mapped(stand_in)
+
+
 def vet_executable(path: str) -> str | None:
     """Return a problem description, or None if the pinned executable is trustworthy:
     an absolute path to a root-owned file nobody else can write, in such folders."""
@@ -82,7 +101,7 @@ def vet_executable(path: str) -> str | None:
     probe = real
     while True:
         st = os.stat(probe)
-        if st.st_uid != 0 or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not st.st_mode & stat.S_ISVTX:
+        if not _root_owned(st.st_uid) or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not st.st_mode & stat.S_ISVTX:
             return f"{probe} is not root-owned or is writable by others"
         if probe == "/":
             return None
