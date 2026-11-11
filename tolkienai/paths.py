@@ -58,3 +58,25 @@ def ensure_private_dir(path: Path) -> Path:
     except OSError:
         pass
     return path
+
+
+# --- Slice 2: hands -------------------------------------------------------
+
+ALLOWLIST_FILE = REPO_ROOT / "policy" / "allowlist.v1.json"
+ALLOWLIST_DOC = REPO_ROOT / "docs" / "ALLOWLIST-APPROVED.md"
+SANDBOX_HELPER = REPO_ROOT / "tolkienai" / "tools" / "sandbox_exec.py"
+
+
+def workspace_dir() -> Path:
+    """The file jail. Fixed in code, on purpose: no setting can move or widen it.
+    TOLKIENAI_WORKSPACE overrides it for tests only."""
+    override = os.environ.get("TOLKIENAI_WORKSPACE")
+    return Path(override) if override else REPO_ROOT / "workspace"
+
+
+def audit_file() -> Path:
+    return home_dir() / "audit" / "audit.jsonl"
+
+
+def approvals_file() -> Path:
+    return state_dir() / "approvals.json"

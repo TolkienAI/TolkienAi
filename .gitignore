@@ -6,3 +6,7 @@ __pycache__/
 # Secrets and owner data live in ~/.tolkienai, outside the repo. Belt and braces:
 *.env
 auth.json
+
+# The agent's file jail: its contents are the owner's data, never committed
+workspace/*
+!workspace/.gitkeep

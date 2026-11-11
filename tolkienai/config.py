@@ -54,11 +54,31 @@ def validate(cfg: dict) -> None:
     policy = cfg.get("policy") or {}
     if policy.get("command_policy") != "STRICT":
         raise ConfigError("policy.command_policy must be STRICT (the only policy this build accepts)")
-    if policy.get("command_execution_enabled"):
-        raise ConfigError("policy.command_execution_enabled must be false: this build has no command runner")
+    # Commands may be switched OFF by the owner, never loosened: unknown forms
+    # always need approval, the approval deadline is at most 10 minutes, and
+    # the sandbox limits can be tightened but not raised.
+    if policy.get("unknown_forms") != "approval_required":
+        raise ConfigError("policy.unknown_forms must be 'approval_required'")
+    timeout = policy.get("command_approval_timeout_s")
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 600:
+        raise ConfigError("policy.command_approval_timeout_s must be between 1 and 600 seconds")
     sandbox = policy.get("sandbox") or {}
     if not sandbox.get("required", False) or sandbox.get("host_fallback", True):
         raise ConfigError("policy.sandbox must be required with no host fallback")
+    if sandbox.get("outbound_network", True):
+        raise ConfigError("policy.sandbox.outbound_network must be false")
+    if not 0 < float(sandbox.get("timeout_s", 0)) <= 30:
+        raise ConfigError("policy.sandbox.timeout_s must be at most 30 seconds")
+    if not 0 < int(sandbox.get("max_output_bytes_per_stream", 0)) <= 1048576:
+        raise ConfigError("policy.sandbox.max_output_bytes_per_stream must be at most 1 MiB")
+    tools = cfg.get("tools") or {}
+    if not (tools.get("web_fetch") or {}).get("owner_linked_only", False):
+        raise ConfigError("tools.web_fetch.owner_linked_only must be true")
+    if not 1 <= int(tools.get("max_rounds_per_turn", 0)) <= 12:
+        raise ConfigError("tools.max_rounds_per_turn must be between 1 and 12")
+    for name, door in (cfg.get("doors") or {}).items():
+        if door.get("tools") and door.get("domain") != "private":
+            raise ConfigError(f"doors.{name}: only private doors may use tools")
 
     brains = cfg.get("brains") or {}
     for name, bcfg in brains.items():

@@ -1,0 +1,204 @@
+{
+  "policy": "STRICT",
+  "version": "v1-2026-11-10",
+  "source": "docs/ALLOWLIST-APPROVED.md",
+  "note": "Exact command forms that run without approval. Everything else needs the owner's approval. This file must match the table in the source document; if it does not, nothing is allowlisted. 'net: none' = runs with no network at all; 'net: host-view' = may read (never change) this machine's network state. Windows forms are recorded for a future Windows node and never match on this Linux machine.",
+  "forms": [
+    {
+      "id": "L01",
+      "platform": "linux",
+      "command": "uname -a",
+      "purpose": "Show the kernel, machine architecture, and host identification.",
+      "exe": "/usr/bin/uname",
+      "net": "none"
+    },
+    {
+      "id": "L02",
+      "platform": "linux",
+      "command": "id -u",
+      "purpose": "Show the current process's effective numeric user ID.",
+      "exe": "/usr/bin/id",
+      "net": "none"
+    },
+    {
+      "id": "L03",
+      "platform": "linux",
+      "command": "pwd -P",
+      "purpose": "Show the physical path of the current working directory.",
+      "exe": "/usr/bin/pwd",
+      "net": "none"
+    },
+    {
+      "id": "L04",
+      "platform": "linux",
+      "command": "uptime",
+      "purpose": "Show how long the machine has been running and its recent load.",
+      "exe": "/usr/bin/uptime",
+      "net": "none"
+    },
+    {
+      "id": "L05",
+      "platform": "linux",
+      "command": "free -h",
+      "purpose": "Show current memory and swap usage in readable units.",
+      "exe": "/usr/bin/free",
+      "net": "none"
+    },
+    {
+      "id": "L06",
+      "platform": "linux",
+      "command": "ps -eo pid,ppid,stat,comm",
+      "purpose": "List process IDs, parent IDs, states, and executable names.",
+      "exe": "/usr/bin/ps",
+      "net": "none"
+    },
+    {
+      "id": "L07",
+      "platform": "linux",
+      "command": "df -l -h",
+      "purpose": "Show used and available space on local mounted filesystems.",
+      "exe": "/usr/bin/df",
+      "net": "none"
+    },
+    {
+      "id": "L08",
+      "platform": "linux",
+      "command": "lsblk --output NAME,SIZE,TYPE,MOUNTPOINT",
+      "purpose": "Show storage devices, their sizes, and their mount locations.",
+      "exe": "/usr/bin/lsblk",
+      "net": "none"
+    },
+    {
+      "id": "L09",
+      "platform": "linux",
+      "command": "findmnt --kernel --list --output TARGET,SOURCE,FSTYPE",
+      "purpose": "Show mounted filesystem locations, sources, and types from kernel mount information.",
+      "exe": "/usr/bin/findmnt",
+      "net": "none"
+    },
+    {
+      "id": "L10",
+      "platform": "linux",
+      "command": "ls -lan --color=never -- .",
+      "purpose": "List the current local directory, including hidden entries and numeric ownership.",
+      "exe": "/usr/bin/ls",
+      "net": "none"
+    },
+    {
+      "id": "L11",
+      "platform": "linux",
+      "command": "cat -- /etc/os-release",
+      "purpose": "Display the local operating system's release information.",
+      "exe": "/usr/bin/cat",
+      "net": "none"
+    },
+    {
+      "id": "L12",
+      "platform": "linux",
+      "command": "ip -brief address show",
+      "purpose": "Show local network interfaces and their assigned addresses.",
+      "exe": "/usr/bin/ip",
+      "net": "host-view"
+    },
+    {
+      "id": "L13",
+      "platform": "linux",
+      "command": "ip route show",
+      "purpose": "Show the current routing table without changing routes.",
+      "exe": "/usr/bin/ip",
+      "net": "host-view"
+    },
+    {
+      "id": "L14",
+      "platform": "linux",
+      "command": "ss -tuln",
+      "purpose": "Show listening TCP sockets and bound UDP sockets using numeric addresses and ports.",
+      "exe": "/usr/bin/ss",
+      "net": "host-view"
+    },
+    {
+      "id": "W01",
+      "platform": "windows",
+      "command": "hostname.exe",
+      "purpose": "Show the computer's host name."
+    },
+    {
+      "id": "W02",
+      "platform": "windows",
+      "command": "whoami.exe /all",
+      "purpose": "Show the current user, security groups, and privileges."
+    },
+    {
+      "id": "W03",
+      "platform": "windows",
+      "command": "systeminfo.exe",
+      "purpose": "Show local operating system, hardware, boot, and update information."
+    },
+    {
+      "id": "W04",
+      "platform": "windows",
+      "command": "tasklist.exe",
+      "purpose": "List running processes and their memory usage."
+    },
+    {
+      "id": "W05",
+      "platform": "windows",
+      "command": "ipconfig.exe /all",
+      "purpose": "Show full local adapter and TCP/IP configuration without changing it."
+    },
+    {
+      "id": "W06",
+      "platform": "windows",
+      "command": "route.exe print",
+      "purpose": "Show local IP routing tables without adding or removing routes."
+    },
+    {
+      "id": "W07",
+      "platform": "windows",
+      "command": "netstat.exe -ano",
+      "purpose": "Show connections and listening ports numerically with owning process IDs."
+    },
+    {
+      "id": "W08",
+      "platform": "windows",
+      "command": "arp.exe -a",
+      "purpose": "Show existing local ARP cache entries without adding or removing them."
+    },
+    {
+      "id": "W09",
+      "platform": "windows",
+      "command": "Get-Process",
+      "purpose": "Show the current local process inventory."
+    },
+    {
+      "id": "W10",
+      "platform": "windows",
+      "command": "Get-Service",
+      "purpose": "Show local service names and their current states."
+    },
+    {
+      "id": "W11",
+      "platform": "windows",
+      "command": "Get-ComputerInfo",
+      "purpose": "Show a consolidated local computer and operating system summary."
+    },
+    {
+      "id": "W12",
+      "platform": "windows",
+      "command": "Get-Location",
+      "purpose": "Show the current PowerShell working location."
+    },
+    {
+      "id": "W13",
+      "platform": "windows",
+      "command": "Get-PSDrive",
+      "purpose": "Show drives currently visible in the PowerShell session."
+    },
+    {
+      "id": "W14",
+      "platform": "windows",
+      "command": "Get-TimeZone",
+      "purpose": "Show the currently configured time zone without changing it."
+    }
+  ]
+}

@@ -11,8 +11,9 @@
      * if the warning cannot be shown, the brain cannot be used.
    Confirmations live in memory only: a restart means confirming again.
 
-2. The command policy. STRICT is the only policy; this build has no command
-   runner, so every command request is refused.
+2. The command policy. STRICT is the only policy: a command either matches
+   an approved exact form, or it needs the owner's approval. There is no third
+   answer, and "off" (the owner's switch) blocks everything.
 """
 
 from __future__ import annotations
@@ -29,6 +30,10 @@ class Door(Protocol):
 
     def confirm(self, text: str) -> bool: ...
     def remind(self, text: str, switch_options: list[str]) -> str | None: ...
+    # Optional (Slice 2): show an approval request / its outcome. The approval
+    # queue is the record; a door that cannot show a card changes nothing.
+    #   def approval_needed(self, request: dict) -> None
+    #   def approval_closed(self, request: dict) -> None
 
 
 class BrainBlocked(Exception):
@@ -83,11 +88,21 @@ class AbliteratedGate:
 
 
 class CommandPolicy:
-    """STRICT. The approved allowlist governs a later slice; nothing runs in this one."""
+    """STRICT. Decides; never runs. The tool gate asks this before any command."""
 
-    def __init__(self, policy_cfg: dict):
+    def __init__(self, policy_cfg: dict, allowlist=None):
         self.cfg = policy_cfg
         self.name = policy_cfg["command_policy"]
+        self.enabled = bool(policy_cfg.get("command_execution_enabled", False))
+        self.allowlist = allowlist
 
-    def decide(self, argv: list[str]) -> tuple[str, str]:
-        return ("blocked", "No command runner exists in this build (STRICT policy, Slice 0).")
+    def decide(self, command) -> tuple[str, str]:
+        """-> ('allowlisted', form id) | ('approval_required', why) | ('blocked', why)"""
+        if isinstance(command, (list, tuple)):
+            command = " ".join(str(part) for part in command)
+        if not self.enabled:
+            return ("blocked", "Command execution is switched off in the settings.")
+        form = self.allowlist.match(command) if self.allowlist is not None else None
+        if form is not None:
+            return ("allowlisted", form.id)
+        return ("approval_required", "Not one of the approved exact command forms (STRICT).")

@@ -37,14 +37,22 @@
   "policy": {
     "command_policy": "STRICT",
     "allowlist_doc": "docs/ALLOWLIST-APPROVED.md",
-    "command_execution_enabled": false,
+    "allowlist_file": "policy/allowlist.v1.json",
+    "command_execution_enabled": true,
     "unknown_forms": "approval_required",
     "command_approval_timeout_s": 600,
     "capability_consent_timeout_s": 120,
     "sandbox": {"required": true, "host_fallback": false, "timeout_s": 30, "max_output_bytes_per_stream": 1048576, "outbound_network": false}
   },
+  "tools": {
+    "enabled": true,
+    "max_rounds_per_turn": 6,
+    "max_result_chars": 20000,
+    "files": {"max_read_bytes": 262144, "max_write_bytes": 1048576},
+    "web_fetch": {"owner_linked_only": true, "timeout_s": 20, "max_bytes": 2000000, "max_text_chars": 20000, "max_redirects": 5}
+  },
   "doors": {
-    "test_chat": {"enabled": true, "domain": "private"},
+    "test_chat": {"enabled": true, "domain": "private", "tools": true},
     "telegram": {"enabled": false, "domain": "private"},
     "web": {"enabled": false, "domain": "private"},
     "watch": {"enabled": false, "domain": "private"},

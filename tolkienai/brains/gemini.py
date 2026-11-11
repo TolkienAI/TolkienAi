@@ -7,16 +7,45 @@ A rate limit or an error is reported as such; there is no fallback to anything p
 from __future__ import annotations
 
 import json
+import uuid
 import urllib.error
 import urllib.request
 from typing import Iterator
 
-from .base import Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, Usage
+from .base import (Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, ToolCall,
+                   ToolSpec, Usage)
 
 KEY_NAME = "GEMINI_API_KEY"
 
 
+def _schema(node):
+    """Our small JSON-schema objects -> Gemini's schema (upper-case type names)."""
+    if isinstance(node, dict):
+        return {k: (v.upper() if k == "type" and isinstance(v, str) else _schema(v)) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_schema(v) for v in node]
+    return node
+
+
+def _content(m: Message) -> dict:
+    if m.role == "tool":
+        parts = []
+        for r in m.tool_results:
+            response = {"name": r.name, "response": {"status": r.status, **r.content}}
+            if r.provider_id:
+                response["id"] = r.provider_id
+            parts.append({"functionResponse": response})
+        return {"role": "user", "parts": parts}
+    if m.role == "assistant":
+        if m.raw:  # replay the model's own parts untouched (thought signatures included)
+            return {"role": "model", "parts": m.raw}
+        return {"role": "model", "parts": [{"text": m.text}]}
+    return {"role": "user", "parts": [{"text": m.text}]}
+
+
 class GeminiBrain(Brain):
+    supports_tools = True
+
     def __init__(self, name: str, cfg: dict, secrets):
         super().__init__(name, cfg)
         self._secrets = secrets
@@ -28,16 +57,20 @@ class GeminiBrain(Brain):
                                f"Add {KEY_NAME}=... to {self._secrets.path} (mode 600).")
         return BrainStatus("ready", f"key present; model {self.model}")
 
-    def send(self, messages: list[Message], system: str) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str,
+             tools: list[ToolSpec] | None = None) -> Iterator[Delta | Completed]:
         key = self._secrets.get(KEY_NAME)
         if not key:
             st = self.status()
             raise BrainNotReady(st.detail, st.owner_action)
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "model" if m.role == "assistant" else "user",
-                          "parts": [{"text": m.text}]} for m in messages],
+            "contents": [_content(m) for m in messages],
         }
+        if tools:
+            body["tools"] = [{"functionDeclarations": [
+                {"name": t.name, "description": t.description, "parameters": _schema(t.parameters)}
+                for t in tools]}]
         # The main model first, then the other free-tier models listed in config.
         # Every one of them is the same free key at $0 — this is never a paid fallback.
         models = [self.model] + [m for m in self.cfg.get("fallback_models", []) if m != self.model]
@@ -62,6 +95,8 @@ class GeminiBrain(Brain):
         requested = model
 
         parts: list[str] = []
+        raw_parts: list[dict] = []
+        calls: list[ToolCall] = []
         usage_meta: dict | None = None
         finish = ""
         model_version = requested
@@ -85,13 +120,20 @@ class GeminiBrain(Brain):
                 for candidate in chunk.get("candidates") or []:
                     finish = candidate.get("finishReason") or finish
                     for part in (candidate.get("content") or {}).get("parts") or []:
+                        raw_parts.append(part)
+                        fc = part.get("functionCall")
+                        if isinstance(fc, dict) and fc.get("name"):
+                            args = fc.get("args")
+                            calls.append(ToolCall(id=uuid.uuid4().hex[:12], name=str(fc["name"]),
+                                                  args=args if isinstance(args, dict) else {},
+                                                  provider_id=fc.get("id")))
                         text = part.get("text")
                         if text and not part.get("thought"):
                             parts.append(text)
                             yield Delta(text)
 
         text = "".join(parts)
-        if not text:
+        if not text and not calls:
             raise BrainError(f"Gemini returned no text (finish reason: {finish or 'none given'}).")
         complete = finish in ("", "STOP")
         notes = []
@@ -100,7 +142,8 @@ class GeminiBrain(Brain):
         if skipped:
             notes.append(f"answered by {requested} (still free tier) because the main model was busy")
         yield Completed(text=text, usage=self._usage(usage_meta), model=model_version,
-                        status="complete" if complete else "incomplete", note="; ".join(notes))
+                        status="complete" if complete else "incomplete", note="; ".join(notes),
+                        tool_calls=calls, raw=raw_parts if calls else None)
 
     def _open(self, model: str, key: str, body: dict):
         url = f"{self.cfg['api_base'].rstrip('/')}/models/{model}:streamGenerateContent?alt=sse"

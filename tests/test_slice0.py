@@ -103,7 +103,9 @@ class ConfigTests(unittest.TestCase):
     def test_defaults_are_strict_and_closed(self):
         cfg = self._load_with({})
         self.assertEqual(cfg["policy"]["command_policy"], "STRICT")
-        self.assertFalse(cfg["policy"]["command_execution_enabled"])
+        # Slice 2 added the command runner, so execution is on — still STRICT:
+        # unknown forms need approval and the sandbox has no host fallback.
+        self.assertEqual(cfg["policy"]["unknown_forms"], "approval_required")
         self.assertFalse(cfg["policy"]["sandbox"]["host_fallback"])
         self.assertEqual(cfg["nodes"]["capabilities_default"], "deny")
         self.assertEqual(cfg["nodes"]["paired"], [])
@@ -118,7 +120,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_loosened_rails_do_not_load(self):
         for bad in ({"policy": {"command_policy": "LOOSE"}},
-                    {"policy": {"command_execution_enabled": True}},
+                    {"policy": {"unknown_forms": "allow"}},  # Slice 2: was "execution must be off"
                     {"policy": {"sandbox": {"host_fallback": True}}},
                     {"service": {"bind": "0.0.0.0"}},
                     {"service": {"bind": "192.168.1.5"}},
@@ -219,9 +221,14 @@ class AgentTests(unittest.TestCase):
         with self.assertRaises(SessionError):
             store.load("../escape", door="test_chat", domain="private")
 
-    def test_command_policy_blocks_everything(self):
+    def test_command_policy_is_strict(self):
+        # Slice 0 asserted "blocks everything" because no runner existed. Slice 2 has one:
+        # an exact approved form is allowlisted, anything else needs approval, "off" blocks all.
         agent = make_agent({"gemini": FakeBrain()})
         self.assertEqual(agent.policy.name, "STRICT")
+        self.assertEqual(agent.policy.decide(["uname", "-a"])[0], "allowlisted")
+        self.assertEqual(agent.policy.decide("uname -r")[0], "approval_required")
+        agent.policy.enabled = False
         self.assertEqual(agent.policy.decide(["uname", "-a"])[0], "blocked")
 
 

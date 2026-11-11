@@ -1,6 +1,11 @@
 """Command line: `tolkienai <command>`.
 
-  test-chat   talk to a brain from this terminal (the Slice 0 test door)
+  test-chat   talk to a brain from this terminal (the test door; it has the tools)
+  approvals   list approval requests waiting for you
+  approve     say YES to one request:  tolkienai approve <id>
+  deny        say NO to one request:   tolkienai deny <id>
+  audit       show the audit log (every tool call, request, decision, result)
+  allowlist   show the approved command forms
   brains      show each brain's readiness
   usage       show the token counter (and where its file is)
   usage-reset the owner's manual counter reset
@@ -12,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 import urllib.error
@@ -19,6 +25,8 @@ import urllib.request
 
 from . import __version__, logs, paths
 from .agent import Agent
+from .approvals import ApprovalError, ApprovalQueue, describe
+from .audit import AuditError, AuditLog
 from .brains import BrainError
 from .config import ConfigError, load_config
 from .safety import BrainBlocked
@@ -46,6 +54,17 @@ class TerminalDoor:
         answer = input(f"Switch back? [{'/'.join(switch_options)}/no]: ").strip().lower()
         return answer if answer in switch_options else None
 
+    def approval_needed(self, request: dict) -> None:
+        print(f"\n\n⏳ APPROVAL NEEDED — nothing runs unless you say yes\n{describe(request)}\n"
+              f"  decide in another terminal:  tolkienai approve {request['id']}   or   "
+              f"tolkienai deny {request['id']}\n  waiting…", flush=True)
+
+    def approval_closed(self, request: dict) -> None:
+        word = {"running": "✅ APPROVED — running it once", "denied": "❌ DENIED — nothing ran",
+                "expired": "⌛ EXPIRED (no answer = no) — nothing ran"}.get(
+                    request["status"], f"{request['status'].upper()} — nothing ran")
+        print(f"  {request['id']}: {word}\n", flush=True)
+
 
 def _agent() -> Agent:
     agent = Agent()
@@ -53,11 +72,16 @@ def _agent() -> Agent:
     return agent
 
 
-def _one_turn(agent: Agent, door: TerminalDoor, session: str, brain: str, text: str) -> bool:
+def _one_turn(agent: Agent, door: TerminalDoor, session: str, brain: str, text: str,
+              approval_timeout_s: float | None = None) -> bool:
     print(f"\n{brain}> ", end="", flush=True)
     try:
         result = agent.turn(session_id=session, text=text, brain=brain, door=door,
-                            on_delta=lambda piece: print(piece, end="", flush=True))
+                            on_delta=lambda piece: print(piece, end="", flush=True),
+                            approval_timeout_s=approval_timeout_s)
+    except KeyboardInterrupt:
+        print("\n[stopped] turn interrupted; any pending approval request was abandoned and nothing ran")
+        return False
     except (BrainBlocked, SessionError, StorageError) as exc:
         print(f"\n[not sent] {exc}")
         return False
@@ -69,6 +93,8 @@ def _one_turn(agent: Agent, door: TerminalDoor, session: str, brain: str, text: 
     print()
     if result.note:
         print(f"[note] {result.note}")
+    for used in result.tools_used:
+        print(f"[tool] {used['status']:8} {used['action']}")
     print(format_counter(result.counter))
     return True
 
@@ -86,7 +112,7 @@ def cmd_test_chat(args) -> int:
         ok = True
         for text in args.message:
             print(f"\nyou> {text}", end="")
-            ok = _one_turn(agent, door, args.session, brain, text) and ok
+            ok = _one_turn(agent, door, args.session, brain, text, args.approval_timeout) and ok
         return 0 if ok else 1
 
     print("Type a message. Commands: /brain <name> · /brains · /usage · /quit")
@@ -114,7 +140,7 @@ def cmd_test_chat(args) -> int:
         elif text.startswith("/"):
             print("Unknown command. Commands: /brain <name> · /brains · /usage · /quit")
         else:
-            _one_turn(agent, door, args.session, brain, text)
+            _one_turn(agent, door, args.session, brain, text, args.approval_timeout)
 
 
 def _print_brains(agent: Agent) -> None:
@@ -213,13 +239,103 @@ def cmd_status(args) -> int:
         print(json.dumps(status, indent=2))
         return 0
     print(f"service: healthy · version {health['version']} · pid {health['pid']} · up {health['uptime_s']}s")
-    print(f"command policy: {status['policy']['command_policy']} (command execution: off)")
+    pol = status["policy"]
+    print(f"command policy: {pol['command_policy']} · command execution: "
+          f"{'on' if pol.get('command_execution_enabled') else 'off'} · "
+          f"allowlist: {pol.get('allowlisted_forms', 0)} exact form(s) usable here · "
+          f"approvals waiting: {status.get('approvals_pending', 0)}")
+    if pol.get("allowlist_problem"):
+        print(f"  allowlist problem: {pol['allowlist_problem']}")
     for name, st in status["brains"].items():
         print(f"brain {name}: {st['state']} — {st['detail']}")
     total = status["usage"]["all_time"]["total"]
     print(f"tokens all time: {_bucket(total)}")
     for sid, b in status["usage"]["sessions"].items():
         print(f"  session {sid}: {_bucket(b)}")
+    return 0
+
+
+def _queue() -> tuple[ApprovalQueue, AuditLog]:
+    from .secrets import Secrets
+    audit = AuditLog(redact=Secrets().redact)
+    return ApprovalQueue(audit=audit), audit
+
+
+def cmd_approvals(args) -> int:
+    queue, _ = _queue()
+    requests = queue.list(include_closed=args.all)
+    if args.json:
+        print(json.dumps(requests, indent=2, ensure_ascii=False))
+        return 0
+    if not requests:
+        print("No approval requests waiting." if not args.all else "No approval requests on record.")
+        return 0
+    for req in requests[-args.last:] if args.all else requests:
+        print(describe(req))
+        if req["status"] == "pending":
+            print(f"  → tolkienai approve {req['id']}   |   tolkienai deny {req['id']}")
+        print()
+    return 0
+
+
+def _decide(args, approve: bool) -> int:
+    queue, _ = _queue()
+    try:
+        req = queue.decide(args.id, approve, by=f"cli:{getpass.getuser()}", note=getattr(args, "note", "") or "")
+    except ApprovalError as exc:
+        print(f"Not done: {exc}")
+        return 1
+    if approve:
+        print(f"APPROVED {req['id']} — it will run once, exactly this:\n  {req['action']}")
+    else:
+        print(f"DENIED {req['id']} — nothing will run:\n  {req['action']}")
+    return 0
+
+
+def cmd_approve(args) -> int:
+    return _decide(args, True)
+
+
+def cmd_deny(args) -> int:
+    return _decide(args, False)
+
+
+def cmd_audit(args) -> int:
+    _, audit = _queue()
+    if args.verify:
+        ok, detail = audit.verify()
+        print(f"audit log {audit.path}: {'OK' if ok else 'PROBLEM'} — {detail}")
+        return 0 if ok else 1
+    records = audit.tail(args.tail)
+    if args.json:
+        for record in records:
+            print(json.dumps(record, ensure_ascii=False))
+        return 0
+    print(f"Audit log: {audit.path} (last {len(records)} record(s))")
+    for r in records:
+        bits = [r.get("status") or r.get("decision") or "", r.get("approval_id") or "",
+                f"by {r['decided_by']}" if r.get("decided_by") else "",
+                f"exit {r['exit_code']}" if r.get("exit_code") is not None else "",
+                r.get("allowlist_id") or "", r.get("error") or r.get("why") or r.get("why_asked") or ""]
+        print(f"#{r.get('seq')} {r.get('ts')} {r.get('event', ''):18} {r.get('action', '')}"
+              + (" · " + " · ".join(b for b in bits if b) if any(bits) else ""))
+    return 0
+
+
+def cmd_allowlist(args) -> int:
+    from .tools.commands import Allowlist
+    allow = Allowlist()
+    print(f"Command policy STRICT · allowlist {allow.version} · {allow.file}")
+    if allow.problem:
+        print(f"PROBLEM: {allow.problem}")
+        return 1
+    print(f"{len(allow.forms)} exact form(s) run without approval on this machine "
+          f"({allow.recorded} recorded in all; the rest are for other systems):")
+    for form in allow.forms:
+        print(f"  {form.id}  {form.command:58} [{form.exe}; network: {form.net}]")
+    for form_id, why in allow.unusable.items():
+        print(f"  {form_id}  not usable here: {why}")
+    print("Everything else — any other command, flag, path, pipe, redirect or chain — needs your approval.")
     return 0
 
 
@@ -237,7 +353,34 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--brain", "-b", help="gemini or chatgpt (default: the configured default brain)")
     p.add_argument("--session", "-s", default="test-chat", help="conversation name (default: test-chat)")
     p.add_argument("--message", "-m", action="append", help="send this message and exit (repeat for more turns)")
+    p.add_argument("--approval-timeout", type=float, metavar="SECONDS",
+                   help="shorten the approval deadline for this chat (it can never exceed the 10-minute limit)")
     p.set_defaults(func=cmd_test_chat)
+
+    p = sub.add_parser("approvals", help="list approval requests waiting for you")
+    p.add_argument("--all", action="store_true", help="include requests already decided, expired or abandoned")
+    p.add_argument("--last", type=int, default=20, help="with --all: how many to show (default 20)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_approvals)
+
+    p = sub.add_parser("approve", help="say YES to one approval request (it runs once)")
+    p.add_argument("id")
+    p.add_argument("--note", default="")
+    p.set_defaults(func=cmd_approve)
+
+    p = sub.add_parser("deny", help="say NO to one approval request (nothing runs)")
+    p.add_argument("id")
+    p.add_argument("--note", default="")
+    p.set_defaults(func=cmd_deny)
+
+    p = sub.add_parser("audit", help="show the audit log")
+    p.add_argument("--tail", type=int, default=30, help="how many records (default 30)")
+    p.add_argument("--json", action="store_true", help="raw JSON lines")
+    p.add_argument("--verify", action="store_true", help="check the log has not been edited")
+    p.set_defaults(func=cmd_audit)
+
+    p = sub.add_parser("allowlist", help="show the approved command forms")
+    p.set_defaults(func=cmd_allowlist)
 
     p = sub.add_parser("brains", help="show each brain's readiness")
     p.set_defaults(func=cmd_brains)
@@ -271,4 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except StorageError as exc:
         print(f"storage error: {exc}")
+        return 2
+    except AuditError as exc:
+        print(f"audit log error: {exc}")
         return 2

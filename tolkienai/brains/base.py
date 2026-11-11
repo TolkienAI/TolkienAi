@@ -7,13 +7,46 @@ the safety gate never know which brain is behind this interface.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Iterator, Literal
+from typing import Any, Iterator, Literal
+
+
+@dataclass
+class ToolSpec:
+    """A tool the brain may ask for. `parameters` is a small JSON-schema object."""
+    name: str
+    description: str
+    parameters: dict
+
+
+@dataclass
+class ToolCall:
+    """The brain asking for a tool. Asking is not doing: the tool gate decides."""
+    id: str
+    name: str
+    args: dict
+    provider_id: str | None = None  # the provider's own call id, echoed back if it sent one
+
+
+@dataclass
+class ToolResult:
+    """What the tool gate hands back to the brain for one ToolCall."""
+    call_id: str
+    name: str
+    status: str  # ok | refused | denied | expired | error | blocked
+    content: dict
+    provider_id: str | None = None
 
 
 @dataclass
 class Message:
-    role: Literal["user", "assistant"]
-    text: str
+    """One conversation entry. 'tool' messages carry tool results back to the brain.
+    `raw` is the provider's own form of an assistant message, replayed verbatim
+    within a turn (Gemini needs its thought signatures returned untouched)."""
+    role: Literal["user", "assistant", "tool"]
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_results: list[ToolResult] = field(default_factory=list)
+    raw: Any = None
 
 
 @dataclass
@@ -35,12 +68,15 @@ class Delta:
 
 @dataclass
 class Completed:
-    """The end of a turn: final text, usage, and the model that answered."""
+    """The end of one brain call: final text, usage, and the model that answered.
+    If `tool_calls` is not empty the brain is waiting on tools, not finished."""
     text: str
     usage: Usage
     model: str
     status: Literal["complete", "incomplete"] = "complete"
     note: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    raw: Any = None
 
 
 @dataclass
@@ -72,6 +108,7 @@ class Brain:
     name: str = ""
     label: str = ""
     kind: Literal["standard", "abliterated"] = "standard"
+    supports_tools: bool = False  # brains that cannot call tools are never offered any
 
     def __init__(self, name: str, cfg: dict):
         self.name = name
@@ -88,5 +125,6 @@ class Brain:
         raise NotImplementedError
 
     def send(self, messages: list[Message], system: str) -> Iterator[Delta | Completed]:
-        """Yield Delta events as text arrives, then exactly one Completed."""
+        """Yield Delta events as text arrives, then exactly one Completed.
+        Brains with `supports_tools` also accept `tools=[ToolSpec, ...]`."""
         raise NotImplementedError

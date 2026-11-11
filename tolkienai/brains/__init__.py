@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from .base import (Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, Usage)
+from .base import (Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, ToolCall,
+                   ToolResult, ToolSpec, Usage)
 from .chatgpt_codex import ChatGPTCodexBrain
 from .gemini import GeminiBrain
 
@@ -23,4 +24,4 @@ def build_brains(cfg: dict, secrets) -> dict[str, Brain]:
 
 
 __all__ = ["Brain", "BrainError", "BrainNotReady", "BrainStatus", "Completed", "Delta", "Message",
-           "Usage", "build_brains"]
+           "ToolCall", "ToolResult", "ToolSpec", "Usage", "build_brains"]

@@ -47,7 +47,7 @@ class SessionStore:
         return data
 
     def append_turn(self, session: dict, *, turn_id: str, brain: str, user_text: str,
-                    reply_text: str, status: str) -> None:
+                    reply_text: str, status: str, tools: list[dict] | None = None) -> None:
         path = self._path(session["id"])
         with locked(path):
             current = read_json(path, None) or session
@@ -55,8 +55,11 @@ class SessionStore:
                 return
             at = _now()
             current["messages"].append({"role": "user", "text": user_text, "at": at, "turn_id": turn_id})
-            current["messages"].append({"role": "assistant", "text": reply_text, "at": at,
-                                        "turn_id": turn_id, "brain": brain, "status": status})
+            reply = {"role": "assistant", "text": reply_text, "at": at,
+                     "turn_id": turn_id, "brain": brain, "status": status}
+            if tools:  # which tools were asked for and how each ended — never their output
+                reply["tools"] = tools
+            current["messages"].append(reply)
             current["updated_at"] = at
             write_json(path, current)
         session.clear()

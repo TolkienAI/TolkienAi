@@ -1,6 +1,6 @@
 """The long-running service (systemd user unit `tolkienai.service`).
 
-In Slice 0 it keeps the agent alive and answers two read-only questions on
+It keeps the agent alive and answers two read-only questions on
 loopback only:
   GET /api/health  — cheap "is the process up" check
   GET /api/status  — brain readiness, policy, and the token counter totals
@@ -58,7 +58,13 @@ class _Handler(BaseHTTPRequestHandler):
                     "brains": self.agent.status(),
                     "default_brain": self.agent.default_brain,
                     "policy": {"command_policy": self.agent.policy.name,
-                               "command_execution_enabled": False},
+                               "command_execution_enabled": self.agent.policy.enabled,
+                               "allowlist_version": self.agent.tools.allowlist.version,
+                               "allowlisted_forms": len(self.agent.tools.allowlist.forms),
+                               "allowlist_problem": self.agent.tools.allowlist.problem},
+                    "tools": [spec.name for spec in self.agent.tools.specs()],
+                    "approvals_pending": len(self.agent.tools.approvals.list()),
+                    "audit_file": str(self.agent.tools.audit.path),
                     "doors": {k: v.get("enabled", False) for k, v in self.agent.cfg["doors"].items()},
                     "paired_nodes": len(self.agent.cfg["nodes"]["paired"]),
                     "usage": usage})
