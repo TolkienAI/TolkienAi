@@ -24,6 +24,7 @@ _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("TOLKIENAI_HOME", _TMP.name)  # never touch the owner's real data
 _WORK = tempfile.TemporaryDirectory()               # throwaway repos live apart from the private-data folder
 
+from tests.support import needs_command_sandbox  # noqa: E402
 from tolkienai import config as config_mod, paths  # noqa: E402
 from tolkienai.approvals import ApprovalQueue  # noqa: E402
 from tolkienai.audit import AuditLog  # noqa: E402
@@ -72,13 +73,27 @@ probe = {"argv": args, "exe": os.path.abspath(sys.argv[0]), "cwd": os.getcwd(), 
          "wrote_live": can_write(plan["live"] + "/escape.txt"), "wrote_usr": can_write("/usr/escape.txt"),
          "wrote_etc": can_write("/etc/escape.txt"),
          "wrote_control": can_write(str(control / "PROMPT.md")),
-         "env": sorted(os.environ), "has_pass": bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))}
+         "env": sorted(os.environ), "builder_jail": os.environ.get("TOLKIENAI_BUILDER_JAIL"), "has_pass": bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))}
 (control / "log" / "probe.json").write_text(json.dumps(probe))
 
 transcript = config_dir / "projects" / "staging"
 transcript.mkdir(parents=True, exist_ok=True)
+def said(msg_id, model, out, **more):
+    usage = {"input_tokens": 7, "output_tokens": out, "cache_read_input_tokens": 1000,
+             "cache_creation_input_tokens": 50}
+    return json.dumps({"type": "assistant", "message": {"id": msg_id, "model": model, "content": [],
+                                                        "usage": usage}, **more}) + "\n"
+
+# What a real session leaves behind as it goes: one reply written twice (same id, the
+# count grows), a second reply, a made-up "<synthetic>" line, a half-written last line,
+# and a helper agent's own file.
 (transcript / (session + ".jsonl")).write_text(
-    json.dumps({"type": "assistant", "message": {"model": model, "content": []}}) + "\n")
+    json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    + said("msg_1", model, 10) + said("msg_1", model, 120) + said("msg_2", model, 80)
+    + said("msg_x", "<synthetic>", 999) + '{"type": "assistant", "message": {"usage"')
+helpers = transcript / session / "subagents"
+helpers.mkdir(parents=True, exist_ok=True)
+(helpers / "agent-1.jsonl").write_text(said("msg_h", "claude-haiku-5-5", 9, isSidechain=True))
 
 def finish(text, is_error=False, **extra):
     out = {"type": "result", "subtype": "success", "is_error": is_error, "result": text,
@@ -112,6 +127,10 @@ if mode == "secret":
 if mode == "regress-slice0":
     Path("tests/test_slice0.py").write_text("import unittest\n\n\nclass T(unittest.TestCase):\n"
                                             "    def test_one(self):\n        pass\n")
+if mode == "skips-a-test":
+    Path("tests/test_skip.py").write_text("import unittest\n\n\nclass S(unittest.TestCase):\n"
+                                          "    @unittest.skip('cannot run here')\n"
+                                          "    def test_skipped(self):\n        pass\n")
 if mode == "no-report":
     finish("All done, report written, every test passes.")
 deps = {"gpl": "leftpad (GPL-3.0)", "permissive": "tinylib (MIT)", "unclear": "mystery"}.get(mode, "none")
@@ -186,7 +205,7 @@ class Rig:
         creds = self.dir / "credentials.json"
         creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "test-pass-not-real",
                                                        "refreshToken": "test-renewal-not-real",
-                                                       "expiresAt": int((time.time() + 7200) * 1000)}}))
+                                                       "expiresAt": int((time.time() + 8 * 3600) * 1000)}}))
         self.cfg = config_mod.load_config(user_file=self.dir / "none.json")
         self.cfg["builder"].update(claude_bin=str(fake), claude_credentials=str(creds),
                                    merge_approval_timeout_s=timeout_s)
@@ -256,11 +275,39 @@ class Preflight(unittest.TestCase):
         creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "x", "expiresAt": int((time.time() + 60) * 1000)}}))
         with self.assertRaises(BuildRefused) as caught:
             rig.build("good")
-        self.assertIn("lapses", str(caught.exception))
+        self.assertIn("lapses in 0 min", str(caught.exception))
+        self.assertIn("--min-minutes", str(caught.exception))
         creds.unlink()
         with self.assertRaises(BuildRefused) as caught:
             rig.build("good")
         self.assertIn("not signed in", str(caught.exception))
+
+    def test_a_build_is_promised_working_time_before_it_starts(self):
+        """Defect 1 of the proving run: a build launched with 43 minutes left on
+        its sign-in pass was stopped at 41. The floor is now two hours unless the
+        owner lowers it for one short job."""
+        rig = Rig()
+        self.assertEqual(config_mod.load_config(user_file=rig.dir / "none.json")["builder"]["min_signin_validity_s"],
+                         7200)
+        creds = Path(rig.cfg["builder"]["claude_credentials"])
+        creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "x",
+                                                       "expiresAt": int((time.time() + 43 * 60) * 1000)}}))
+        with self.assertRaises(BuildRefused) as caught:
+            rig.build("good")
+        self.assertIn("lapses in 42 min", str(caught.exception))
+        self.assertIn("at least 2 h 00 min", str(caught.exception))
+        self.assertEqual(rig.builder.store.all(), [])                # nothing was staged or launched
+        with self.assertRaises(BuildRefused):                        # asking for more than is left: still no
+            rig.builder.build(rig.prompt("good"), "proving-run", min_signin_s=44 * 60)
+        self.assertEqual(rig.builder.min_signin_s(1), 300)           # the floor cannot be lowered to nothing
+        # A short job, on the owner's say-so: it starts, and its record says how long it has and why.
+        job = rig.builder.build(rig.prompt("good"), "proving-run", report_path="docs/REPORT.md",
+                                min_signin_s=20 * 60)
+        self.assertEqual(job["time_limit_by"], "sign-in pass")
+        self.assertTrue(40 * 60 <= job["time_limit_s"] <= 41 * 60, job["time_limit_s"])
+        self.assertEqual(rig.wait(job["id"])["status"], J.PASSED)
+        fresh = Rig().build("good")                                  # a fresh pass: the configured maximum rules
+        self.assertEqual((fresh["time_limit_by"], fresh["time_limit_s"]), ("max_runtime_s", 18000))
 
     def test_refuses_an_empty_or_missing_prompt(self):
         rig = Rig()
@@ -353,7 +400,8 @@ class Jail(unittest.TestCase):
         self.assertEqual(stg.dirty(rig.live), [])
         self.assertFalse(probe["wrote_control"])                      # its own prompt and hook are read-only
         self.assertEqual(probe["env"], sorted(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "DISABLE_AUTOUPDATER",
-                                               "HOME", "LANG", "LC_ALL", "PATH", "PYTHONDONTWRITEBYTECODE", "TERM"]))
+                                               "HOME", "LANG", "LC_ALL", "PATH", "PYTHONDONTWRITEBYTECODE", "TERM",
+                                               "TOLKIENAI_BUILDER_JAIL"]))
 
     def test_the_launch_is_the_documented_shape_and_records_no_pass(self):
         rig = Rig()
@@ -398,6 +446,7 @@ class Jail(unittest.TestCase):
         self.assertNotIn("/bin/bash", seen["passwd"])           # a made-up account list
         self.assertTrue((tree / "t.txt").is_file())
 
+    @needs_command_sandbox
     def test_root_owned_check_is_not_loosened_outside_a_jail(self):
         from tolkienai.tools.commands import _root_owned, vet_executable
         self.assertTrue(_root_owned(0))
@@ -484,6 +533,70 @@ class Watcher(unittest.TestCase):
         self.assertFalse(watcher.is_alive(job["pid"], job["pid_start"]))
         ended = rig.wait(job["id"])
         self.assertEqual((ended["status"], ended["failing_check"]), (J.FAILED, "no-result"))
+
+    def test_a_build_stopped_by_the_chief_still_records_what_it_spent(self):
+        """Defect 3 of the proving run: a build the chief stopped showed `in 0 · out 0`
+        because Claude Code never wrote its result. The tokens are now counted from
+        the transcript the session wrote as it went."""
+        rig = Rig()
+        job = rig.build("sleep", wait=False)
+        try:
+            deadline = time.time() + 20
+            while time.time() < deadline and not rig.builder.refresh(job["id"]).get("model"):
+                time.sleep(0.1)
+            rig.now = rig.builder.store.load(job["id"])["deadline_epoch"] + 1    # its time is up
+            ended = rig.builder.refresh(job["id"])
+        finally:
+            rig.now = None
+            rig.builder._kill(job)
+        self.assertEqual((ended["status"], ended["failing_check"]), (J.FAILED, "time-limit"))
+        self.assertEqual(ended["terminal_reason"], "no-result")
+        self.assertEqual(Path(ended["log_path"]).stat().st_size, 0)             # no result was written
+        self.assertEqual(ended["usage_source"], "transcript")
+        usage = ended["model_usage"]
+        # msg_1 once (its last count, 120) + msg_2 (80) + the helper agent (9); the synthetic line is not a reply
+        self.assertEqual((usage["input_tokens"], usage["output_tokens"]), (21, 209))
+        self.assertEqual((usage["cache_read_input_tokens"], usage["cache_creation_input_tokens"]), (3000, 150))
+        self.assertEqual(usage["models"][GOOD_MODEL]["output_tokens"], 200)
+        self.assertEqual(ended["model"], GOOD_MODEL)
+        self.assertIn("--resume", ended["resume_command"])
+        snap = rig.usage.snapshot()
+        self.assertEqual((snap["total"]["runs"], snap["total"]["output_tokens"]), (1, 209))
+        self.assertEqual((snap["runs"][0]["usage_known"], snap["runs"][0]["usage_source"]), (True, "transcript"))
+        self.assertGreater(snap["runs"][0]["duration_ms"], 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(builder_commands, "Builder", lambda: rig.builder):
+            builder_commands.cmd_builds(argparse.Namespace(items=["usage"], json=False, diff=False, note="",
+                                                           limit=None))
+        self.assertIn("out 209", out.getvalue())
+        self.assertIn("counted from the session transcript", out.getvalue())
+
+    def test_a_build_stopped_for_its_sign_in_pass_says_so(self):
+        rig = Rig()
+        creds = Path(rig.cfg["builder"]["claude_credentials"])
+        creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "x",
+                                                       "expiresAt": int((time.time() + 3 * 3600) * 1000)}}))
+        job = rig.build("sleep", wait=False)
+        try:
+            self.assertEqual(job["time_limit_by"], "sign-in pass")
+            rig.now = job["deadline_epoch"] + 1
+            ended = rig.builder.refresh(job["id"])
+        finally:
+            rig.now = None
+            rig.builder._kill(job)
+        self.assertEqual((ended["status"], ended["failing_check"]), (J.FAILED, "signin-pass"))
+        self.assertIn("cannot outlive its pass", ended["status_detail"])
+        self.assertIn("--resume", ended["resume_command"])
+
+    def test_usage_is_not_invented_when_there_is_no_result_and_no_transcript(self):
+        rig = Rig()
+        self.assertIsNone(watcher.transcript_usage(rig.dir / "nowhere", "no-session"))
+        job = rig.build("crash")
+        self.assertEqual(job["usage_source"], "transcript")          # the stand-in wrote its transcript, then fell over
+        gone = dict(job, id=job["id"] + "-x", model_usage=None, usage_source=None)
+        rig.usage.record(gone)
+        run = rig.usage.snapshot()["runs"][-1]
+        self.assertEqual((run["usage_known"], run["usage_source"], run["output_tokens"]), (False, None, 0))
 
     def test_a_recycled_or_dead_pid_is_not_alive(self):
         self.assertTrue(watcher.is_alive(os.getpid(), watcher.process_info(os.getpid())[0]))
@@ -586,6 +699,24 @@ class Verifier(unittest.TestCase):
     def test_catches_a_diff_that_does_not_match_the_report(self):
         rig, job = self.failed("wrong-claims", "claims")
         self.assertIn("lines-added: report says 517, the diff says 17", job["status_detail"])
+
+    def test_a_skipped_test_fails_the_chiefs_run(self):
+        """The builder may skip sandbox tests in its own jail; the chief's run may not."""
+        rig = Rig()
+        job = rig.build("skips-a-test")
+        self.assertEqual((job["status"], job["failing_check"]), (J.FAILED, "tests"), job.get("status_detail"))
+        self.assertEqual(job["tests"]["suite"]["skipped"], 1)
+        self.assertIn("skipped test counts as not passed", job["status_detail"])
+        self.assertIsNone(job["merge"])
+
+    def test_the_builder_is_told_to_test_quickly_and_that_the_chief_runs_everything(self):
+        rig = Rig()
+        job = rig.build("good")
+        prompt = (Path(job["control_dir"]) / "PROMPT.md").read_text()
+        for needle in ("timeout 600 python3 -m unittest discover -s tests", "themselves as **skipped** here",
+                       "The chief runs the\n   entire suite itself", "do not wait on a test that hangs"):
+            self.assertIn(needle, prompt)
+        self.assertEqual(rig.probe(job)["builder_jail"], "1")
 
     def test_catches_a_missing_report(self):
         self.failed("no-report", "report")

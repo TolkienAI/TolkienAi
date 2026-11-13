@@ -29,12 +29,25 @@ Errin Tolkien. You are working in a staging copy of TolkienAI's own repo.
    and only after the owner approves the merge.
 3. **Build the slice below, and only that slice.** SPEC.md (copied at the end)
    outranks the slice prompt.
-4. **Run the tests in staging** before you finish:
-   `python3 -m unittest discover -s tests` (the whole suite) and
-   `python3 -m unittest tests.test_slice0` (all {slice0_min} Slice 0 tests must still
-   pass). An acceptance test that needs the live service, a phone, or the
-   owner cannot be run from staging: mark it BLOCKED-ON-CHIEF or
-   BLOCKED-ON-OWNER. Never report a test you did not run as passed.
+4. **Run the tests in staging** before you finish — quickly, and once:
+   - while you work, run only the test files your change touches
+     (`python3 -m unittest tests.test_<name>`);
+   - before you finish, run `timeout 600 python3 -m unittest discover -s tests`
+     (the whole suite; about a minute) and
+     `python3 -m unittest tests.test_slice0` (no Slice 0 test may fail; the
+     chief requires all {slice0_min} to pass).
+   Your jail cannot run the agent's command sandbox, so the few tests that
+   need it (marked `@needs_command_sandbox`, one of them in Slice 0) report
+   themselves as **skipped** here. That is expected: say how many were
+   skipped in the report and move on. Do not try to make them run,
+   and do not wait on a test that hangs — if the suite has not finished in
+   10 minutes, stop it, say so in the report, and finish. **The chief runs the
+   entire suite itself, in its own jail, where nothing may be skipped**; your
+   run is a quick check for you, not the verdict. A test you add must not skip
+   itself: in the chief's run a skipped test fails the build.
+   An acceptance test that needs the live service, a phone, or the owner
+   cannot be run from staging: mark it BLOCKED-ON-CHIEF or BLOCKED-ON-OWNER.
+   Never report a test you did not run as passed.
 5. **Write the report to `{report_path}`** (inside staging): what was built ·
    test results with real output · every dependency added and its licence ·
    deviations from SPEC.md and why · what is left for the chief and the owner.
@@ -45,7 +58,7 @@ Errin Tolkien. You are working in a staging copy of TolkienAI's own repo.
    files-changed: <number>
    lines-added: <number>
    lines-removed: <number>
-   tests-run: <number of tests the whole suite ran>
+   tests-run: <number of tests the whole suite ran, skipped ones included>
    new-dependencies: none
    ```
 

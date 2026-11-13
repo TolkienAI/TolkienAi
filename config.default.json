@@ -57,7 +57,7 @@
     "model_flag": "fable",
     "expected_model": "claude-fable-5-2",
     "max_runtime_s": 18000,
-    "min_signin_validity_s": 1200,
+    "min_signin_validity_s": 7200,
     "watch_interval_s": 60,
     "merge_approval_timeout_s": 600,
     "keep_after_no_s": 86400,

@@ -156,7 +156,10 @@ class BuilderUsage:
                    "started_at": job.get("started_at"), "finished_at": job.get("finished_at"),
                    "duration_ms": int(job.get("duration_ms") or 0), "num_turns": job.get("num_turns"),
                    "terminal_reason": job.get("terminal_reason"), "status": job.get("status"),
-                   "usage_known": bool(usage),
+                   "usage_known": bool(usage.get("models")),
+                   # "result" = Claude Code's own final count; "transcript" = counted by the chief from
+                   # the session transcript because the run never wrote a result (a floor, not a total).
+                   "usage_source": job.get("usage_source") if usage.get("models") else None,
                    "input_tokens": int(usage.get("input_tokens") or 0),
                    "output_tokens": int(usage.get("output_tokens") or 0),
                    "cache_read_input_tokens": int(usage.get("cache_read_input_tokens") or 0),

@@ -15,6 +15,7 @@ from pathlib import Path
 _TMP = tempfile.TemporaryDirectory()
 os.environ["TOLKIENAI_HOME"] = _TMP.name  # never touch the owner's real data
 
+from tests.support import needs_command_sandbox  # noqa: E402
 from tolkienai import config as config_mod  # noqa: E402
 from tolkienai.agent import Agent  # noqa: E402
 from tolkienai.brains import BrainError, BrainNotReady, Completed, Delta, Message, Usage  # noqa: E402
@@ -221,6 +222,7 @@ class AgentTests(unittest.TestCase):
         with self.assertRaises(SessionError):
             store.load("../escape", door="test_chat", domain="private")
 
+    @needs_command_sandbox
     def test_command_policy_is_strict(self):
         # Slice 0 asserted "blocks everything" because no runner existed. Slice 2 has one:
         # an exact approved form is allowlisted, anything else needs approval, "off" blocks all.

@@ -116,6 +116,61 @@ def transcript_model(control_dir: str | Path, session_id: str) -> str | None:
     return None
 
 
+_USAGE_KEYS = (("input_tokens", "inputTokens"), ("output_tokens", "outputTokens"),
+               ("cache_read_input_tokens", "cacheReadInputTokens"),
+               ("cache_creation_input_tokens", "cacheCreationInputTokens"))
+
+
+def transcript_usage(control_dir: str | Path, session_id: str) -> dict | None:
+    """Tokens counted from the session transcript Claude Code writes as it goes,
+    in the shape of its own `modelUsage` block. This is what a run that never
+    wrote a result (stopped by the chief, crashed) is known to have spent.
+
+    A reply is written as several lines that repeat one message id, so each id
+    is counted once (its largest figures). Transcripts of helper agents started
+    by the session are included. None if nothing usable is there."""
+    projects = Path(control_dir) / "claude-home" / "projects"
+    try:
+        files = sorted(set(projects.glob(f"*/{session_id}.jsonl")) | set(projects.glob(f"*/{session_id}/**/*.jsonl")))
+    except OSError:
+        return None
+    replies: dict[str, tuple[str, dict]] = {}
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for number, line in enumerate(handle):
+                    if '"usage"' not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue          # a half-written last line: the run was stopped mid-write
+                    if not isinstance(record, dict) or record.get("type") != "assistant":
+                        continue
+                    message = record.get("message")
+                    if not isinstance(message, dict):
+                        continue
+                    usage, model = message.get("usage"), message.get("model")
+                    if not isinstance(usage, dict) or not model or str(model).startswith("<"):
+                        continue
+                    key = str(message.get("id") or f"{path}:{number}")
+                    counts = replies.get(key, (model, {}))[1]
+                    for theirs, _ in _USAGE_KEYS:
+                        try:
+                            counts[theirs] = max(int(counts.get(theirs) or 0), int(usage.get(theirs) or 0))
+                        except (TypeError, ValueError):
+                            pass
+                    replies[key] = (str(model), counts)
+        except OSError:
+            continue
+    totals: dict[str, dict] = {}
+    for model, counts in replies.values():
+        bucket = totals.setdefault(model, {ours: 0 for _, ours in _USAGE_KEYS})
+        for theirs, ours in _USAGE_KEYS:
+            bucket[ours] += counts.get(theirs, 0)
+    return totals or None
+
+
 def count_lines(path: str | Path) -> int:
     try:
         with open(path, "rb") as handle:

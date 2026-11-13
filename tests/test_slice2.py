@@ -21,6 +21,7 @@ os.environ.setdefault("TOLKIENAI_HOME", _TMP.name)  # never touch the owner's re
 import logging  # noqa: E402
 
 from tolkienai import config as config_mod, paths  # noqa: E402
+from tests.support import needs_command_sandbox  # noqa: E402
 from tolkienai.agent import Agent  # noqa: E402
 from tolkienai.approvals import ApprovalError, ApprovalQueue, describe  # noqa: E402
 from tolkienai.audit import AuditError, AuditLog  # noqa: E402
@@ -200,12 +201,14 @@ class AllowlistTests(unittest.TestCase):
     def setUp(self):
         self.allow = Allowlist()
 
+    @needs_command_sandbox
     def test_policy_file_matches_the_approved_document(self):
         self.assertIsNone(self.allow.problem)
         self.assertEqual(self.allow.recorded, 28)
         self.assertEqual([f.id for f in self.allow.forms], [f"L{i:02d}" for i in range(1, 15)])
         self.assertEqual(self.allow.unusable, {})
 
+    @needs_command_sandbox
     def test_exact_forms_match(self):
         self.assertEqual(self.allow.match("df -l -h").id, "L07")
         self.assertEqual(self.allow.match("uname -a").id, "L01")
@@ -264,6 +267,7 @@ class RunnerTests(unittest.TestCase):
         self.rig = Rig()
         self.run = self.rig.runner
 
+    @needs_command_sandbox
     def test_allowlisted_form_runs_its_pinned_argv(self):
         out = self.run.run_form(Allowlist().match("id -u"))
         self.assertTrue(out.ran)
@@ -406,6 +410,7 @@ class ApprovalQueueTests(unittest.TestCase):
 # ---------------------------------------------------------------- commands through the gate
 
 class CommandGateTests(unittest.TestCase):
+    @needs_command_sandbox
     def test_allowlisted_command_runs_without_approval(self):
         rig = Rig()
         result = rig.call("run_command", command="df -l -h", reason="check disk")
@@ -737,6 +742,7 @@ def make_agent(brain, rig, cfg=None):
 
 
 class AgentToolLoopTests(unittest.TestCase):
+    @needs_command_sandbox
     def test_tools_run_through_the_gate_and_every_brain_call_is_counted(self):
         rig = Rig()
         (rig.ws / "hello.txt").write_text("hi from the jail")
@@ -851,6 +857,7 @@ class _FakeGeminiTools(BaseHTTPRequestHandler):
 
 
 class GeminiToolCallingTests(unittest.TestCase):
+    @needs_command_sandbox
     def test_declares_tools_and_round_trips_a_call_with_its_signature(self):
         server = HTTPServer(("127.0.0.1", 0), _FakeGeminiTools)
         threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -8,7 +8,7 @@ direct file / git / process check made by the chief:
   secrets       nothing secret-looking in the diff (a hit quarantines the job)
   claims        the report's stated files / lines match the real diff
   dependencies  every new dependency is declared and MIT / BSD / Apache-2.0
-  tests         the slice's test suite passes (run here, counted here)
+  tests         the slice's test suite passes (run here, counted here; nothing skipped)
   slice0-tests  the Slice 0 tests still pass (a regression is a fail)
 
 Tests are builder-written code, so they run inside the jail with no network
@@ -193,8 +193,13 @@ def test_tree(tree: Path, job: dict, bcfg: dict, *, home: Path, log) -> tuple[li
     suite_result = run_tests(tree, suite, home=home, timeout_s=timeout, log=log)
     slice0_result = run_tests(tree, slice0, home=home, timeout_s=timeout, log=log)
     slice0_ok = slice0_result["ok"] and slice0_result["passed"] >= minimum
+    # The builder's own quick run may skip the tests its jail cannot run. The chief's run is
+    # the verdict, so here a skipped test is a test that did not pass.
+    suite_ok = suite_result["ok"] and not suite_result["skipped"]
+    skip_note = (" — a skipped test counts as not passed in the chief's run"
+                 if suite_result["ok"] and suite_result["skipped"] else "")
     checks = [
-        check("tests", suite_result["ok"], f"{' '.join(suite[1:])}: {describe_tests(suite_result)}"),
+        check("tests", suite_ok, f"{' '.join(suite[1:])}: {describe_tests(suite_result)}{skip_note}"),
         check("slice0-tests", slice0_ok,
               f"Slice 0 tests: {describe_tests(slice0_result)} (at least {minimum} must pass)"),
     ]

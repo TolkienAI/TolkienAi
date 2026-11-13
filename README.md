@@ -34,7 +34,8 @@ TolkienAI is the chief; Claude Code (your existing Claude subscription, on this 
 | `tolkienai builds request <id>` | Ask again after a request expired. |
 | `tolkienai build <prompt-file> --slice NAME --resume <id>` | Continue a build that stopped on the Claude usage limit (or failed), in its kept staging copy. |
 | `tolkienai builds discard <id>` | Remove a finished, unmerged build's staging copy now (otherwise kept 24 hours after a no). |
-| `tolkienai builds usage` | Builder usage — kept apart from the brain token counter. |
+| `tolkienai builds usage` | Builder usage — kept apart from the brain token counter. A build the chief had to stop is still counted, from its session transcript. |
+| `tolkienai build <prompt-file> --min-minutes N` | A build cannot outlive Claude Code's sign-in pass, so by default one only starts with at least 2 hours left on it. For a job you know is short, lower that floor for this one build (5 minutes or more). |
 
 A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude's 5-hour window ran out — not a failure, resume it after the reset) or `blocked` (it never ran, or ran on the wrong model). Builder runs share your Claude 5-hour window with your own Claude Code sessions.
 

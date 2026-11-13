@@ -1,6 +1,6 @@
 """The `tolkienai build` and `tolkienai builds` commands.
 
-  tolkienai build <prompt-file> [--slice NAME] [--resume ID]   commission a build
+  tolkienai build <prompt-file> [--slice NAME] [--resume ID] [--min-minutes N]   commission a build
   tolkienai builds [--limit N]          list jobs (--limit N: only the N most recent)
   tolkienai builds <id> [--diff|--json] one job: record, log tail, diff stat, report
   tolkienai builds approve <id>         say YES to the waiting merge (merges, commits, restarts)
@@ -23,17 +23,31 @@ from pathlib import Path
 from ..approvals import ApprovalError, describe
 from . import jobs as J
 from . import watcher
-from .driver import MERGE_KIND, Builder, BuildRefused
+from .driver import MERGE_KIND, Builder, BuildRefused, hm
 
 VERBS = ("approve", "deny", "request", "discard", "usage")
 
 
-def _tokens(usage: dict | None) -> str:
+def _tokens(usage: dict | None, source: str | None = None) -> str:
     if not usage:
         return "not known yet"
     return (f"in {usage.get('input_tokens', 0):,} · out {usage.get('output_tokens', 0):,} · "
             f"cache read {usage.get('cache_read_input_tokens', 0):,} · "
-            f"cache write {usage.get('cache_creation_input_tokens', 0):,}")
+            f"cache write {usage.get('cache_creation_input_tokens', 0):,}"
+            + (" · counted from the session transcript (the run wrote no result): at least this much"
+               if source == "transcript" else ""))
+
+
+def _time_limit(job: dict) -> str:
+    """How long this build may run, and what sets that limit."""
+    if not job.get("time_limit_s"):
+        return "-"
+    if job.get("time_limit_by") == "sign-in pass":
+        why = (f"its Claude sign-in pass lapses at {job.get('signin_pass_lapses_at')}; "
+               "a build cannot outlive its pass")
+    else:
+        why = "builder.max_runtime_s"
+    return f"may run up to {hm(job['time_limit_s'])} ({why})"
 
 
 def _tests(tests: dict | None) -> str:
@@ -51,8 +65,13 @@ def _line(job: dict) -> str:
 
 def cmd_build(args) -> int:
     builder = Builder()
+    floor = getattr(args, "min_minutes", None)
+    if floor is not None and not 5 <= floor <= 600:
+        print("--min-minutes must be between 5 and 600.")
+        return 2
     try:
-        job = builder.build(args.prompt_file, args.slice, resume=args.resume, report_path=args.report)
+        job = builder.build(args.prompt_file, args.slice, resume=args.resume, report_path=args.report,
+                            min_signin_s=None if floor is None else floor * 60.0)
     except (BuildRefused, J.JobError) as exc:
         print(f"Build refused — nothing was launched.\n{exc}")
         return 1
@@ -62,6 +81,7 @@ def cmd_build(args) -> int:
     print(f"Build {job['id']} launched ({job['slice']}).\n"
           f"  staging : {job['staging_dir']}  (sealed copy of {job['base_commit'][:12]})\n"
           f"  pid     : {job['pid']}\n"
+          f"  time    : {_time_limit(job)}\n"
           f"  log     : {job['log_path']}\n"
           f"  errors  : {job['err_path']}\n"
           f"  watch   : tolkienai builds {job['id']}\n"
@@ -83,7 +103,9 @@ def _show(builder: Builder, job: dict) -> None:
     if job.get("terminal_reason") or job.get("duration_ms"):
         print(f"  ended    : terminal reason {job.get('terminal_reason')} · is_error {job.get('is_error')} · "
               f"{int(job.get('duration_ms') or 0) / 1000:.0f} s · {job.get('num_turns')} turn(s)")
-    print(f"  usage    : {_tokens(job.get('model_usage'))}")
+    if job.get("time_limit_s"):
+        print(f"  time     : {_time_limit(job)}")
+    print(f"  usage    : {_tokens(job.get('model_usage'), job.get('usage_source'))}")
     print(f"  base     : {job['base_commit']}")
     print(f"  staging  : {job['staging_dir']}" + ("  (removed)" if job.get("staging_removed") else ""))
     print(f"  prompt   : {job['prompt_path']}")
@@ -199,7 +221,9 @@ def cmd_builds(args) -> int:
             print(f"\nAll builder runs: {total['runs']} run(s) · {_tokens(total)} · "
                   f"{total['duration_ms'] / 1000:.0f} s")
             for run in snap["runs"]:
-                print(f"  {run['job_id']}: {run['status']} · {run['model']} · {_tokens(run)} · "
+                spent = _tokens(run, run.get("usage_source")) if run.get("usage_known", True) else \
+                    "usage not known (no result and no transcript)"
+                print(f"  {run['job_id']}: {run['status']} · {run['model']} · {spent} · "
                       f"{run['duration_ms'] / 1000:.0f} s · ended: {run['terminal_reason']}")
             return 0
         if verb and len(items) != 2:
@@ -265,6 +289,9 @@ def register(sub) -> None:
     p.add_argument("--resume", metavar="ID", help="continue a limit-stopped or failed build in its staging copy")
     p.add_argument("--report", metavar="PATH", help="where in staging the builder must write its report "
                                                     "(default: docs/<SLICE>-REPORT.md)")
+    p.add_argument("--min-minutes", type=float, metavar="N",
+                   help="start only if Claude Code's sign-in pass is good for at least N more minutes "
+                        "(default: builder.min_signin_validity_s, 2 hours). A build cannot outlive its pass.")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("builds", help="list builds, show one, or approve / deny its merge")

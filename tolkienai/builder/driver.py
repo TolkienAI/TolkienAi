@@ -37,6 +37,13 @@ from . import jobs as J
 from . import prompting, staging as stg, verifier, watcher
 
 MERGE_KIND = "build_merge"
+PASS_MARGIN_S = 120                     # a build is stopped this long before its sign-in pass lapses
+
+
+def hm(seconds: float) -> str:
+    """A length of time in plain words: 45 min, 2 h 05 min."""
+    minutes = max(0, int(seconds // 60))
+    return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
 JAILED_CLAUDE = "/opt/claude-code"      # Claude Code's program folder, as the jail shows it (read-only)
 
 
@@ -128,7 +135,14 @@ class Builder:
         self.audit.write(event, job_id=job["id"], slice=job.get("slice"), **fields)
 
     # -- Deliverable 2: the launcher --------------------------------------
-    def preflight(self) -> str:
+    def min_signin_s(self, override: float | None = None) -> float:
+        """How long the sign-in pass must still be good for before a build may
+        start. A build cannot outlive its pass (the jail has nothing to renew it
+        with), so this is the working time a build is promised at launch."""
+        wanted = float(self.bcfg.get("min_signin_validity_s", 7200)) if override is None else float(override)
+        return max(300.0, wanted)
+
+    def preflight(self, min_signin_s: float | None = None) -> str:
         """Everything that must hold before a build starts. Returns the base commit."""
         dirty = stg.dirty(self.live)
         if dirty:
@@ -147,10 +161,14 @@ class Builder:
             raise BuildRefused(f"Claude Code was not found at {self._expand(self.bcfg.get('claude_bin', ''))}.")
         _, expires = self._signin()
         left = expires - self._clock()
-        if left < float(self.bcfg.get("min_signin_validity_s", 1200)):
+        need = self.min_signin_s(min_signin_s)
+        if left < need:
             raise BuildRefused(
-                f"Claude Code's sign-in pass lapses in {max(0, int(left // 60))} min — too soon to start a build. "
-                "It renews itself the next time Claude Code is used on this machine; try again after that.")
+                f"Claude Code's sign-in pass lapses in {hm(left)} (at {J.iso(expires)}), and a build cannot "
+                f"outlive its pass. This build asks for at least {hm(need)}, so it was not started.\n"
+                "The pass renews itself when Claude Code is next used on this machine after it lapses (a fresh "
+                "one lasts about 8 hours); start the build then. For a job you know is short, lower the floor "
+                "for this one build:  tolkienai build <prompt-file> --min-minutes N")
         probe = subprocess.run(stg.jail_command(net="none", cwd=Path("/"), home=self.home) + ["/bin/true", "true"],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
                                env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"})
@@ -160,7 +178,8 @@ class Builder:
         return stg.head(self.live)
 
     def build(self, prompt_file: str | Path, slice_name: str | None = None, *, resume: str | None = None,
-              report_path: str | None = None, test_command: list[str] | None = None) -> dict:
+              report_path: str | None = None, test_command: list[str] | None = None,
+              min_signin_s: float | None = None) -> dict:
         prompt_file = Path(prompt_file).expanduser().resolve()
         try:
             slice_prompt = prompt_file.read_text(encoding="utf-8")
@@ -184,7 +203,7 @@ class Builder:
             if old.get("quarantined"):
                 raise BuildRefused(f"Build {resume} is quarantined (secret-looking content) and cannot be resumed.")
         try:
-            base = self.preflight()
+            base = self.preflight(min_signin_s)
             if old and base != old["base_commit"]:
                 raise BuildRefused(f"The live repo moved on since build {resume} started "
                                    f"({old['base_commit'][:7]} → {base[:7]}); start a fresh build instead.")
@@ -264,7 +283,10 @@ class Builder:
                  "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
         env = {"HOME": str(self.home), "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8",
                "LC_ALL": "C.UTF-8", "TERM": "dumb", "PYTHONDONTWRITEBYTECODE": "1", "DISABLE_AUTOUPDATER": "1",
-               "CLAUDE_CONFIG_DIR": str(control / "claude-home"), "CLAUDE_CODE_OAUTH_TOKEN": token}
+               "CLAUDE_CONFIG_DIR": str(control / "claude-home"), "CLAUDE_CODE_OAUTH_TOKEN": token,
+               # Tells the repo's own tests they are inside the builder jail, where the command
+               # sandbox cannot work. The chief's verifying run never sets it (see verifier.py).
+               "TOLKIENAI_BUILDER_JAIL": "1"}
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         read_fd, write_fd = os.pipe()
         inside = Path(JAILED_CLAUDE) / exe.relative_to(package)      # where the jail shows the program
@@ -276,7 +298,8 @@ class Builder:
             f"cd {shlex.quote(str(staging))} && " + " ".join(shlex.quote(p) for p in shown_jail + [str(inside), *flags])
             + f" < {shlex.quote(str(control / 'PROMPT.md'))} > {shlex.quote(job['log_path'])}"
             + f" 2> {shlex.quote(job['err_path'])}"
-            + "   # env: HOME PATH LANG CLAUDE_CONFIG_DIR + CLAUDE_CODE_OAUTH_TOKEN (value not recorded)")
+            + "   # env: HOME PATH LANG CLAUDE_CONFIG_DIR TOLKIENAI_BUILDER_JAIL + CLAUDE_CODE_OAUTH_TOKEN "
+              "(value not recorded)")
         self._event("build_launching", job, staging_dir=str(staging), base_commit=job["base_commit"],
                     prompt_path=job["prompt_path"], resumed_from=job.get("resumed_from"))
         try:
@@ -291,10 +314,13 @@ class Builder:
         self._children[proc.pid] = proc
         now = self._clock()
         info = watcher.process_info(proc.pid)
-        limit = min(float(self.bcfg.get("max_runtime_s", 18000)), max(60.0, expires - now - 120))
+        longest = float(self.bcfg.get("max_runtime_s", 18000))
+        pass_left = max(60.0, expires - now - PASS_MARGIN_S)
+        limit = min(longest, pass_left)
         job.update(pid=proc.pid, pid_start=info[0] if info else None, session_id=session_id,
                    started_at=J.iso(now), started_epoch=now, deadline_epoch=now + limit,
-                   signin_pass_lapses_at=J.iso(expires))
+                   signin_pass_lapses_at=J.iso(expires), signin_left_s=int(expires - now),
+                   time_limit_s=int(limit), time_limit_by="sign-in pass" if pass_left < longest else "max_runtime_s")
         if note != "ok":
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -348,9 +374,17 @@ class Builder:
             if now > float(job.get("deadline_epoch") or now + 1):
                 self._kill(job)
                 self._finish_run(job)
-                self._close(job, J.FAILED, "time-limit",
-                            "stopped: the build ran past its time limit (its sign-in pass or the configured "
-                            "maximum). The staging copy is kept; it can be resumed.")
+                if job.get("time_limit_by") == "sign-in pass":
+                    self._close(job, J.FAILED, "signin-pass",
+                                f"stopped after {hm(now - float(job.get('started_epoch') or now))}: its Claude "
+                                f"sign-in pass was about to lapse ({job.get('signin_pass_lapses_at')}) and a build "
+                                "cannot outlive its pass. The staging copy is kept; resume it once Claude Code "
+                                "has a fresh pass.")
+                else:
+                    self._close(job, J.FAILED, "time-limit",
+                                "stopped: the build ran past the configured maximum "
+                                f"({hm(float(job.get('time_limit_s') or 0))}, builder.max_runtime_s). The staging "
+                                "copy is kept; it can be resumed.")
                 return
             self._save(job)
             return
@@ -408,6 +442,15 @@ class Builder:
         else:
             job.update(terminal_reason="no-result", is_error=True,
                        duration_ms=int((self._clock() - float(job.get("started_epoch") or self._clock())) * 1000))
+        if (job.get("model_usage") or {}).get("models"):
+            job["usage_source"] = "result"
+        else:
+            # No result was written (stopped by the chief, or it fell over): the tokens were
+            # still spent. Count them from the transcript the session wrote as it went.
+            counted = watcher.transcript_usage(job["control_dir"], job.get("session_id", ""))
+            if counted:
+                job.update(model_usage=J.summarise_model_usage(counted), usage_source="transcript")
+                job["model"] = job.get("model") or watcher.main_model({"modelUsage": counted})
         return result
 
     def _close(self, job: dict, status: str, failing: str | None, detail: str) -> None:
