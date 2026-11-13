@@ -28,7 +28,7 @@ TolkienAI is the chief; Claude Code (your existing Claude subscription, on this 
 | Command | What it does |
 |---|---|
 | `tolkienai build <prompt-file> [--slice NAME]` | Commission a build. Refuses if this repo has uncommitted changes. Returns at once; the build runs in the background. |
-| `tolkienai builds` | List builds with status and merge state. |
+| `tolkienai builds` | List builds with status and merge state. `--limit N` shows only the N most recent. |
 | `tolkienai builds <id>` | One build: status, real PID, log tail, model, usage, checks, diff stat, report summary. `--diff` prints the full diff, `--json` the raw record. |
 | `tolkienai builds approve <id>` / `deny <id>` | The merge gate. Yes = merge, commit, restart the service, roll back if it does not come back healthy. No, or no answer in 10 minutes = nothing happens. (`tolkienai approve <request-id>` does the same thing — one queue, several doors.) |
 | `tolkienai builds request <id>` | Ask again after a request expired. |

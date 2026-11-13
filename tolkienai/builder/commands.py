@@ -1,7 +1,7 @@
 """The `tolkienai build` and `tolkienai builds` commands.
 
   tolkienai build <prompt-file> [--slice NAME] [--resume ID]   commission a build
-  tolkienai builds                      list jobs
+  tolkienai builds [--limit N]          list jobs (--limit N: only the N most recent)
   tolkienai builds <id> [--diff|--json] one job: record, log tail, diff stat, report
   tolkienai builds approve <id>         say YES to the waiting merge (merges, commits, restarts)
   tolkienai builds deny <id>            say NO (nothing merges, nothing restarts)
@@ -149,12 +149,33 @@ def _show(builder: Builder, job: dict) -> None:
             pass
 
 
+def _limit(args) -> int | None:
+    """The --limit value as a whole number of 1 or more; None when the flag was
+    not given. Raises ValueError for anything else."""
+    raw = getattr(args, "limit", None)
+    if raw is None:
+        return None
+    text = str(raw)
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise ValueError(text)
+    return int(text)
+
+
 def cmd_builds(args) -> int:
-    builder = Builder()
     items = list(args.items)
+    limit = None
+    if not items:
+        try:
+            limit = _limit(args)
+        except ValueError as exc:
+            print(f"--limit must be a whole number of 1 or more, not {str(exc)!r}.")
+            return 2
+    builder = Builder()
     try:
         if not items:
             jobs = builder.tick()
+            if limit is not None:
+                jobs = jobs[-limit:]
             if args.json:
                 print(json.dumps(jobs, indent=2, ensure_ascii=False))
                 return 0
@@ -251,5 +272,7 @@ def register(sub) -> None:
                    help="nothing = list · ID = one build · approve ID / deny ID = the merge gate")
     p.add_argument("--diff", action="store_true", help="with an ID: print the full staging diff")
     p.add_argument("--json", action="store_true", help="raw job record(s)")
+    p.add_argument("--limit", metavar="N", nargs="?", const="",
+                   help="with the list: show only the N most recent builds")
     p.add_argument("--note", default="", help="with approve / deny: a note for the audit log")
     p.set_defaults(func=cmd_builds)

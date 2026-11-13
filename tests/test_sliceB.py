@@ -7,6 +7,9 @@ repo; a fake service control plays systemd. Everything lives in a temp folder.
 Run:  python3 -m unittest tests.test_sliceB -v
 """
 
+import argparse
+import contextlib
+import io
 import json
 import os
 import stat
@@ -15,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("TOLKIENAI_HOME", _TMP.name)  # never touch the owner's real data
@@ -25,6 +29,7 @@ from tolkienai.approvals import ApprovalQueue  # noqa: E402
 from tolkienai.audit import AuditLog  # noqa: E402
 from tolkienai.builder import jobs as J, staging as stg, verifier, watcher  # noqa: E402
 from tolkienai.builder import tool_hook  # noqa: E402
+from tolkienai.builder import commands as builder_commands  # noqa: E402
 from tolkienai.builder.driver import Builder, BuildRefused  # noqa: E402
 from tolkienai.secrets import Secrets  # noqa: E402
 
@@ -803,6 +808,68 @@ class Accounting(unittest.TestCase):
         self.assertEqual(J.report_name("proving-run"), "docs/PROVING-RUN-REPORT.md")
         with self.assertRaises(J.JobError):
             rig.builder.store.load("../../etc/passwd")
+
+
+class BuildsLimit(unittest.TestCase):
+    """`tolkienai builds --limit N` — only the N most recent builds in the list."""
+
+    def setUp(self):
+        self.rig = Rig()
+        self.ids = [f"build-2026110{n}-limit-test" for n in range(1, 6)]     # oldest first
+        for n, job_id in enumerate(self.ids, start=1):
+            self.rig.builder.store.save({"id": job_id, "slice": "limit-test", "status": J.FAILED,
+                                         "merge": None, "created_at": f"2026-11-0{n}T09:00:00"})
+
+    def builds(self, *argv):
+        parser = argparse.ArgumentParser(prog="tolkienai")
+        builder_commands.register(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["builds", *argv])
+        out = io.StringIO()
+        with mock.patch.object(builder_commands, "Builder", lambda: self.rig.builder), \
+                contextlib.redirect_stdout(out):
+            code = args.func(args)
+        return code, out.getvalue()
+
+    def listed(self, text):
+        return [line.split()[0] for line in text.splitlines() if line.startswith("build-")]
+
+    def test_limit_keeps_the_newest_n_oldest_first(self):
+        code, out = self.builds("--limit", "2")
+        self.assertEqual((code, self.listed(out)), (0, self.ids[-2:]))
+        code, out = self.builds("--limit", "1")
+        self.assertEqual((code, self.listed(out)), (0, self.ids[-1:]))
+        code, out = self.builds("--limit", "50")                  # more than there are: all of them
+        self.assertEqual((code, self.listed(out)), (0, self.ids))
+        code, out = self.builds("--limit", "3", "--json")
+        self.assertEqual((code, [job["id"] for job in json.loads(out)]), (0, self.ids[-3:]))
+
+    def test_no_flag_shows_every_build(self):
+        code, out = self.builds()
+        self.assertEqual((code, self.listed(out)), (0, self.ids))
+        code, out = self.builds("--json")
+        self.assertEqual((code, [job["id"] for job in json.loads(out)]), (0, self.ids))
+
+    def test_a_bad_value_is_refused_in_one_plain_line(self):
+        for bad in ("0", "-1", "two", "1.5", "", "+3"):
+            code, out = self.builds(f"--limit={bad}")
+            self.assertEqual(code, 2, bad)
+            self.assertEqual(len(out.splitlines()), 1, bad)
+            self.assertIn("--limit must be a whole number of 1 or more", out)
+            self.assertEqual(self.listed(out), [], bad)
+        code, out = self.builds("--limit")                        # the flag with no value at all
+        self.assertEqual((code, len(out.splitlines())), (2, 1))
+
+    def test_the_flag_only_affects_the_list(self):
+        code, out = self.builds(self.ids[0], "--limit", "nonsense", "--json")
+        self.assertEqual((code, json.loads(out)["id"]), (0, self.ids[0]))
+        code, out = self.builds("usage", "--limit", "0", "--json")
+        self.assertEqual((code, json.loads(out)["total"]["runs"]), (0, 0))
+        legacy = argparse.Namespace(items=[], diff=False, json=True, note="")   # callers that never set it
+        out = io.StringIO()
+        with mock.patch.object(builder_commands, "Builder", lambda: self.rig.builder), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(builder_commands.cmd_builds(legacy), 0)
+        self.assertEqual(len(json.loads(out.getvalue())), 5)
 
 
 if __name__ == "__main__":
