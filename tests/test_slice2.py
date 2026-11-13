@@ -766,6 +766,8 @@ class AgentToolLoopTests(unittest.TestCase):
         self.assertIn("leash", brain.seen[0]["system"])
         self.assertIn("unclear", brain.seen[0]["system"])
         self.assertIn("outside your job", brain.seen[0]["system"])
+        self.assertIn("tells you it is", brain.seen[0]["system"])
+        self.assertIn("Never refuse", brain.seen[0]["system"])
         # every call is in the audit log; the session keeps what was asked, not the output
         self.assertEqual(len(rig.events("tool_call")), 3)
         self.assertEqual(len(rig.events("tool_result")), 3)

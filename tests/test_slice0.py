@@ -205,6 +205,8 @@ class AgentTests(unittest.TestCase):
         self.assertIn("Errin Tolkien", system)
         self.assertIn("unclear", system)
         self.assertIn("outside your job", system)
+        self.assertIn("tells you it is", system)
+        self.assertIn("Never refuse", system)
 
     def test_unknown_brain_and_disabled_door_are_refused(self):
         agent = make_agent({"gemini": FakeBrain()})
