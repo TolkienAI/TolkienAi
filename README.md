@@ -3,7 +3,8 @@
 A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md`.
 
 **Slice 0:** the service runs, two brains sit behind one interface, and the token counter is on.
-**Slice 2 (this build):** hands — files, commands and web fetch, each on a leash, with ask-first approvals and an audit log. (Slice 1, the Telegram door, is not built yet.)
+**Slice 1 (this build, 0.5.0):** the Telegram door — message it from your phone, `/brain`, `/usage`, and ✅/❌ approval buttons.
+**Slice 2:** hands — files, commands and web fetch, each on a leash, with ask-first approvals and an audit log.
 **Slice B:** the builder-driver — TolkienAI commissions Claude Code to build itself, behind a merge gate.
 **Slice 3:** the web face — chat, token counter, approval buttons and the audit log on a page, for paired devices on the tailnet.
 
@@ -62,6 +63,25 @@ What a paired device can and cannot do: a chat turn goes through the same agent 
 
 The phone and desktop apps use the same endpoints as the page: `docs/API-CONTRACT.md` is the contract, as served.
 
+## The Telegram door (Slice 1)
+
+The service long-polls Telegram from the server. No webhook, no open port, nothing public. The bot token lives only in `~/.tolkienai/secrets.env` as `TELEGRAM_BOT_TOKEN`.
+
+**Pairing, once.** Send `/start` to the bot. It answers that a one-time code was written to the service log on the server; read it there (`grep telegram_pairing_code logs/tolkienai.log | tail -1`) and send it to the bot. Your Telegram user id is then saved as `telegram.owner_id` in `~/.tolkienai/config.json`, and that account is the only one that ever gets an answer. Everyone else — other accounts, groups, other people's button taps — gets silence and a `telegram_ignored` line in the log.
+
+| On Telegram | What it does |
+|---|---|
+| any message | One turn with the selected brain. The reply is edited in place as it streams; long replies are split at Telegram's 4096 limit. Same allowlist, approvals, sandbox, token counter and audit log as every other door. |
+| `/brain` · `/brain chatgpt` | Show the brains with buttons, or switch. |
+| `/usage` | The token counter: last turn, this conversation, each brain since reset and all time. |
+| `/new` | Start a fresh conversation. |
+| ✅ Approve / ❌ Deny | Every pending approval request — whichever door asked — arrives as a card naming the exact action. ✅ runs it once; ❌ or no tap in 10 minutes runs nothing. A build merge can be denied here but is approved in a terminal. |
+
+| On the server | What it does |
+|---|---|
+| `tolkienai telegram` | Is the door on, is the token there, which account is paired. |
+| `tolkienai telegram unpair` | Forget the paired account. The bot answers nobody until someone pairs again. |
+
 ## Where things live
 
 | What | Where |
@@ -90,11 +110,12 @@ The phone and desktop apps use the same endpoints as the page: `docs/API-CONTRAC
     tolkienai/usage.py      the token counter
     tolkienai/safety.py     abliterated-brain warning gate + STRICT command policy
     tolkienai/tools/        the tool gate (__init__), file jail, command allowlist + sandboxed runner, web fetch
-    tolkienai/approvals.py  the ask-first queue (CLI today; Telegram and web plug in later)
+    tolkienai/approvals.py  the ask-first queue (CLI, web page and Telegram buttons all decide here)
     tolkienai/audit.py      the append-only audit log
     tolkienai/sessions.py   durable conversations
     tolkienai/builder/      the builder-driver: jobs, staging, jail, watcher, verifier, merge gate
     tolkienai/web/          the web face and the client API: routes, tailnet-only checks, the page
+    tolkienai/telegram/     the Telegram door: Bot API over urllib, pairing, streaming replies, approval cards
     tolkienai/nodes.py      paired devices: one-time codes, tokens (hashed), capabilities
     tolkienai/service.py    the systemd service (loopback health/status only)
     tolkienai/cli.py        the `tolkienai` command

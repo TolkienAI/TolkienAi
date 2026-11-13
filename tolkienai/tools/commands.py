@@ -259,6 +259,14 @@ class CommandRunner:
                 totals[key.data] += len(data)
         sel.close()
         os.close(status_r)
+        if not out.timed_out:
+            # Its output closed, so it is finishing. Many tools close stdout and stderr a moment
+            # BEFORE they exit; killing in that gap would report a clean run as exit -9. Give it
+            # a short, bounded moment to exit on its own — the kill below still happens.
+            try:
+                proc.wait(timeout=max(0.0, min(2.0, deadline - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                pass
         try:
             os.killpg(proc.pid, signal.SIGKILL)  # the whole group: no stragglers left behind
         except (ProcessLookupError, PermissionError):

@@ -17,6 +17,7 @@
   pair        make a one-time code to pair a browser, phone or desktop app
   nodes       list paired devices
   unpair      remove a paired device
+  telegram    show the Telegram door's state; `tolkienai telegram unpair` forgets the paired account
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from .nodes import CAPABILITIES, NodeError, NodeStore
 from .safety import BrainBlocked
 from .sessions import SessionError
 from .storage import StorageError
-from .usage import format_counter
+from .usage import format_bucket, format_counter
 
 
 class TerminalDoor:
@@ -159,10 +160,7 @@ def _print_brains(agent: Agent) -> None:
             print(f"    to fix: {st['owner_action']}")
 
 
-def _bucket(b: dict) -> str:
-    unknown = f" · {b['turns_usage_unknown']} turn(s) with unreported usage" if b["turns_usage_unknown"] else ""
-    return (f"in {b['input_tokens']:,} · out {b['output_tokens']:,} · total {b['total_tokens']:,} · "
-            f"{b['turns']} turn(s) · est. cost ${b['est_cost_usd']:.2f}{unknown}")
+_bucket = format_bucket
 
 
 def _print_usage(agent: Agent) -> None:
@@ -405,6 +403,35 @@ def cmd_unpair(args) -> int:
     return 0
 
 
+def cmd_telegram(args) -> int:
+    from .secrets import Secrets
+    from .telegram import DOOR, TOKEN_NAME, Pairing, PairingError
+    cfg = load_config()
+    _, audit = _queue()
+    pairing = Pairing(audit=audit)
+    try:
+        if args.action == "unpair":
+            previous = pairing.unpair(by=f"cli:{getpass.getuser()}")
+            print(f"Unpaired Telegram account {previous}. The bot answers nobody until someone pairs again: "
+                  "send it /start, then the code from the log." if previous else "No Telegram account is paired.")
+            return 0
+        owner = pairing.owner_id()
+    except PairingError as exc:
+        print(f"Not done: {exc}")
+        return 1
+    door = cfg["doors"].get(DOOR) or {}
+    print(f"telegram door: {'on' if door.get('enabled') else 'off'} · long-polling only (no webhook, no open port) · "
+          f"tools: {'yes' if door.get('tools') else 'no'}")
+    print(f"bot token ({TOKEN_NAME} in {paths.secrets_file()}): {'present' if Secrets().has(TOKEN_NAME) else 'MISSING'}")
+    if owner is None:
+        print("paired account: none yet. Send /start to the bot from your Telegram account; a one-time code is\n"
+              f"  written to {paths.LOG_FILE} (the line marked telegram_pairing_code). Send that code to the bot.")
+    else:
+        print(f"paired account: Telegram user id {owner} — the only one that gets an answer.\n"
+              "  to forget it:  tolkienai telegram unpair")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")
@@ -484,6 +511,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("unpair", help="remove a paired device: its token stops working at once")
     p.add_argument("id", help="the device id from `tolkienai nodes`, e.g. n-1a2b3c4d")
     p.set_defaults(func=cmd_unpair)
+
+    p = sub.add_parser("telegram", help="show the Telegram door's state, or forget the paired account")
+    p.add_argument("action", nargs="?", choices=["status", "unpair"], default="status")
+    p.set_defaults(func=cmd_telegram)
 
     args = parser.parse_args(argv)
     try:

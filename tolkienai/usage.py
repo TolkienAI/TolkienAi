@@ -117,6 +117,13 @@ class UsageLedger:
             return previous
 
 
+def format_bucket(b: dict) -> str:
+    """One totals bucket on one line — the same words on every door."""
+    unknown = f" · {b['turns_usage_unknown']} turn(s) with unreported usage" if b["turns_usage_unknown"] else ""
+    return (f"in {b['input_tokens']:,} · out {b['output_tokens']:,} · total {b['total_tokens']:,} · "
+            f"{b['turns']} turn(s) · est. cost ${b['est_cost_usd']:.2f}{unknown}")
+
+
 def format_counter(view: dict) -> str:
     """The line printed after every reply."""
     turn, session, since = view["turn"], view["session"], view["brain_since_reset"]

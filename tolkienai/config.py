@@ -79,6 +79,12 @@ def validate(cfg: dict) -> None:
         if door.get("tools") and door.get("domain") != "private":
             raise ConfigError(f"doors.{name}: only private doors may use tools")
 
+    # The Telegram door answers one account. The id is set by pairing (or left
+    # empty); it is never a list, a name or a wildcard.
+    owner = (cfg.get("telegram") or {}).get("owner_id")
+    if owner is not None and (not isinstance(owner, int) or isinstance(owner, bool) or owner <= 0):
+        raise ConfigError("telegram.owner_id must be empty or one Telegram user id (a positive number)")
+
     builder = cfg.get("builder") or {}
     if builder:
         # The merge gate cannot be loosened: the owner's deadline is at most 10
