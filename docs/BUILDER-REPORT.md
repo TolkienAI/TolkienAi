@@ -1,8 +1,9 @@
 # Slice B — Builder-Driver: report
 
-**Status: INCOMPLETE — proving run (Acceptance 7) still running as of 2026-11-11 7:20 PM PST (third attempt).**
-If this line is still here, the session that wrote it was stopped (most likely by the Claude 5-hour limit)
-before the proving run finished. Everything else below is final.
+**Status: COMPLETE as far as a build session can take it — 2026-11-11 7:45 PM PST.**
+All nine acceptance tests have a verified result. The proving run passed the chief's scripted checks on its
+third attempt and was presented for merge approval. **The merge itself is BLOCKED-ON-OWNER**: this session
+did not approve or deny it, and nothing from the proving run is in the live repo.
 
 Written by the second resume session (Nov 11 evening). Every PASS below was re-checked by this session with
 a direct shell/file check, not copied from an earlier run's narration. Where a result rests on a log written
@@ -43,7 +44,7 @@ Preflight 5, Staging 4, ToolHook 3, Verifier 9, Watcher 8).
 | 4 | Watcher sees the run truthfully | **PASS** |
 | 5 | Verifier catches a lie | **PASS** |
 | 6 | Merge gate holds | **PASS** on a throwaway repo with a simulated approval — the owner's own tap on a real build is **BLOCKED-ON-OWNER** |
-| 7 | Proving run end to end | **PENDING** — running |
+| 7 | Proving run end to end | **PASS up to the merge gate** (third attempt; attempt 1 `limit`, attempt 2 `failed`). Merge step **BLOCKED-ON-OWNER** |
 | 8 | Slice 0 tests + Slice 2 behaviours still hold | **PASS** |
 | 9 | Limit text is detected | **PASS** |
 
@@ -127,8 +128,8 @@ restart was real (MainPID 2283784 → 2285236, still the running PID at 6:34 PM 
 merged into `/home/errin/tolkienai` by the builder-driver. The owner's own approval of a real build has not
 happened: **BLOCKED-ON-OWNER**.
 
-### 7 — Proving run: PENDING
-See the section at the end.
+### 7 — Proving run: PASS up to the gate; merge BLOCKED-ON-OWNER
+See "Proving run" below.
 
 ### 8 — Earlier slices still hold: PASS
 Slice 0 31/31 and Slice 2 49/49 pass in the live repo today (suite above). Live checks through the running
@@ -216,10 +217,96 @@ Prompt: `docs/PROVING-RUN-PROMPT.md`.
   each). It was still waiting on that run when its sign-in pass, which had only 43 minutes left at launch,
   reached the chief's deadline. The draft report in staging still had placeholder claims (`files-changed: 0`).
 - Resumed again 7:19 PM as `build-20261111-proving-run-3` (`logs/sliceB-acceptance-7-resume2.log`), with a
-  fresh sign-in pass (about 8 hours): **running**.
+  fresh sign-in pass (about 8 hours). **Ended `passed` at 7:38 PM; merge `awaiting-approval`.**
 
-Result: PENDING.
+Result (`logs/sliceB-acceptance-7-result.log`, taken 7:38 PM):
+
+    $ tolkienai builds build-20261111-proving-run-3
+      status   : passed — every scripted check passed
+      merge    : awaiting-approval
+      process  : pid 2359050 · not running · started 2026-11-11T19:19:06-0800 · finished 2026-11-11T19:38:00-0800
+      model    : claude-fable-5-2 (a build must run on claude-fable-5-2)
+      ended    : terminal reason completed · is_error False · 1126 s · 18 turn(s)
+      usage    : in 34 · out 14,027 · cache read 672,922 · cache write 48,426
+      diff     : 4 files, +238 / -3 · sha256 6e15327ae52e04ff…
+      tests    : 132/132 passed · Slice 0: 31/31  (run and counted by the chief)
+        [ok ] report        docs/PROVING-RUN-REPORT.md: 9005 bytes
+        [ok ] diff          4 files, +238 / -3
+        [ok ] secrets       no secret values, key markers or secret files in the diff
+        [ok ] claims        report matches the diff (4 files, +238 / -3)
+        [ok ] dependencies  none added
+        [ok ] tests         -m unittest discover -s tests: 132/132 passed
+        [ok ] slice0-tests  Slice 0 tests: 31/31 passed (at least 31 must pass)
+    $ tolkienai approvals
+    id a-9189f55f · PENDING · 9:49 left, then it counts as NO
+      action : Merge build build-20261111-proving-run-3 (proving-run): 4 files, +238 / -3, from staging
+               /home/errin/tolkienai/.build/build-20261111-proving-run into /home/errin/tolkienai, then commit
+               and restart tolkienai.service.
+
+Checked by this session directly, not through the chief's summary:
+
+- `git apply --numstat` on the exact diff: README.md +1/-1, docs/PROVING-RUN-REPORT.md +145, tests/test_sliceB.py
+  +67, tolkienai/builder/commands.py +25/-2 — 4 files, +238 / -3. Its sha256 starts `6e15327ae52e04ff`.
+- The JSON log has one `modelUsage` key, `claude-fable-5-2`; `terminal_reason completed`, `is_error false`.
+- The code change is what the prompt asked for and nothing else: a `--limit N` flag on the list, a refusal
+  line with exit code 2 for a bad value, one README clause, four tests (132 = 128 + 4).
+- The live repo and service were untouched by the run: no merge commit, `tolkienai.service` still MainPID
+  2285236 (unchanged since 3:15 PM).
+- `git apply --check` says the diff still applies cleanly on the live head as it is now.
+
+**What did not happen:** no one approved. The request `a-9189f55f` was left to run out (10 minutes, then it
+counts as no), so the job now reads `expired`. That is the gate working, not a failure. The merge, commit
+and restart of the real repo have never been exercised by the owner — **BLOCKED-ON-OWNER**.
+
+### Three things the proving run exposed (real defects, not fixed in this session)
+
+1. **A build cannot outlive its sign-in pass.** The launcher hands the builder Claude Code's short-lived
+   access token and stops the build two minutes before it lapses, because the jail has nothing to renew it
+   with. Attempt 2 was launched with 43 minutes left and was killed at 41. A pass lasts about 8 hours when
+   fresh, but the launcher only refuses below 20 minutes (`min_signin_validity_s`). Before a real slice:
+   check the remaining time at launch, or raise that floor. A multi-hour slice needs a fresh pass.
+2. **The builder wastes about half an hour running the whole suite inside its jail.** Six Slice 2 tests
+   cannot work there (the builder's jail does not show root-owned system programs the way the chief's test
+   jail does); three of them sit out a 10-minute approval timeout each. The chief's own run, in its own
+   jail, passes 132/132. Fix belongs in the launcher prompt (tell the builder which tests to run and that
+   the chief runs the full suite) — spec, Deliverable 4.5: "fix the prompt, not the builder".
+3. **A build killed by the chief records zero usage.** Attempt 2 shows `in 0 · out 0` in
+   `tolkienai builds usage` because Claude Code never wrote its JSON result. It did spend tokens for 41
+   minutes. Builder accounting is therefore a floor, not a total. (All runs: 3 runs · out 18,452 · 3,612 s.)
+
+Smaller notes: the tool hook refused one of the builder's own report edits at 7:37 PM because the text it
+was writing contained the string `/etc/passwd` (a false positive; the builder wrote the report another
+way). The untracked files in the live repo blocked the resume twice — see next section.
 
 ## What the owner needs to do next
 
-PENDING — filled in when the proving run ends.
+1. **Clean the live tree first.** Two untracked files that are not this session's are in the repo:
+   `live-view.sh` and `sliceB-resume2-check.sh` (written 6:51 / 6:55 PM, `live-view.sh` was running). The
+   merge gate refuses to merge into a dirty tree, and `tolkienai build` refuses to launch. Commit them, move
+   them out of the repo, or add them to `.gitignore`. This session moved them aside for about two seconds to
+   launch attempt 3 and put them back unchanged; it did not commit or edit them.
+   (`live-view.sh` has job `-2` hard-coded; the job that passed is `-3`.)
+2. **Decide the proving-run merge — your tap, before about 7:48 PM on Nov 12** (staging is kept 24 hours
+   after the request expired, then pruned):
+
+       tolkienai builds build-20261111-proving-run-3 --diff      # read it
+       tolkienai builds request build-20261111-proving-run-3     # ask again (the first request expired)
+       tolkienai builds approve build-20261111-proving-run-3     # or: deny — within 10 minutes
+
+   On yes: the chief re-applies the verified diff on the current head (the repo has moved on by this
+   report's commit, so it re-runs the tests on the result first), commits, restarts `tolkienai.service`,
+   checks health, and rolls back if it does not come back. That will be the first real merge by the
+   builder-driver. If staging has been pruned by then, run the build again:
+   `tolkienai build docs/PROVING-RUN-PROMPT.md --slice proving-run`.
+3. **Slice 2 commit prerequisite: done.** Slice 2 is committed (`663a210`); the spec's prerequisite no
+   longer blocks anything.
+4. **Know how the sign-in reaches the builder** (Deviation 4) and say if you want it done differently.
+5. **Before the first real self-build, fix defects 1 and 2 above** — small changes, but a real slice will
+   hit both.
+6. **The 15-minute chat watch** for build jobs is Muse's to set up; it is not built.
+
+### Recommendation for the first real slice (not a build order)
+
+**Slice 3 — the web face.** It is the biggest remaining payoff (visual config, approvals inbox, token
+counter on screen) and needs no owner step to start. Slice 1 (Telegram) is the alternative, but it is
+blocked on the BotFather token, so it cannot be the first unsupervised self-build. Neither was started.
