@@ -4,6 +4,8 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md
 
 **Slice 0:** the service runs, two brains sit behind one interface, and the token counter is on.
 **Slice 2 (this build):** hands — files, commands and web fetch, each on a leash, with ask-first approvals and an audit log. (Slice 1, the Telegram door, is not built yet.)
+**Slice B:** the builder-driver — TolkienAI commissions Claude Code to build itself, behind a merge gate.
+**Slice 3:** the web face — chat, token counter, approval buttons and the audit log on a page, for paired devices on the tailnet.
 
 ## Everyday commands (on the server)
 
@@ -39,6 +41,25 @@ TolkienAI is the chief; Claude Code (your existing Claude subscription, on this 
 
 A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude's 5-hour window ran out — not a failure, resume it after the reset) or `blocked` (it never ran, or ran on the wrong model). Builder runs share your Claude 5-hour window with your own Claude Code sessions.
 
+## The web face (Slice 3)
+
+A page served by the same service: **chat**, the **token counter** (always on screen), **approval buttons** for anything outside the approved command list, the **audit log**, and brain / policy / device **status**. No build step, no libraries, nothing loaded from another site.
+
+| Command | What it does |
+|---|---|
+| `tolkienai pair --name "laptop browser"` | Print a one-time pairing code (10 minutes, one device). Open the page, type the code. Making the code is your approval — nothing pairs itself. |
+| `tolkienai nodes` | List paired devices and when each was last seen. |
+| `tolkienai unpair <id>` | Remove a device. Its token stops working at once. |
+
+On the server itself the page is `http://127.0.0.1:8787/`. To reach it from another device, expose it **on the tailnet only** — one of:
+
+- `tailscale serve --bg 8787` on the server (HTTPS at `https://hermes.<tailnet>.ts.net`, the service keeps listening on loopback); or
+- set `"service": {"bind": "<the server's 100.x tailnet address>"}` in `~/.tolkienai/config.json` and restart (plain HTTP inside the WireGuard tunnel).
+
+Never Funnel, never a public port. Three checks hold that line whatever is configured: the service refuses to *bind* to anything but loopback or a tailnet address, refuses to *answer* a caller that is not this machine or a tailnet device, and refuses a Host name that is not this machine, a tailnet address or `*.ts.net`.
+
+What a paired device can and cannot do: a chat turn goes through the same agent core as the terminal, so the STRICT allowlist, the approval queue (one yes = one exact action, once; no answer in 10 minutes = no), the sandbox, the token counter and the audit log are the very same ones. Approving from the page records *which device* said yes. A build merge can be denied from the page but is approved in a terminal (it restarts the service). Only a hash of each device token is stored.
+
 ## Where things live
 
 | What | Where |
@@ -56,6 +77,7 @@ A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude
 | Audit log | `~/.tolkienai/audit/audit.jsonl` (append-only JSON lines, mode 600) |
 | Build jobs | `~/.tolkienai/state/builds/<id>.json` (one plain JSON file per build) |
 | Builder usage | `~/.tolkienai/state/builder-usage.json` (separate from `usage.json`) |
+| Paired devices | `~/.tolkienai/state/nodes.json` (hashes only — no usable token or code) |
 | Staging copies | `.build/<id>/` in this repo (git-ignored; removed after a merge) |
 | Build logs | `logs/<id>.json` (Claude Code's output), `logs/<id>.err`, `logs/<id>.verify.log` (the chief's own test runs) |
 
@@ -70,6 +92,8 @@ A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude
     tolkienai/audit.py      the append-only audit log
     tolkienai/sessions.py   durable conversations
     tolkienai/builder/      the builder-driver: jobs, staging, jail, watcher, verifier, merge gate
+    tolkienai/web/          the web face and the client API: routes, tailnet-only checks, the page
+    tolkienai/nodes.py      paired devices: one-time codes, tokens (hashed), capabilities
     tolkienai/service.py    the systemd service (loopback health/status only)
     tolkienai/cli.py        the `tolkienai` command
     systemd/                the user service unit

@@ -69,7 +69,8 @@
   "doors": {
     "test_chat": {"enabled": true, "domain": "private", "tools": true},
     "telegram": {"enabled": false, "domain": "private"},
-    "web": {"enabled": false, "domain": "private"},
+    "web": {"enabled": true, "domain": "private", "tools": true},
+    "app": {"enabled": true, "domain": "private", "tools": true},
     "watch": {"enabled": false, "domain": "private"},
     "public_tryit": {"enabled": false, "domain": "public"}
   },
@@ -81,6 +82,7 @@
   "service": {
     "bind": "127.0.0.1",
     "port": 8787,
+    "allowed_hosts": [],
     "heartbeat_s": 900
   }
 }

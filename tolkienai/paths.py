@@ -82,6 +82,16 @@ def approvals_file() -> Path:
     return state_dir() / "approvals.json"
 
 
+# --- Slice 3: the web face and the client API --------------------------------
+
+WEB_STATIC_DIR = REPO_ROOT / "tolkienai" / "web" / "static"
+
+
+def nodes_file() -> Path:
+    """Paired devices (web page, phone, desktop). Hashes only — no usable token."""
+    return state_dir() / "nodes.json"
+
+
 # --- Slice B: builder-driver ----------------------------------------------
 
 BUILD_ROOT = REPO_ROOT / ".build"          # staging copies live here (git-ignored)

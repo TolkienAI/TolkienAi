@@ -8,7 +8,6 @@ settings page will write in Slice 3. JSON, so no YAML and no extra dependency.
 from __future__ import annotations
 
 import copy
-import ipaddress
 import json
 from pathlib import Path
 from typing import Any
@@ -106,12 +105,14 @@ def validate(cfg: dict) -> None:
     if not warn.get("full_text") or not warn.get("short_text"):
         raise ConfigError("abliterated_warning texts are required (the warning system is not optional)")
 
-    bind = str((cfg.get("service") or {}).get("bind", ""))
-    try:
-        loopback = ipaddress.ip_address(bind).is_loopback
-    except ValueError:
-        loopback = False
-    if not loopback:
-        # Until the web door ships its own authentication (Slice 3), the
-        # service is reachable from this machine only.
-        raise ConfigError("service.bind must be a loopback address in this build")
+    # Tailnet-only, by construction: the service may listen on this machine
+    # (loopback — put `tailscale serve` in front of it) or on a tailnet address.
+    # Never on 0.0.0.0, a LAN address or a public one.
+    from .web import net
+    service = cfg.get("service") or {}
+    if not net.bind_allowed(str(service.get("bind", ""))):
+        raise ConfigError("service.bind must be a loopback address or a tailnet (100.64.0.0/10) address — "
+                          "the service is never reachable from the open internet")
+    hosts = service.get("allowed_hosts", [])
+    if not isinstance(hosts, list) or not all(isinstance(h, str) and h.strip() for h in hosts):
+        raise ConfigError("service.allowed_hosts must be a list of host names")

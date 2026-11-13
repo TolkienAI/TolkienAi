@@ -1,78 +1,75 @@
 """The long-running service (systemd user unit `tolkienai.service`).
 
-It keeps the agent alive and answers two read-only questions on
-loopback only:
-  GET /api/health  — cheap "is the process up" check
-  GET /api/status  — brain readiness, policy, and the token counter totals
-Neither carries chat text or secrets. A listening port is not proof a brain
-works — /api/status reports each brain's readiness separately. The chat doors
-(Telegram, web) plug in here in later slices, with their own authentication.
+It keeps the agent alive, runs the build watcher, and owns the one listening
+socket. Every request is handed to `tolkienai.web.app.WebApp`, which holds the
+routes and their rules (who may call what). What is served:
+
+  GET /api/health        cheap "is the process up" check — no secrets in it
+  GET /api/status        brain readiness, policy, the token counter totals
+  /  and  /api/v1/...    the web face (Slice 3) and the client API: paired
+                         devices only, on this machine and the tailnet only
+
+A listening port is not proof a brain works — /api/status reports each brain's
+readiness separately.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, logs, paths
+from . import __version__, logs
 from .agent import Agent
+from .web.app import MAX_BODY_BYTES, Request, WebApp
 
 log = logs.get("service")
 
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "TolkienAI"
-    agent: Agent
-    started_at: float
+    sys_version = ""                     # do not advertise the Python version
+    timeout = 30                         # a caller that stops sending is dropped
+    app: WebApp
 
     def log_message(self, *args) -> None:  # no access-log noise on stderr
         return
 
-    def _send(self, code: int, payload: dict) -> None:
-        body = json.dumps(payload, indent=2).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+    def _serve(self) -> None:
+        started = time.monotonic()
+        parsed = urllib.parse.urlsplit(self.path)
+        query = {k: v[-1] for k, v in urllib.parse.parse_qs(parsed.query, keep_blank_values=True).items()}
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        body = b""
+        try:
+            length = int(headers.get("content-length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_BODY_BYTES:
+            body = b"x" * (MAX_BODY_BYTES + 1)       # the app refuses it as too large; the real body is not read
+            self.close_connection = True
+        elif length:
+            body = self.rfile.read(length)
+        response = self.app.handle(Request(method=self.command, path=parsed.path, query=query, headers=headers,
+                                           body=body, peer=self.client_address[0]))
+        try:
+            self.send_response(response.status)
+            self.send_header("Content-Type", response.content_type)
+            self.send_header("Content-Length", str(len(response.body)))
+            for name, value in response.headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(response.body)
+        except OSError:                              # the caller went away; nothing to tell it
+            return
+        if parsed.path != "/api/health":             # what happened — never what was said
+            log.info("http", extra={"method": self.command, "path": parsed.path[:120], "status": response.status,
+                                    "ms": int((time.monotonic() - started) * 1000)})
 
-    def do_GET(self) -> None:
-        path = self.path.split("?", 1)[0]
-        if path == "/api/health":
-            self._send(200, {"ok": True, "name": "tolkienai", "version": __version__, "pid": os.getpid(),
-                             "uptime_s": round(time.time() - self.started_at, 1)})
-        elif path == "/api/status":
-            try:
-                snap = self.agent.ledger.snapshot()
-                usage = {"file": str(self.agent.ledger.path), "all_time": snap["all_time"],
-                         "since_reset": snap["since_reset"],
-                         "sessions": {sid: s["total"] for sid, s in snap["sessions"].items()}}
-                self._send(200, {
-                    "ok": True, "version": __version__, "pid": os.getpid(),
-                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.started_at)),
-                    "brains": self.agent.status(),
-                    "default_brain": self.agent.default_brain,
-                    "policy": {"command_policy": self.agent.policy.name,
-                               "command_execution_enabled": self.agent.policy.enabled,
-                               "allowlist_version": self.agent.tools.allowlist.version,
-                               "allowlisted_forms": len(self.agent.tools.allowlist.forms),
-                               "allowlist_problem": self.agent.tools.allowlist.problem},
-                    "tools": [spec.name for spec in self.agent.tools.specs()],
-                    "approvals_pending": len(self.agent.tools.approvals.list()),
-                    "audit_file": str(self.agent.tools.audit.path),
-                    "doors": {k: v.get("enabled", False) for k, v in self.agent.cfg["doors"].items()},
-                    "paired_nodes": len(self.agent.cfg["nodes"]["paired"]),
-                    "usage": usage})
-            except Exception as exc:  # report, do not crash the service
-                log.error("status_failed", extra={"error": str(exc)[:300]})
-                self._send(500, {"ok": False, "error": "status unavailable; see the log"})
-        else:
-            self._send(404, {"ok": False, "error": "not found"})
+    do_GET = do_POST = do_DELETE = _serve
 
 
 def _watch_builds(cfg: dict, stop: threading.Event) -> None:
@@ -89,14 +86,22 @@ def _watch_builds(cfg: dict, stop: threading.Event) -> None:
             log.error("build_watch_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
 
 
+def make_server(agent: Agent, started: float | None = None) -> ThreadingHTTPServer:
+    """The listening socket, bound where the config says (loopback or tailnet only)."""
+    svc = agent.cfg["service"]
+    app = WebApp(agent, started_at=started if started is not None else time.time())
+    handler = type("Handler", (_Handler,), {"app": app})
+    httpd = ThreadingHTTPServer((svc["bind"], int(svc["port"])), handler)
+    httpd.daemon_threads = True
+    return httpd
+
+
 def serve() -> int:
     agent = Agent()
     logs.setup_logging(agent.secrets.redact)
     svc = agent.cfg["service"]
     started = time.time()
-    handler = type("Handler", (_Handler,), {"agent": agent, "started_at": started})
-    httpd = ThreadingHTTPServer((svc["bind"], int(svc["port"])), handler)
-    httpd.daemon_threads = True
+    httpd = make_server(agent, started)
 
     snap = agent.ledger.snapshot()
     log.info("service_started", extra={

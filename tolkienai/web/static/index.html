@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- TolkienAI web face (Slice 3). Dreamed by Tolkien · Coded by Muse. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>TolkienAI</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <h1>TolkienAI</h1>
+      <span id="conn" class="pill">connecting…</span>
+      <nav id="tabs" aria-label="Sections">
+        <button type="button" data-tab="chat" class="on">Chat</button>
+        <button type="button" data-tab="approvals">Approvals <span id="badge" class="badge" hidden>0</span></button>
+        <button type="button" data-tab="usage">Tokens</button>
+        <button type="button" data-tab="audit">Audit log</button>
+        <button type="button" data-tab="status">Status</button>
+      </nav>
+    </div>
+    <!-- The token counter: always on screen, whatever tab is open. -->
+    <div id="counter" class="counter" aria-live="polite">Token counter: waiting for the service…</div>
+    <div id="alert" class="alert" hidden>
+      <span id="alert-text"></span>
+      <button type="button" id="alert-open">Show</button>
+    </div>
+  </header>
+
+  <section id="pair" class="card" hidden>
+    <h2>Pair this browser</h2>
+    <p>This page only works for a device you paired. On the server, run
+       <code>tolkienai pair --name "this browser"</code> and type the code it prints. The code works once,
+       for ten minutes.</p>
+    <form id="pair-form" autocomplete="off">
+      <label>Pairing code <input id="pair-code" inputmode="text" placeholder="ABCD-2345" maxlength="12" required></label>
+      <label>Name for this browser <input id="pair-name" maxlength="40" placeholder="laptop browser"></label>
+      <button type="submit">Pair</button>
+    </form>
+    <p id="pair-error" class="error" role="alert"></p>
+  </section>
+
+  <main id="main" hidden>
+    <section id="tab-chat" class="tab">
+      <div class="row controls">
+        <label>Brain <select id="brain"></select></label>
+        <label>Conversation <input id="session" maxlength="64" spellcheck="false"></label>
+        <span id="brain-state" class="muted"></span>
+      </div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="chat-form">
+        <textarea id="chat-text" rows="3" maxlength="32000" placeholder="Message TolkienAI — Enter sends, Shift+Enter adds a line" required></textarea>
+        <button type="submit" id="chat-send">Send</button>
+      </form>
+    </section>
+
+    <section id="tab-approvals" class="tab" hidden>
+      <p class="muted">Nothing outside the approved command list runs unless you say yes here (or in a terminal).
+         One yes is for one exact action, once. No answer before the deadline counts as no.</p>
+      <div id="approvals"></div>
+      <label class="check"><input type="checkbox" id="show-closed"> Show decided, expired and abandoned requests</label>
+      <div id="approvals-closed"></div>
+    </section>
+
+    <section id="tab-usage" class="tab" hidden>
+      <div id="usage"></div>
+      <p><button type="button" id="usage-reset" class="danger">Reset the “since last reset” counters…</button>
+         <span class="muted">Only you reset the counter. All-time totals and session history are kept.</span></p>
+    </section>
+
+    <section id="tab-audit" class="tab" hidden>
+      <div class="row controls">
+        <button type="button" id="audit-refresh">Refresh</button>
+        <button type="button" id="audit-verify">Check the log has not been edited</button>
+        <span id="audit-info" class="muted"></span>
+      </div>
+      <div class="scroll"><table id="audit"><thead><tr>
+        <th>#</th><th>When (UTC)</th><th>Event</th><th>Action</th><th>Details</th>
+      </tr></thead><tbody></tbody></table></div>
+      <p><button type="button" id="audit-older">Older records</button></p>
+    </section>
+
+    <section id="tab-status" class="tab" hidden>
+      <div id="status"></div>
+      <p><button type="button" id="unpair" class="danger">Unpair this browser</button></p>
+    </section>
+  </main>
+
+  <footer>Dreamed by Tolkien · Coded by Muse.</footer>
+  <script src="/app.js"></script>
+</body>
+</html>

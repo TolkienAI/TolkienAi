@@ -14,6 +14,9 @@
   login       one-time sign-in for the ChatGPT brain
   status      ask the running service if it is healthy
   serve       run the service (systemd does this)
+  pair        make a one-time code to pair a browser, phone or desktop app
+  nodes       list paired devices
+  unpair      remove a paired device
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from .approvals import ApprovalError, ApprovalQueue, describe
 from .audit import AuditError, AuditLog
 from .brains import BrainError
 from .config import ConfigError, load_config
+from .nodes import CAPABILITIES, NodeError, NodeStore
 from .safety import BrainBlocked
 from .sessions import SessionError
 from .storage import StorageError
@@ -354,6 +358,53 @@ def cmd_serve(args) -> int:
     return serve()
 
 
+def _nodes() -> NodeStore:
+    _, audit = _queue()
+    return NodeStore(audit=audit)
+
+
+def cmd_pair(args) -> int:
+    caps = [c.strip() for c in str(args.capabilities).split(",") if c.strip()]
+    try:
+        made = _nodes().new_code(args.name, caps)
+    except NodeError as exc:
+        print(f"Not done: {exc}")
+        return 1
+    cfg = load_config()
+    print(f"Pairing code:  {made['code']}\n"
+          f"  good for {made['ttl_s'] // 60} minutes and for one device · gives: {', '.join(made['capabilities'])}\n"
+          f"  in a browser on your tailnet, open the TolkienAI page and type the code;\n"
+          f"  on this machine the page is http://{cfg['service']['bind']}:{cfg['service']['port']}/\n"
+          "The code is shown only here. It is not a password for anything else, and it is not stored.")
+    return 0
+
+
+def cmd_nodes(args) -> int:
+    nodes = _nodes().list(include_revoked=args.all)
+    if args.json:
+        print(json.dumps(nodes, indent=2, ensure_ascii=False))
+        return 0
+    if not nodes:
+        print("No paired devices. Pair one with:  tolkienai pair --name NAME")
+        return 0
+    for node in nodes:
+        state = f"UNPAIRED {node['revoked_at']}" if node.get("revoked_at") else \
+            f"last seen {node.get('last_seen_at') or 'never'}"
+        print(f"{node['id']}  {node['name']:24} {node['platform']:8} {','.join(node['capabilities']):24} "
+              f"paired {node['created_at']} · {state}")
+    return 0
+
+
+def cmd_unpair(args) -> int:
+    try:
+        node = _nodes().revoke(args.id, by=f"cli:{getpass.getuser()}")
+    except NodeError as exc:
+        print(f"Not done: {exc}")
+        return 1
+    print(f"Unpaired {node['id']} ({node['name']}). Its token no longer works.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")
@@ -418,6 +469,21 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("serve", help="run the service (systemd does this)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("pair", help="make a one-time code to pair a browser, phone or desktop app")
+    p.add_argument("--name", default="", help='a name for the device, e.g. "laptop browser"')
+    p.add_argument("--capabilities", default=",".join(CAPABILITIES), metavar="LIST",
+                   help=f"what the device may do, comma-separated (default: {','.join(CAPABILITIES)})")
+    p.set_defaults(func=cmd_pair)
+
+    p = sub.add_parser("nodes", help="list paired devices")
+    p.add_argument("--all", action="store_true", help="include unpaired (revoked) devices")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_nodes)
+
+    p = sub.add_parser("unpair", help="remove a paired device: its token stops working at once")
+    p.add_argument("id", help="the device id from `tolkienai nodes`, e.g. n-1a2b3c4d")
+    p.set_defaults(func=cmd_unpair)
 
     args = parser.parse_args(argv)
     try:
