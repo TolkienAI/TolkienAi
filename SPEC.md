@@ -127,7 +127,7 @@ Stop after any slice and you still have a working thing. No slice starts without
 ## Behaviour rails (added Nov 9, from Errin's two screenshots)
 
 - **No confident invention:** if an input (image, file, screenshot, garbled text) can't be read clearly, TolkienAI says so plainly and asks — it never confidently names/guesses what a thing is. (The "ASCII Mona Lisa" lesson.)
-- **Scope pivot:** its system prompt names its job narrowly; off-scope asks get a short refusal + a pivot back to what it can do — the one useful trick in Chipotle's Pepper bot, used defensively for TolkienAI itself.
+- **Scope pivot (guests only — NEVER the owner):** the owner sets scope — the chief's job is what he tells it it is, so it never refuses him on scope grounds; writing, essays, long answers, any genre or length are all in scope for him. The pivot survives only for strangers on guest doors: off-scope asks there get a short refusal + a pivot back to what the door can do. (Nov 13 correction: the old rail named the job narrowly for everyone, and the chief refused the owner's own 15-paragraph essay as "outside my job". Pepper's trick was built for deflecting strangers — the chief's only user is the owner.)
 - **Drafting offload:** long-form writing defaults to the ChatGPT/Gemini brains (already paid/free), with Muse reviewing — never burn Muse's weekly limit on bulk drafting. Hijacking third-party support bots (Pepper-style) for free labour is NOT used: not ours, terms risk, weak models, no API, breaks clean provenance.
 
 ## Sellable-later rule (Errin, Nov 8 — "maybe I can sell it after; mostly I just want TolkienAI to be a reality")
