@@ -238,14 +238,17 @@
       const no = el("button", "no", "❌ Deny");
       yes.type = no.type = "button";
       if (req.kind === "build_merge") {
-        yes.disabled = true;
-        buttons.appendChild(el("span", "muted", "A merge restarts the service, so it is approved in a terminal on the server: " +
-          "tolkienai builds approve " + (req.job_id || "<id>") + ". You can deny it here."));
+        yes.textContent = "✅ Approve — merge, commit and restart";
+        buttons.appendChild(el("span", "muted", "Yes merges this build into the live repo, commits it and restarts the service " +
+          "(it rolls back if the service does not come back healthy). Expect this page to lose the connection for a few seconds. " +
+          "Read the diff first: tolkienai builds " + (req.job_id || "<id>") + " --diff"));
       }
       const decide = async (verb) => {
         yes.disabled = no.disabled = true;
-        try { await api("POST", "/api/v1/approvals/" + encodeURIComponent(req.id) + "/" + verb, { note: "" }); }
-        catch (err) { window.alert(err.message); }
+        try {
+          const done = await api("POST", "/api/v1/approvals/" + encodeURIComponent(req.id) + "/" + verb, { note: "" });
+          if (done.merge) window.alert(done.merge.note);
+        } catch (err) { window.alert(err.message); }
         loadApprovals();
       };
       yes.addEventListener("click", () => decide("approve"));
@@ -435,6 +438,17 @@
         " · last seen " + (node.last_seen_at || "never") + (me && me.id === node.id ? "  ← this browser" : "")));
     }
     box.appendChild(el("p", "muted", "Pair or remove devices on the server: tolkienai pair --name NAME · tolkienai unpair ID"));
+    box.appendChild(el("h3", null, "Builds (TolkienAI commissioning Claude to build itself)"));
+    let builds = { builds: [] };
+    try { builds = await api("GET", "/api/v1/builds?limit=10"); } catch (err) { /* shown as none */ }
+    if (!builds.builds.length) box.appendChild(el("p", "muted", "No builds yet. One is started on the server: tolkienai build <prompt-file>"));
+    for (const build of builds.builds.slice().reverse()) {
+      box.appendChild(el("p", "mono", build.id + " · " + build.status + (build.failing_check ? " (" + build.failing_check + ")" : "") +
+        " · merge: " + (build.merge || "nothing waiting") + (build.diff_stat ? " · " + build.diff_stat : "") +
+        (build.tests ? " · tests " + build.tests.passed + "/" + build.tests.ran : "") +
+        (build.usage ? " · out " + n(build.usage.output_tokens) + " tokens" +
+          (build.usage_source === "transcript" ? " (at least; counted from the transcript)" : "") : "")));
+    }
   }
 
   // ---------------------------------------------------------------- start

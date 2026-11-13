@@ -10,7 +10,15 @@ Who may call what:
                                    one-time code for a token; wrong codes are counted
   GET  / · /app.js · /app.css      the dashboard page itself (it holds no data)
   everything else                  a paired device's token (Authorization: Bearer …)
-                                   and the capability the route needs
+                                   and the capability the route needs:
+    chat        POST /api/v1/chat · GET /api/v1/chat/history
+    approvals   GET /api/v1/approvals · POST /api/v1/approvals/<id>/approve|deny
+                POST /api/v1/usage/reset
+    status      GET /api/status · /api/v1/usage · /api/v1/audit · /api/v1/nodes
+                GET /api/v1/builds · /api/v1/builds/<id>
+    (any)       GET /api/v1/me · DELETE /api/v1/pair (unpair this device)
+
+The shapes are written down in docs/API-CONTRACT.md.
 
 One exception, kept from before the web face existed: `GET /api/status`
 without a token is answered for a program on this very machine (loopback, not
@@ -40,6 +48,7 @@ from ..safety import BrainBlocked
 from ..sessions import SessionError
 from ..storage import StorageError
 from . import net
+from .merges import MergeRunner
 
 log = logs.get("web")
 
@@ -59,8 +68,15 @@ SECURITY_HEADERS = {
                                 "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
 }
 _APPROVAL_PATH = re.compile(r"^/api/v1/approvals/(a-[0-9a-f]{4,32})/(approve|deny)$")
-_BUILD_PATH = re.compile(r"^/api/v1/builds/(build-[a-z0-9.\-]{1,60})$")
-_NODE_PATH = re.compile(r"^/api/v1/nodes/(n-[0-9a-f]{4,32})$")
+_BUILD_PATH = re.compile(r"^/api/v1/builds/(build-\d{8}-[a-z0-9][a-z0-9.\-]{0,40})$")
+_BUILD_SUMMARY = ("id", "slice", "status", "status_detail", "failing_check", "merge", "merge_error", "model",
+                  "created_at", "started_at", "finished_at", "diff_stat", "approval_id", "approval_expires_at",
+                  "limit_reset", "quarantined", "usage_source", "time_limit_s", "time_limit_by", "merge_commit",
+                  "resumed_from", "resumed_by")
+_BUILD_DETAIL = _BUILD_SUMMARY + ("base_commit", "report_path", "report_exists", "terminal_reason", "is_error",
+                                  "duration_ms", "num_turns", "checks", "warnings", "files_changed", "diff_counts",
+                                  "diff_sha256", "jail_refusals", "err_tail", "resume_command", "secret_mentions",
+                                  "service_after_merge", "rolled_back_to", "keep_until", "signin_pass_lapses_at")
 
 
 @dataclass
@@ -131,9 +147,11 @@ class WebDoor:
 
 class WebApp:
     def __init__(self, agent, nodes: NodeStore | None = None, started_at: float | None = None,
-                 allowed_hosts: list[str] | None = None):
+                 allowed_hosts: list[str] | None = None, jobs=None, merge_runner: MergeRunner | None = None):
         self.agent = agent
         self.nodes = nodes or NodeStore(audit=agent.tools.audit)
+        self._jobs = jobs                            # the builder's job store; opened on first use
+        self.merge_runner = merge_runner or MergeRunner()
         self.started_at = started_at if started_at is not None else time.time()
         svc = agent.cfg.get("service") or {}
         self.allowed_hosts = list(allowed_hosts if allowed_hosts is not None else svc.get("allowed_hosts") or [])
@@ -206,9 +224,19 @@ class WebApp:
         if path == "/api/v1/nodes" and method == "GET":
             self._node(req, "status")
             return _json(200, {"ok": True, "nodes": self.nodes.list()})
-        if path.startswith("/api/") and any(path == known or _APPROVAL_PATH.match(path) for known in (
+        if path == "/api/v1/builds" and method == "GET":
+            self._node(req, "status")
+            jobs = self._job_store().all()[-_int(req.query.get("limit"), 20, 1, 100):]
+            return _json(200, {"ok": True, "builds": [self._build_view(job, _BUILD_SUMMARY) for job in jobs]})
+        match = _BUILD_PATH.match(path)
+        if match and method == "GET":
+            self._node(req, "status")
+            return self._build(match.group(1))
+        if path.startswith("/api/") and any(path == known or _APPROVAL_PATH.match(path) or _BUILD_PATH.match(path)
+                                            for known in (
                 "/api/health", "/api/status", "/api/v1/pair", "/api/v1/me", "/api/v1/chat", "/api/v1/chat/history",
-                "/api/v1/approvals", "/api/v1/usage", "/api/v1/usage/reset", "/api/v1/audit", "/api/v1/nodes")):
+                "/api/v1/approvals", "/api/v1/usage", "/api/v1/usage/reset", "/api/v1/audit", "/api/v1/nodes",
+                "/api/v1/builds")):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         raise ApiError(404, "not_found", "No such page or endpoint.")
 
@@ -394,19 +422,71 @@ class WebApp:
             current = queue.get(approval_id)
         except ApprovalError as exc:
             raise ApiError(404, "not_found", str(exc)) from None
-        if approve and current.get("kind") == MERGE_KIND:
-            # A merge restarts this very service, so the process that takes the yes cannot be
-            # the service. Saying no from here is fine: a no touches nothing.
-            job_id = (current.get("meta") or {}).get("job_id") or "<id>"
-            raise ApiError(409, "conflict", "A build merge restarts the service, so it is approved in a terminal "
-                           f"on the server:  tolkienai builds approve {job_id}   (you can deny it from here).")
+        merging = approve and current.get("kind") == MERGE_KIND
+        job_id = str((current.get("meta") or {}).get("job_id") or "")
+        if merging:
+            # A merge restarts this very service, so the service cannot carry it out (see
+            # merges.py). If it cannot be handed to its own unit, the yes is not recorded.
+            problem = self.merge_runner.problem() if _BUILD_PATH.match(f"/api/v1/builds/{job_id}") \
+                else "this request names no build"
+            if problem:
+                raise ApiError(409, "conflict", f"This merge cannot be started from here ({problem}). Approve it "
+                               f"in a terminal on the server:  tolkienai builds approve {job_id or '<id>'}   "
+                               "Nothing was recorded; you can still deny it from here.")
         try:
             decided = queue.decide(approval_id, approve, by=f"node:{node['id']}", note=note)
         except ApprovalError as exc:
             raise ApiError(409, "conflict", str(exc)) from None
         log.info("approval_decided_http", extra={"approval_id": approval_id, "node": node["id"],
                                                  "decision": decided["status"]})
-        return _json(200, {"ok": True, "approval": self._approval_view(decided)})
+        payload = {"ok": True, "approval": self._approval_view(decided)}
+        if merging:
+            how = f"tolkienai builds approve {job_id}"
+            try:
+                unit = self.merge_runner.start(job_id, note=f"approved from {node['name']} ({node['id']})")
+                payload["merge"] = {"started": True, "unit": unit, "job_id": job_id,
+                                    "note": "The merge is running in its own unit. It commits, restarts the service "
+                                            "and rolls back if the service does not come back healthy; expect a "
+                                            f"short disconnect. Follow it at /api/v1/builds/{job_id}."}
+                self.agent.tools.audit.write("build_merge_handed_over", approval_id=approval_id, job_id=job_id,
+                                             unit=unit, decided_by=f"node:{node['id']}")
+            except Exception as exc:
+                # The yes stands in the queue but nothing is carrying it out. Say so, plainly.
+                payload["merge"] = {"started": False, "job_id": job_id, "error": str(exc)[:300],
+                                    "note": "Your yes is recorded but the merge did NOT start. Nothing was merged. "
+                                            f"To carry it out, run on the server:  {how}"}
+                self.agent.tools.audit.write("build_merge_handover_failed", approval_id=approval_id, job_id=job_id,
+                                             error=str(exc)[:300], decided_by=f"node:{node['id']}")
+        return _json(200, payload)
+
+    # -- builds (read-only: a build is commissioned and merged from the terminal) ---
+    def _job_store(self):
+        if self._jobs is None:
+            from ..builder.jobs import JobStore
+            self._jobs = JobStore()
+        return self._jobs
+
+    @staticmethod
+    def _build_view(job: dict, keys: tuple[str, ...]) -> dict:
+        view = {key: job.get(key) for key in keys if job.get(key) is not None or key in ("status", "merge")}
+        tests = job.get("tests") or {}
+        if tests:
+            view["tests"] = {"passed": tests.get("passed", 0), "ran": tests.get("ran", 0),
+                             "failed": tests.get("failed", 0),
+                             "slice0_passed": (tests.get("slice0") or {}).get("passed", 0)}
+        usage = job.get("model_usage") or {}
+        if usage:
+            view["usage"] = {k: usage.get(k, 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                                          "cache_creation_input_tokens")}
+        return view
+
+    def _build(self, job_id: str) -> Response:
+        from ..builder.jobs import JobError
+        try:
+            job = self._job_store().load(job_id)
+        except JobError as exc:
+            raise ApiError(404, "not_found", str(exc)) from None
+        return _json(200, {"ok": True, "build": self._build_view(job, _BUILD_DETAIL)})
 
     # -- audit ---------------------------------------------------------------
     def _audit(self, req: Request) -> Response:

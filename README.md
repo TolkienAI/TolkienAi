@@ -58,7 +58,9 @@ On the server itself the page is `http://127.0.0.1:8787/`. To reach it from anot
 
 Never Funnel, never a public port. Three checks hold that line whatever is configured: the service refuses to *bind* to anything but loopback or a tailnet address, refuses to *answer* a caller that is not this machine or a tailnet device, and refuses a Host name that is not this machine, a tailnet address or `*.ts.net`.
 
-What a paired device can and cannot do: a chat turn goes through the same agent core as the terminal, so the STRICT allowlist, the approval queue (one yes = one exact action, once; no answer in 10 minutes = no), the sandbox, the token counter and the audit log are the very same ones. Approving from the page records *which device* said yes. A build merge can be denied from the page but is approved in a terminal (it restarts the service). Only a hash of each device token is stored.
+What a paired device can and cannot do: a chat turn goes through the same agent core as the terminal, so the STRICT allowlist, the approval queue (one yes = one exact action, once; no answer in 10 minutes = no), the sandbox, the token counter and the audit log are the very same ones. Approving from the page records *which device* said yes. A yes to a build merge is recorded and the merge is handed to its own systemd unit (the service cannot restart itself mid-merge); if that is not possible, nothing is recorded and you approve it in a terminal. Only a hash of each device token is stored.
+
+The phone and desktop apps use the same endpoints as the page: `docs/API-CONTRACT.md` is the contract, as served.
 
 ## Where things live
 

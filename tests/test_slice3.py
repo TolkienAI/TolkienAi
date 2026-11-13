@@ -34,6 +34,7 @@ from tolkienai.approvals import ApprovalQueue  # noqa: E402
 from tolkienai.audit import AuditLog  # noqa: E402
 from tolkienai.brains import BrainError, Completed, Delta, ToolCall, Usage  # noqa: E402
 from tolkienai.brains.base import Brain, BrainStatus  # noqa: E402
+from tolkienai.builder.jobs import JobStore, new_job  # noqa: E402
 from tolkienai.nodes import NodeError, NodeStore, normalise_code  # noqa: E402
 from tolkienai.secrets import Secrets  # noqa: E402
 from tolkienai.sessions import SessionStore  # noqa: E402
@@ -77,6 +78,24 @@ class FakeBrain(Brain):
             yield Completed("", Usage(100, 10, 110, True), "fake-1", tool_calls=calls)
 
 
+class FakeRunner:
+    """Stands in for systemd-run: a test must never start a real merge unit."""
+
+    def __init__(self):
+        self.cannot = None          # a reason the hand-over is impossible
+        self.fails = None           # a reason it fails when tried
+        self.started = []
+
+    def problem(self):
+        return self.cannot
+
+    def start(self, job_id, note=""):
+        if self.fails:
+            raise OSError(self.fails)
+        self.started.append((job_id, note))
+        return f"tolkienai-merge-{job_id}-1"
+
+
 class Rig:
     """A whole service in a throwaway folder: agent, tool gate, node store, web app."""
 
@@ -97,7 +116,9 @@ class Rig:
                            ledger=UsageLedger(self.dir / "usage.json"), sessions=SessionStore(self.dir / "sessions"),
                            brains=brains or {"gemini": self.brain}, tools=self.gate)
         self.nodes = NodeStore(self.dir / "nodes.json", audit=self.audit, clock=self.clock)
-        self.app = WebApp(self.agent, nodes=self.nodes)
+        self.runner = FakeRunner()
+        self.jobs = JobStore(self.dir / "builds")
+        self.app = WebApp(self.agent, nodes=self.nodes, jobs=self.jobs, merge_runner=self.runner)
         self.token = None
 
     def clock(self):
@@ -168,7 +189,7 @@ class TailnetOnly(unittest.TestCase):
             self.assertEqual(rig.call("GET", "/api/health", token=None, host=host).status, 403, host)
         for host in ("localhost:8787", "127.0.0.1", "203.0.113.10:8787", "example-server.tailnet.ts.net", "[::1]:8787"):
             self.assertEqual(rig.call("GET", "/api/health", token=None, host=host).status, 200, host)
-        named = WebApp(rig.agent, nodes=rig.nodes, allowed_hosts=["hermes"])
+        named = WebApp(rig.agent, nodes=rig.nodes, allowed_hosts=["hermes"], merge_runner=rig.runner)
         ok = named.handle(Request("GET", "/api/health", headers={"host": "hermes:8787"}))
         self.assertEqual(ok.status, 200)
 
@@ -474,20 +495,99 @@ class Approvals(unittest.TestCase):
         self.assertEqual((late.status, late.json()["code"]), (409, "conflict"))
         self.assertIn("expired", late.json()["error"])
 
-    def test_a_build_merge_can_be_refused_here_but_is_approved_in_a_terminal(self):
+    def test_a_build_merge_yes_is_handed_to_its_own_unit_never_run_by_the_service(self):
+        rig = Rig()
+        made = rig.pair("laptop browser")
+        job_id = "build-20261113-slice-9"
+
+        def ask():
+            return rig.queue.request(kind="build_merge", action=f"Merge build {job_id}: 2 files", why="a build passed",
+                                     detached=True, meta={"job_id": job_id, "diff_sha256": "ab" * 32})
+
+        req = ask()
+        listed = rig.call("GET", "/api/v1/approvals").json()["approvals"][0]
+        self.assertEqual((listed["kind"], listed["job_id"]), ("build_merge", job_id))
+        self.assertNotIn("meta", listed)
+        # 1. systemd cannot take it: the yes is NOT recorded, the owner is sent to the terminal
+        rig.runner.cannot = "systemd-run is not available on this machine"
+        no_way = rig.call("POST", f"/api/v1/approvals/{req['id']}/approve", {})
+        self.assertEqual((no_way.status, no_way.json()["code"]), (409, "conflict"))
+        self.assertIn(f"tolkienai builds approve {job_id}", no_way.json()["error"])
+        self.assertEqual(rig.queue.get(req["id"])["status"], "pending")
+        self.assertEqual(rig.runner.started, [])
+        # 2. it can: the yes is recorded with the device's id and the merge starts in its own unit
+        rig.runner.cannot = None
+        yes = rig.call("POST", f"/api/v1/approvals/{req['id']}/approve", {}).json()
+        self.assertEqual(yes["approval"]["status"], "approved")
+        self.assertEqual(yes["approval"]["decided_by"], f"node:{made['node_id']}")
+        self.assertEqual((yes["merge"]["started"], yes["merge"]["job_id"]), (True, job_id))
+        self.assertEqual(rig.runner.started, [(job_id, f"approved from laptop browser ({made['node_id']})")])
+        self.assertEqual(rig.queue.get(req["id"])["status"], "approved")     # still to be consumed by that unit
+        self.assertEqual(rig.events("build_merge_handed_over")[0]["job_id"], job_id)
+        # 3. the hand-over fails after the yes: said plainly, nothing merged, audited
+        rig.runner.fails = "Failed to connect to bus"
+        other = ask()
+        failed = rig.call("POST", f"/api/v1/approvals/{other['id']}/approve", {}).json()
+        self.assertEqual(failed["merge"]["started"], False)
+        self.assertIn("did NOT start", failed["merge"]["note"])
+        self.assertIn(f"tolkienai builds approve {job_id}", failed["merge"]["note"])
+        self.assertEqual(len(rig.events("build_merge_handover_failed")), 1)
+        # 4. a no needs no hand-over: it touches nothing
+        third = ask()
+        no = rig.call("POST", f"/api/v1/approvals/{third['id']}/deny", {}).json()
+        self.assertEqual(no["approval"]["status"], "denied")
+        self.assertNotIn("merge", no)
+        # 5. a merge request that names no real build id is never handed anywhere
+        rig.runner.fails = None
+        odd = rig.queue.request(kind="build_merge", action="Merge ???", why="x", detached=True,
+                                meta={"job_id": "x; rm -rf ~"})
+        self.assertEqual(rig.call("POST", f"/api/v1/approvals/{odd['id']}/approve", {}).status, 409)
+        self.assertEqual(rig.queue.get(odd["id"])["status"], "pending")
+        self.assertEqual(len(rig.runner.started), 1)
+
+    def test_the_merge_command_is_the_terminal_command_in_its_own_unit(self):
+        from tolkienai.web.merges import MergeRunner
+        cmd = MergeRunner("/usr/bin/systemd-run").command("build-20261113-slice-9", note="approved from Pixel (n-1)")
+        self.assertEqual(cmd[:4], ["/usr/bin/systemd-run", "--user", "--collect", "--quiet"])
+        self.assertRegex(cmd[4], r"^--unit=tolkienai-merge-build-20261113-slice-9-\d+$")
+        self.assertEqual(cmd[-7:], ["-m", "tolkienai", "builds", "approve", "build-20261113-slice-9", "--note",
+                                    "approved from Pixel (n-1)"])
+        with self.assertRaises(OSError):
+            MergeRunner("/nonexistent/systemd-run").start("build-20261113-slice-9")
+
+
+class Builds(unittest.TestCase):
+    def test_builds_are_listed_read_only(self):
         rig = Rig()
         rig.pair()
-        req = rig.queue.request(kind="build_merge", action="Merge build build-20261113-x: 2 files", why="a build passed",
-                                detached=True, meta={"job_id": "build-20261113-x", "diff_sha256": "ab" * 32})
-        listed = rig.call("GET", "/api/v1/approvals").json()["approvals"][0]
-        self.assertEqual((listed["kind"], listed["job_id"]), ("build_merge", "build-20261113-x"))
-        self.assertNotIn("meta", listed)
-        yes = rig.call("POST", f"/api/v1/approvals/{req['id']}/approve", {})
-        self.assertEqual((yes.status, yes.json()["code"]), (409, "conflict"))
-        self.assertIn("tolkienai builds approve build-20261113-x", yes.json()["error"])
-        self.assertEqual(rig.queue.get(req["id"])["status"], "pending")      # the yes was NOT recorded
-        no = rig.call("POST", f"/api/v1/approvals/{req['id']}/deny", {})
-        self.assertEqual(no.json()["approval"]["status"], "denied")
+        self.assertEqual(rig.call("GET", "/api/v1/builds").json(), {"ok": True, "builds": []})
+        for n, status in enumerate(("failed", "passed"), 1):
+            job = new_job(f"build-20261113-slice-{n}", slice=f"slice-{n}", status=status, created_at=f"2026-11-13T0{n}",
+                          command="claude --model fable (long)", staging_dir="/home/errin/tolkienai/.build/x",
+                          model="claude-fable-5-2", diff_stat="4 files, +238 / -3",
+                          tests={"passed": 132, "ran": 132, "failed": 0, "slice0": {"passed": 31, "ran": 31}},
+                          model_usage={"input_tokens": 34, "output_tokens": 14027, "cache_read_input_tokens": 5,
+                                       "cache_creation_input_tokens": 6, "models": {}},
+                          checks=[{"name": "tests", "ok": True, "detail": "132/132 passed"}])
+            rig.jobs.save(job)
+        listed = rig.call("GET", "/api/v1/builds?limit=1").json()["builds"]
+        self.assertEqual([b["id"] for b in listed], ["build-20261113-slice-2"])
+        both = rig.call("GET", "/api/v1/builds").json()["builds"]
+        self.assertEqual([(b["id"], b["status"], b["merge"]) for b in both],
+                         [("build-20261113-slice-1", "failed", None), ("build-20261113-slice-2", "passed", None)])
+        self.assertEqual(both[1]["tests"], {"passed": 132, "ran": 132, "failed": 0, "slice0_passed": 31})
+        self.assertEqual(both[1]["usage"]["output_tokens"], 14027)
+        self.assertNotIn("command", both[1])
+        self.assertNotIn("checks", both[1])                           # the list is a summary
+        one = rig.call("GET", "/api/v1/builds/build-20261113-slice-2").json()["build"]
+        self.assertEqual(one["checks"][0]["name"], "tests")
+        self.assertNotIn("staging_dir", one)
+        self.assertEqual(rig.call("GET", "/api/v1/builds/build-20261113-nope").status, 404)
+        self.assertEqual(rig.call("GET", "/api/v1/builds/..%2F..%2Fetc").status, 404)
+        for method in ("POST", "DELETE"):                             # nothing about a build can be changed from here
+            self.assertEqual(rig.call(method, "/api/v1/builds/build-20261113-slice-2", {}).status, 405)
+            self.assertEqual(rig.call(method, "/api/v1/builds", {}).status, 405)
+        self.assertEqual(rig.call("GET", "/api/v1/builds", token=None).status, 401)
 
 
 # ---------------------------------------------------------------- tokens and audit
