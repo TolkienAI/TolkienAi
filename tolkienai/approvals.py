@@ -138,7 +138,8 @@ class ApprovalQueue:
             self.audit.write("approval_requested", approval_id=req["id"], kind=kind, action=action,
                              why_asked=why, agent_reason=agent_reason or None, effects=effects or None,
                              expires_at=req["expires_at"], timeout_s=timeout_s, session=session,
-                             turn_id=turn_id, call_id=call_id, door=door, brain=brain)
+                             turn_id=turn_id, call_id=call_id, door=door, brain=brain,
+                             bot=(meta or {}).get("bot"), task_id=(meta or {}).get("task_id"))
             data["requests"].append(req)
             self._save(data)
         return req
@@ -246,6 +247,9 @@ def describe(req: dict, now: float | None = None) -> str:
     if req.get("agent_reason"):
         lines.append(f"  agent's stated reason (unverified) : {req['agent_reason']}")
     lines.append(f"  asked : {req['created_at']} · session {req.get('session') or '-'} · door {req.get('door') or '-'}")
+    meta = req.get("meta") or {}
+    if meta.get("bot"):
+        lines.append(f"  asked by bot : {meta['bot']} · task {meta.get('task_id') or '-'}")
     if req["status"] != PENDING and req.get("decided_at"):
         lines.append(f"  closed : {req['status']} by {req.get('decided_by')} at {req['decided_at']}"
                      + (f" — {req['decision_note']}" if req.get("decision_note") else ""))

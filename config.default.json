@@ -72,7 +72,14 @@
     "web": {"enabled": true, "domain": "private", "tools": true},
     "app": {"enabled": true, "domain": "private", "tools": true},
     "watch": {"enabled": false, "domain": "private"},
+    "crew": {"enabled": true, "domain": "private", "tools": true},
     "public_tryit": {"enabled": false, "domain": "public"}
+  },
+  "crew": {
+    "enabled": true,
+    "chat_routing": true,
+    "max_tasks_running": 2,
+    "poll_s": 2
   },
   "nodes": {
     "paired": [],

@@ -10,6 +10,9 @@ Rules:
 * Nothing resets on its own. Reset is the owner's manual action only, and it
   clears only the "since reset" bucket — session history is kept.
 * If a provider does not report usage, the turn is marked unknown, not invented.
+* Crew slice: a turn worked by a bot is also added to that bot's own bucket
+  (`bots.<id>`), so the owner can see what each bot costs. The chief's bucket is
+  never stored: it is everything that no bot spent (see `bot_buckets`).
 """
 
 from __future__ import annotations
@@ -32,6 +35,9 @@ def _now() -> str:
 def _zero() -> dict[str, Any]:
     return {"turns": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
             "est_cost_usd": 0.0, "turns_usage_unknown": 0}
+
+
+zero_bucket = _zero
 
 
 def _add(bucket: dict, turn: dict) -> None:
@@ -67,8 +73,9 @@ class UsageLedger:
         return data
 
     def record(self, *, session_id: str, turn_id: str, brain: str, model: str,
-               usage: Usage, pricing: dict | None = None) -> dict:
-        """Record one brain call. Returns {'turn', 'session', 'brain_since_reset'}."""
+               usage: Usage, pricing: dict | None = None, bot: str | None = None) -> dict:
+        """Record one brain call. Returns {'turn', 'session', 'brain_since_reset'}.
+        `bot` names the crew bot that spent it (None = the chief itself)."""
         with locked(self.path):
             data = self._load()
             session = data["sessions"].setdefault(session_id, {
@@ -86,11 +93,18 @@ class UsageLedger:
                 "est_cost_usd": estimate_cost(usage, pricing),
                 "details": dict(usage.details),
             }
+            if bot:
+                turn["bot"] = bot
             session["turns"].append(turn)
             session["updated_at"] = turn["at"]
             for scope in (session, data["all_time"], data["since_reset"]):
                 _add(scope["total"], turn)
                 _add(scope["brains"].setdefault(brain, _zero()), turn)
+            if bot:
+                for scope in (data["all_time"], data["since_reset"]):
+                    bucket = scope.setdefault("bots", {}).setdefault(bot, {"total": _zero(), "brains": {}})
+                    _add(bucket["total"], turn)
+                    _add(bucket["brains"].setdefault(brain, _zero()), turn)
             write_json(self.path, data)
             return self._view(data, session, turn)
 
@@ -107,6 +121,15 @@ class UsageLedger:
     def session_total(self, session_id: str) -> dict:
         return self.snapshot()["sessions"].get(session_id, {}).get("total", _zero())
 
+    def idle_view(self, session_id: str, brain: str) -> dict:
+        """The counter as it stands, shaped like `record`'s answer, for a reply
+        that spent nothing (the chief handing a task to a bot calls no brain)."""
+        data = self.snapshot()
+        session = data["sessions"].get(session_id) or {"total": _zero(), "brains": {}}
+        turn = {"turn_id": "", "at": _now(), "brain": brain, "model": "", "usage_known": True,
+                "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "est_cost_usd": 0.0, "details": {}}
+        return self._view(data, session, turn)
+
     def reset(self) -> dict:
         """The owner's manual reset button. Clears the since-reset bucket only."""
         with locked(self.path):
@@ -115,6 +138,29 @@ class UsageLedger:
             data["since_reset"] = {"reset_at": _now(), "total": _zero(), "brains": {}}
             write_json(self.path, data)
             return previous
+
+
+def _minus(total: dict, spent: list[dict]) -> dict:
+    out = dict(total)
+    for bucket in spent:
+        for key in _zero():
+            out[key] = out.get(key, 0) - bucket.get(key, 0)
+    out["est_cost_usd"] = round(max(out["est_cost_usd"], 0.0), 6)
+    for key in _zero():
+        if key != "est_cost_usd":
+            out[key] = max(int(out[key]), 0)
+    return out
+
+
+def bot_buckets(scope: dict, chief: str = "chief") -> dict[str, dict]:
+    """Per-bot totals for one scope of the counter (`all_time` or `since_reset`).
+    Each bot's bucket is what was recorded against it; the chief's is the rest
+    of the scope's total — so the buckets always add up to the total, and
+    everything spent before there was a crew counts as the chief's."""
+    bots = {name: dict(bucket["total"]) for name, bucket in (scope.get("bots") or {}).items()}
+    out = {chief: _minus(scope["total"], list(bots.values()))}
+    out.update(bots)
+    return out
 
 
 def format_counter(view: dict) -> str:

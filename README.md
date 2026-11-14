@@ -6,6 +6,7 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md
 **Slice 2 (this build):** hands — files, commands and web fetch, each on a leash, with ask-first approvals and an audit log. (Slice 1, the Telegram door, is not built yet.)
 **Slice B:** the builder-driver — TolkienAI commissions Claude Code to build itself, behind a merge gate.
 **Slice 3:** the web face — chat, token counter, approval buttons and the audit log on a page, for paired devices on the tailnet.
+**Crew slice (backend):** the chief plus your own named bots — each with a role, an avatar, a personality, a preferred brain and only the tools you give it — and tasks you hand them, one at a time per bot.
 
 ## Everyday commands (on the server)
 
@@ -22,6 +23,29 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md
 | `tolkienai audit` | Every tool call, request, decision and result. `--verify` checks nothing was edited. |
 | `tolkienai allowlist` | The exact command forms that run without asking. |
 | `systemctl --user restart tolkienai` | Restart the service. |
+
+## The crew — your bots and their tasks (Crew slice)
+
+TolkienAI is the chief; the bots are yours to make. There are no starter bots. A bot is not a second agent: it is the same core taking a turn with its own prompt, **only the tools you gave it** (default: none — chat-only), and its own bucket in the token counter. The approved command list, the approval queue, the sandbox and the audit log are the chief's own, unchanged.
+
+| Command | What it does |
+|---|---|
+| `tolkienai bot add Wren --role "drafts posts"` | Make a bot. Options: `--personality "…"` (your words), `--color #d98c5f`, `--glyph W`, `--brain gemini`, `--tools files,commands,web` (or `all` / `none`), `--group "writing"`. |
+| `tolkienai bot list` / `tolkienai bot show Wren` | The crew (the chief first), what each bot is doing and what it has spent. |
+| `tolkienai bot edit Wren --tools files` | Change anything; `--name` renames (the id stays). The chief only takes `--color`, `--glyph`, `--group`. |
+| `tolkienai bot remove Wren` | Remove a bot. Its past threads are kept. Refused while it has work queued or running. |
+| `tolkienai task assign --bot Wren "draft the post"` | Give a bot a task. Without `--bot` the chief picks by role match and says which bot and why. Add `--run` to work it in this terminal and print the chief's report. |
+| `tolkienai task list` / `tolkienai task show <id>` | What is queued, running or waiting for your yes/no (`--all`: everything); one task's progress and report. |
+| `tolkienai task reassign <id> Ada` / `tolkienai task cancel <id>` | Move or cancel a task that has not started. |
+| `tolkienai task run [<id>]` | Work queued tasks in this terminal (the running service does this on its own). |
+
+In a chat with the chief — terminal, web or app — `ask Wren to draft the post`, `@wren …`, `Wren: …` hand the work to that bot; `/task …` lets the chief pick. The chief answers at once naming the bot, and reports the result in the same conversation when it is done.
+
+- **Statuses:** `queued` → `running` ⇄ `waiting-review` (something it asked for is waiting for your yes/no) → `done` / `failed`. One task at a time per bot; at most two bots work at once (`crew.max_tasks_running`).
+- **Approvals** are the one queue: `tolkienai approvals` names the bot and task that asked; `approve` / `deny` (or the page, or the app) decide.
+- **A chat-only bot cannot run a command.** It is not offered the tool, and if it asks anyway the tool gate refuses, logs it, and the chief's report tells you what it wanted and how to allow it.
+- **Cost:** `tolkienai usage` shows a bucket per bot. The chief's bucket is everything no bot spent.
+- **Abliterated brains:** a bot preferring one needs the warning confirmed for every single task.
 
 ## Builds — TolkienAI commissions Claude to build itself (Slice B)
 
@@ -80,6 +104,8 @@ The phone and desktop apps use the same endpoints as the page: `docs/API-CONTRAC
 | Build jobs | `~/.tolkienai/state/builds/<id>.json` (one plain JSON file per build) |
 | Builder usage | `~/.tolkienai/state/builder-usage.json` (separate from `usage.json`) |
 | Paired devices | `~/.tolkienai/state/nodes.json` (hashes only — no usable token or code) |
+| Your bots | `~/.tolkienai/bots.json` (mode 600; yours — never in the repo) |
+| Crew tasks | `~/.tolkienai/state/tasks.json`; each task's conversation is a session named `crew-<bot>-<task>` |
 | Staging copies | `.build/<id>/` in this repo (git-ignored; removed after a merge) |
 | Build logs | `logs/<id>.json` (Claude Code's output), `logs/<id>.err`, `logs/<id>.verify.log` (the chief's own test runs) |
 
@@ -96,6 +122,7 @@ The phone and desktop apps use the same endpoints as the page: `docs/API-CONTRAC
     tolkienai/builder/      the builder-driver: jobs, staging, jail, watcher, verifier, merge gate
     tolkienai/web/          the web face and the client API: routes, tailnet-only checks, the page
     tolkienai/nodes.py      paired devices: one-time codes, tokens (hashed), capabilities
+    tolkienai/crew/         the crew: bots (bots.py), tasks (tasks.py), the chief's routing and reports (chief.py), CLI
     tolkienai/service.py    the systemd service (loopback health/status only)
     tolkienai/cli.py        the `tolkienai` command
     systemd/                the user service unit

@@ -108,3 +108,15 @@ def builds_dir() -> Path:
 def builder_usage_file() -> Path:
     """Builder (Claude subscription) usage — never mixed into usage.json."""
     return state_dir() / "builder-usage.json"
+
+
+# --- Crew slice: bots and their tasks ----------------------------------------
+
+def bots_file() -> Path:
+    """The owner's bots: names, roles, avatars, personalities. Owner data — never in the repo."""
+    return home_dir() / "bots.json"
+
+
+def tasks_file() -> Path:
+    """Every crew task and where it stands, beside the token counter."""
+    return state_dir() / "tasks.json"

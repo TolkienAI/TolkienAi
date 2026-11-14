@@ -64,3 +64,26 @@ class SessionStore:
             write_json(path, current)
         session.clear()
         session.update(current)
+
+    def append_note(self, session_id: str, *, door: str, domain: str, text: str, **meta) -> dict:
+        """Add one assistant message that answers no owner message — the chief
+        reporting a bot's result into the conversation that asked for it.
+        `note_id` makes it safe to deliver twice: the second time changes nothing."""
+        path = self._path(session_id)
+        with locked(path):
+            current = read_json(path, None)
+            if current is None:
+                current = {"id": session_id, "door": door, "domain": domain,
+                           "created_at": _now(), "updated_at": _now(), "messages": []}
+            if current.get("domain") != domain:
+                raise SessionError(f"session {session_id!r} belongs to the {current.get('domain')!r} domain")
+            note_id = meta.get("note_id")
+            if note_id and any(m.get("note_id") == note_id for m in current["messages"]):
+                return current
+            at = _now()
+            message = {"role": "assistant", "text": text, "at": at, "status": "complete"}
+            message.update({k: v for k, v in meta.items() if v is not None})
+            current["messages"].append(message)
+            current["updated_at"] = at
+            write_json(path, current)
+            return current

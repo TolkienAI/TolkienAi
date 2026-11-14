@@ -17,6 +17,9 @@ Who may call what:
     status      GET /api/status · /api/v1/usage · /api/v1/audit · /api/v1/nodes
                 GET /api/v1/builds · /api/v1/builds/<id>
     (any)       GET /api/v1/me · DELETE /api/v1/pair (unpair this device)
+  the crew (Crew slice):
+    chat        GET /api/v1/bots · GET /api/v1/bots/<id> · POST /api/v1/bots/<id>/tasks
+    approvals   POST /api/v1/bots · PATCH /api/v1/bots/<id> · GET /api/v1/review
 
 The shapes are written down in docs/API-CONTRACT.md.
 
@@ -42,7 +45,9 @@ from typing import Any
 
 from .. import __version__, logs, paths
 from ..approvals import ApprovalError
+from ..audit import AuditError
 from ..brains import BrainError
+from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded
 from ..nodes import NodeError, NodeStore
 from ..safety import BrainBlocked
 from ..sessions import SessionError
@@ -69,6 +74,13 @@ SECURITY_HEADERS = {
 }
 _APPROVAL_PATH = re.compile(r"^/api/v1/approvals/(a-[0-9a-f]{4,32})/(approve|deny)$")
 _BUILD_PATH = re.compile(r"^/api/v1/builds/(build-\d{8}-[a-z0-9][a-z0-9.\-]{0,40})$")
+_BOT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})$")
+_BOT_TASKS_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/tasks$")
+_TASK_VIEW = ("id", "status", "bot", "bot_name", "title", "text", "owner", "by", "how", "routing", "door", "thread",
+              "origin_session", "created_at", "started_at", "finished_at", "updated_at", "approval_id", "approvals",
+              "progress", "result", "error", "note", "brain", "model", "tools_used", "total_tokens", "est_cost_usd",
+              "report", "reported_at")
+_BOT_FIELDS = ("name", "role", "avatar", "personality", "brain", "tools", "group")
 _BUILD_SUMMARY = ("id", "slice", "status", "status_detail", "failing_check", "merge", "merge_error", "model",
                   "created_at", "started_at", "finished_at", "diff_stat", "approval_id", "approval_expires_at",
                   "limit_reset", "quarantined", "usage_source", "time_limit_s", "time_limit_by", "merge_commit",
@@ -147,8 +159,10 @@ class WebDoor:
 
 class WebApp:
     def __init__(self, agent, nodes: NodeStore | None = None, started_at: float | None = None,
-                 allowed_hosts: list[str] | None = None, jobs=None, merge_runner: MergeRunner | None = None):
+                 allowed_hosts: list[str] | None = None, jobs=None, merge_runner: MergeRunner | None = None,
+                 crew: Crew | None = None):
         self.agent = agent
+        self.crew = crew or Crew(agent)              # bots, their tasks, the chief's routing
         self.nodes = nodes or NodeStore(audit=agent.tools.audit)
         self._jobs = jobs                            # the builder's job store; opened on first use
         self.merge_runner = merge_runner or MergeRunner()
@@ -232,11 +246,30 @@ class WebApp:
         if match and method == "GET":
             self._node(req, "status")
             return self._build(match.group(1))
+        if path == "/api/v1/bots" and method == "GET":
+            self._node(req, "chat")
+            return self._bots()
+        if path == "/api/v1/bots" and method == "POST":
+            return self._bot_create(req, self._node(req, "approvals"))
+        match = _BOT_PATH.match(path)
+        if match and method == "GET":
+            self._node(req, "chat")
+            return self._bot(match.group(1))
+        if match and method == "PATCH":
+            return self._bot_edit(req, self._node(req, "approvals"), match.group(1))
+        match = _BOT_TASKS_PATH.match(path)
+        if match and method == "POST":
+            return self._bot_task(req, self._node(req, "chat"), match.group(1))
+        if path == "/api/v1/review" and method == "GET":
+            self._node(req, "approvals")
+            waiting = self._crew_call(self.crew.review)
+            return _json(200, {"ok": True, "count": len(waiting), "review": waiting})
         if path.startswith("/api/") and any(path == known or _APPROVAL_PATH.match(path) or _BUILD_PATH.match(path)
+                                            or _BOT_PATH.match(path) or _BOT_TASKS_PATH.match(path)
                                             for known in (
                 "/api/health", "/api/status", "/api/v1/pair", "/api/v1/me", "/api/v1/chat", "/api/v1/chat/history",
                 "/api/v1/approvals", "/api/v1/usage", "/api/v1/usage/reset", "/api/v1/audit", "/api/v1/nodes",
-                "/api/v1/builds")):
+                "/api/v1/builds", "/api/v1/bots", "/api/v1/review")):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         raise ApiError(404, "not_found", "No such page or endpoint.")
 
@@ -319,6 +352,7 @@ class WebApp:
             "audit_file": str(agent.tools.audit.path),
             "doors": {k: v.get("enabled", False) for k, v in agent.cfg["doors"].items()},
             "paired_nodes": self.nodes.count(),
+            "crew": self._crew_summary(),
             "usage": usage}
 
     def usage_payload(self) -> dict:
@@ -331,6 +365,9 @@ class WebApp:
                "brains": {name: {"label": b.label, "kind": b.kind, "metered": bool(
                    (b.pricing or {}).get("input_per_mtok_usd") or (b.pricing or {}).get("output_per_mtok_usd"))}
                    for name, b in self.agent.brains.items()}}
+        from ..usage import bot_buckets              # per bot; the chief is everything no bot spent
+        out["bots"] = {"since_reset": bot_buckets(snap["since_reset"], CHIEF_ID),
+                       "all_time": bot_buckets(snap["all_time"], CHIEF_ID)}
         try:                                         # builder usage is its own file, never mixed in
             from ..builder.jobs import BuilderUsage
             builder = BuilderUsage().snapshot()
@@ -363,7 +400,20 @@ class WebApp:
         if brain is not None and brain not in self.agent.brains:
             raise ApiError(400, "bad_request", f"Unknown brain {brain!r}. Available: "
                            + (", ".join(self.agent.brains) or "none"))
+        if session_id.startswith("crew-"):
+            # A bot's thread is that bot's conversation: a message sent here as plain chat would be
+            # answered by the chief, with the chief's tools, inside the bot's history.
+            raise ApiError(400, "bad_request", "That is a crew bot's thread. To continue it, send the message to "
+                           "that bot: POST /api/v1/bots/<id>/tasks with this `thread`.")
         door = WebDoor(self.door_for(node), confirmed=body.get("confirm_warning") is True)
+        routed = None
+        if (self.agent.cfg.get("crew") or {}).get("chat_routing", True):
+            try:
+                routed = self.crew.parse(text)
+            except StorageError as exc:              # a damaged crew file must not take the chief's chat down
+                log.error("crew_unreadable", extra={"error": str(exc)[:300]})
+        if routed is not None:                       # "ask Wren to …": the chief hands it over; no brain is called
+            return self._handoff(routed, session_id, node, door)
         with self._turns:
             if session_id in self._in_flight:
                 raise ApiError(409, "conflict", "A turn is already running in this conversation; wait for its answer.")
@@ -402,17 +452,137 @@ class WebApp:
             session = self.agent.sessions.load(session_id, door=self.door_for(node), domain="private")
         except SessionError as exc:
             raise ApiError(400, "bad_request", str(exc)) from None
-        messages = [{k: m[k] for k in ("role", "text", "at", "turn_id", "brain", "status", "tools") if k in m}
+        messages = [{k: m[k] for k in ("role", "text", "at", "turn_id", "brain", "status", "tools", "kind",
+                                       "task_id", "bot") if k in m}
                     for m in session["messages"][-limit:]]
         return _json(200, {"ok": True, "session_id": session_id, "messages": messages})
+
+    # -- the crew ------------------------------------------------------------
+    @staticmethod
+    def _crew_call(work, *args, **kwargs):
+        """Run a crew operation; its plain-words refusals become API errors."""
+        try:
+            return work(*args, **kwargs)
+        except WarningNeeded as exc:
+            raise ApiError(503, "brain_blocked", str(exc), needs_confirmation=True, warning=exc.warning) from None
+        except (BotError, CrewError, TaskError) as exc:
+            status = {"not_found": 404, "conflict": 409, "brain_blocked": 503}.get(exc.code, 400)
+            raise ApiError(status, exc.code if exc.code in ("not_found", "conflict", "brain_blocked")
+                           else "bad_request", str(exc)) from None
+        except SessionError as exc:
+            raise ApiError(400, "bad_request", str(exc)) from None
+        except (AuditError, StorageError) as exc:
+            raise ApiError(500, "internal_error", f"Nothing was changed: {str(exc)[:300]}") from None
+
+    def _crew_summary(self) -> dict:
+        try:
+            tasks = self.crew.tasks.list(statuses=("queued", "running", "waiting-review"))
+            return {"enabled": self.crew.enabled, "bots": len(self.crew.bots.list()) - 1,
+                    "tasks": {s: sum(1 for t in tasks if t["status"] == s)
+                              for s in ("queued", "running", "waiting-review")}}
+        except StorageError as exc:
+            return {"enabled": self.crew.enabled, "problem": str(exc)[:200]}
+
+    @staticmethod
+    def _task_view(task: dict) -> dict:
+        return {key: task.get(key) for key in _TASK_VIEW}
+
+    @staticmethod
+    def _bot_card(card: dict, detail: bool = False) -> dict:
+        return card if detail else {k: v for k, v in card.items() if k != "personality"}
+
+    def _bots(self) -> Response:
+        cards = self._crew_call(self.crew.roster)
+        return _json(200, {"ok": True, "bots": [self._bot_card(c) for c in cards],
+                           "review_count": len(self._queue().list())})
+
+    def _bot(self, bot_id: str) -> Response:
+        card = self._crew_call(self.crew.card, bot_id)
+        tasks = self.crew.tasks.list(bot=card["id"])[-100:]
+        threads: dict[str, dict] = {}
+        for task in tasks:                           # oldest first: a thread is named after its first task
+            thread = threads.setdefault(task["thread"], {"id": task["thread"], "title": task["title"],
+                                                         "created_at": task["created_at"], "task_count": 0})
+            words = task.get("result") or task.get("error") or (task.get("progress") or [{}])[-1].get("note", "")
+            thread.update(task_count=thread["task_count"] + 1, status=task["status"], updated_at=task["updated_at"],
+                          last_task_id=task["id"], preview=" ".join(str(words).split())[:140])
+        return _json(200, {"ok": True, "bot": self._bot_card(card, detail=True),
+                           "tasks": [self._task_view(t) for t in reversed(tasks)],
+                           "threads": sorted(threads.values(), key=lambda t: t["updated_at"], reverse=True)})
+
+    def _bot_fields(self, body: dict) -> dict:
+        unknown = sorted(set(body) - set(_BOT_FIELDS))
+        if unknown:
+            raise ApiError(400, "bad_request", f"Not something a bot has: {', '.join(unknown)}. "
+                           f"Fields: {', '.join(_BOT_FIELDS)}.")
+        for key in ("name", "role", "personality", "group"):
+            if key in body and not isinstance(body[key], str):
+                raise ApiError(400, "bad_request", f"`{key}` must be text.")
+        if "brain" in body and body["brain"] is not None and not isinstance(body["brain"], str):
+            raise ApiError(400, "bad_request", "`brain` must be a brain's name, or null for the chief's default.")
+        if "tools" in body and not (isinstance(body["tools"], list) and all(isinstance(t, str) for t in body["tools"])):
+            raise ApiError(400, "bad_request", "`tools` must be a list of tool names (an empty list = chat-only).")
+        return dict(body)
+
+    def _bot_create(self, req: Request, node: dict) -> Response:
+        fields = self._bot_fields(self._body(req))
+        if not str(fields.get("name") or "").strip():
+            raise ApiError(400, "bad_request", "A bot needs a `name`.")
+        bot = self._crew_call(self.crew.add_bot, by=f"node:{node['id']}", **fields)
+        return _json(200, {"ok": True, "bot": self._bot_card(self.crew.card(bot["id"]), detail=True)})
+
+    def _bot_edit(self, req: Request, node: dict, bot_id: str) -> Response:
+        fields = self._bot_fields(self._body(req))
+        if not fields:
+            raise ApiError(400, "bad_request", f"Nothing to change. Fields: {', '.join(_BOT_FIELDS)}.")
+        bot, changed = self._crew_call(self.crew.edit_bot, bot_id, fields, by=f"node:{node['id']}")
+        return _json(200, {"ok": True, "changed": changed,
+                           "bot": self._bot_card(self.crew.card(bot["id"]), detail=True)})
+
+    def _bot_task(self, req: Request, node: dict, bot_id: str) -> Response:
+        body = self._body(req)
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ApiError(400, "bad_request", "Nothing to do: `text` is empty.")
+        if len(text) > MAX_TEXT_CHARS:
+            raise ApiError(400, "bad_request", f"That task is longer than {MAX_TEXT_CHARS:,} characters.")
+        for key in ("session_id", "thread"):
+            if body.get(key) is not None and not isinstance(body[key], str):
+                raise ApiError(400, "bad_request", f"`{key}` must be text.")
+        bot = self._crew_call(self.crew.bots.get, bot_id)
+        delegate = body.get("delegate") is True      # only the chief can be asked to pick: it is its job
+        if delegate and not bot["is_chief"]:
+            raise ApiError(400, "bad_request", "`delegate` is for the chief: POST to /api/v1/bots/chief/tasks "
+                           "and the chief picks the bot by role match.")
+        origin = body.get("session_id") or None
+        if origin:                                   # the conversation the chief's report will be written into
+            try:
+                self.agent.sessions.load(origin, door=self.door_for(node), domain="private")
+            except SessionError as exc:
+                raise ApiError(400, "bad_request", str(exc)) from None
+        task, said = self._crew_call(self.crew.assign, text, bot=None if delegate else bot,
+                                     by=f"node:{node['id']}", door=self.door_for(node), origin_session=origin,
+                                     thread=body.get("thread") or None,
+                                     confirm_warning=body.get("confirm_warning") is True)
+        return _json(200, {"ok": True, "task": self._task_view(task), "chief": said,
+                           "bot": self._bot_card(self.crew.card(task["bot"]))})
+
+    def _handoff(self, routed, session_id: str, node: dict, door: WebDoor) -> Response:
+        task, said = self._crew_call(self.crew.handoff, routed, session_id=session_id, door=door.name,
+                                     by=f"node:{node['id']}", confirm_warning=door.confirmed)
+        return _json(200, {"ok": True, "turn_id": f"handoff-{task['id']}", "session_id": session_id,
+                           "brain": CHIEF_ID, "model": "", "text": said, "status": "complete", "note": "",
+                           "tools_used": [], "counter": self.agent.ledger.idle_view(session_id, self.agent.default_brain),
+                           "task": self._task_view(task), "bot": self._bot_card(self.crew.card(task["bot"]))})
 
     # -- approvals -----------------------------------------------------------
     @staticmethod
     def _approval_view(req: dict) -> dict:
         view = {k: v for k, v in req.items() if k not in ("requester", "meta", "detached")}
-        job_id = (req.get("meta") or {}).get("job_id")
-        if job_id:
-            view["job_id"] = job_id
+        meta = req.get("meta") or {}
+        for key in ("job_id", "bot", "task_id"):     # a build merge names its job; a bot's ask names the bot
+            if meta.get(key):
+                view[key] = meta[key]
         return view
 
     def _decide(self, req: Request, node: dict, approval_id: str, approve: bool) -> Response:

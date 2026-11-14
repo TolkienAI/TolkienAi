@@ -6,6 +6,8 @@
   deny        say NO to one request:   tolkienai deny <id>
   audit       show the audit log (every tool call, request, decision, result)
   allowlist   show the approved command forms
+  bot         the crew: add, list, edit and remove your bots
+  task        give a bot a task; list, show, reassign, cancel, run
   build       commission a build from a slice prompt (sealed staging copy)
   builds      list builds, show one, approve / deny its merge
   brains      show each brain's readiness
@@ -78,8 +80,35 @@ def _agent() -> Agent:
     return agent
 
 
+def _crew_turn(agent: Agent, session: str, text: str) -> bool | None:
+    """If this message hands work to a crew bot ("ask Wren to …"), do that: the
+    chief names the bot, the bot works the task here, the chief reports back.
+    None means it was an ordinary message for the chief."""
+    from .crew import BotError, CrewError, TaskError
+    from .crew.commands import assign_from_terminal, crew_for, work_here
+    if not (agent.cfg.get("crew") or {}).get("chat_routing", True):
+        return None
+    try:
+        crew = crew_for(agent)
+        routed = crew.parse(text)
+        if routed is None:
+            return None
+        made = assign_from_terminal(crew, routed.text, door="test_chat", origin_session=session, routed=routed)
+        if made is None:
+            return False
+        task, said = made
+        print(f"\nTolkienAI> {said}")
+        return work_here(crew, task["id"])["status"] == "done"
+    except (BotError, CrewError, TaskError, SessionError, StorageError) as exc:
+        print(f"\n[not assigned] {exc}")
+        return False
+
+
 def _one_turn(agent: Agent, door: TerminalDoor, session: str, brain: str, text: str,
               approval_timeout_s: float | None = None) -> bool:
+    handed = _crew_turn(agent, session, text)
+    if handed is not None:
+        return handed
     print(f"\n{brain}> ", end="", flush=True)
     try:
         result = agent.turn(session_id=session, text=text, brain=brain, door=door,
@@ -173,8 +202,16 @@ def _print_usage(agent: Agent) -> None:
     print(f"  all brains: {_bucket(since['total'])}")
     for name, b in since["brains"].items():
         print(f"  {name}: {_bucket(b)}")
+    from .usage import bot_buckets
+    if since.get("bots"):
+        print("\nPer bot since last reset (the chief = everything no bot spent):")
+        for name, b in bot_buckets(since).items():
+            print(f"  {name}: {_bucket(b)}")
     print("\nAll time:")
     print(f"  all brains: {_bucket(snap['all_time']['total'])}")
+    if snap["all_time"].get("bots"):
+        for name, b in bot_buckets(snap["all_time"]).items():
+            print(f"  bot {name}: {_bucket(b)}")
     print("\nSessions:")
     if not snap["sessions"]:
         print("  (none yet)")
@@ -448,6 +485,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from .builder import commands as build_commands
     build_commands.register(sub)
+
+    from .crew import commands as crew_commands
+    crew_commands.register(sub)
 
     p = sub.add_parser("usage", help="show the token counter")
     p.add_argument("--json", action="store_true", help="print the raw counter file")

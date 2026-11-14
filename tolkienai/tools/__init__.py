@@ -81,6 +81,11 @@ class ToolContext:
     owner_texts: list[str] = field(default_factory=list)   # what the owner wrote in this conversation
     approval_timeout_s: float | None = None                 # can only shorten the configured deadline
     budget_left: bool = True                                # False once the turn's tool budget is spent
+    # Crew slice: the bot working this turn (None = the chief itself), its task, and the
+    # only tools it may use. None means no narrowing; an empty set means chat-only.
+    bot: str | None = None
+    task_id: str | None = None
+    allowed_tools: frozenset[str] | None = None
 
 
 class ToolGate:
@@ -115,6 +120,8 @@ class ToolGate:
     def execute(self, call: ToolCall, ctx: ToolContext) -> ToolResult:
         base = {"session": ctx.session_id, "turn_id": ctx.turn_id, "call_id": call.id,
                 "door": ctx.door_name, "brain": ctx.brain, "tool": call.name}
+        if ctx.bot:
+            base.update(bot=ctx.bot, task_id=ctx.task_id)
         args = call.args if isinstance(call.args, dict) else {}
         try:
             self.audit.write("tool_call", **base, action=self.action_text(call.name, args),
@@ -155,6 +162,14 @@ class ToolGate:
             return "refused", {"error": "The tool budget for this turn is used up. Answer now with what you have."}
         if name not in self._handlers:
             return "refused", {"error": f"There is no tool called {name!r}."}
+        if ctx.allowed_tools is not None and name not in ctx.allowed_tools:
+            # A bot's tool list is enforced here, not in its prompt: asking for a tool it
+            # was not given runs nothing, whatever it was told or talked into.
+            extra["decision"] = "refused"
+            extra["not_allowed_for_bot"] = True
+            return "refused", {"error": f"This bot is not allowed to use {name}. Nothing ran. Do not try another "
+                                        "way: tell the owner exactly what you would need, and ask them to allow "
+                                        "this tool for you or to hand the step to the chief."}
         allowed, required = _ARGS[name]
         unknown = sorted(set(args) - allowed)
         if unknown:
@@ -201,7 +216,8 @@ class ToolGate:
         req = self.approvals.request(kind=kind, action=action, why=why, agent_reason=agent_reason,
                                      effects=effects, timeout_s=timeout, session=ctx.session_id,
                                      turn_id=ctx.turn_id, call_id=base["call_id"], door=ctx.door_name,
-                                     brain=ctx.brain)
+                                     brain=ctx.brain,
+                                     meta={"bot": ctx.bot, "task_id": ctx.task_id} if ctx.bot else None)
         extra["approval_id"] = req["id"]
         show = getattr(ctx.door, "approval_needed", None)
         if callable(show):

@@ -9,6 +9,9 @@ routes and their rules (who may call what). What is served:
   /  and  /api/v1/...    the web face (Slice 3) and the client API: paired
                          devices only, on this machine and the tailnet only
 
+It also runs the crew loop (Crew slice): each free bot's next queued task is
+started here, one task at a time per bot.
+
 A listening port is not proof a brain works — /api/status reports each brain's
 readiness separately.
 """
@@ -69,7 +72,7 @@ class _Handler(BaseHTTPRequestHandler):
             log.info("http", extra={"method": self.command, "path": parsed.path[:120], "status": response.status,
                                     "ms": int((time.monotonic() - started) * 1000)})
 
-    do_GET = do_POST = do_DELETE = _serve
+    do_GET = do_POST = do_DELETE = do_PATCH = _serve
 
 
 def _watch_builds(cfg: dict, stop: threading.Event) -> None:
@@ -125,9 +128,14 @@ def serve() -> int:
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
     thread.start()
     threading.Thread(target=_watch_builds, args=(agent.cfg, stop), daemon=True, name="build-watcher").start()
+    # The crew loop: starts each free bot's next task and delivers the chief's reports.
+    crew = httpd.RequestHandlerClass.app.crew
+    crew_stop = threading.Event()
+    threading.Thread(target=crew.serve, args=(crew_stop,), daemon=True, name="crew").start()
     heartbeat = float(svc.get("heartbeat_s", 900))
     while not stop.wait(heartbeat):
         log.info("heartbeat", extra={"uptime_s": round(time.time() - started, 1)})
+    crew_stop.set()
     httpd.shutdown()
     httpd.server_close()
     log.info("service_stopped", extra={"uptime_s": round(time.time() - started, 1)})

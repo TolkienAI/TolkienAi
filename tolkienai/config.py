@@ -79,6 +79,15 @@ def validate(cfg: dict) -> None:
         if door.get("tools") and door.get("domain") != "private":
             raise ConfigError(f"doors.{name}: only private doors may use tools")
 
+    crew = cfg.get("crew") or {}
+    if crew:
+        # Every bot spends the same subscriptions: the number working at once stays small.
+        running = crew.get("max_tasks_running", 2)
+        if not isinstance(running, int) or isinstance(running, bool) or not 1 <= running <= 4:
+            raise ConfigError("crew.max_tasks_running must be between 1 and 4")
+        if (cfg.get("doors") or {}).get("crew", {}).get("domain", "private") != "private":
+            raise ConfigError("doors.crew must be a private door")
+
     builder = cfg.get("builder") or {}
     if builder:
         # The merge gate cannot be loosened: the owner's deadline is at most 10

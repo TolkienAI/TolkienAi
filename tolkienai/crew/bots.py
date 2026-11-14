@@ -1,0 +1,315 @@
+"""The owner's bots: who is on the crew.
+
+A bot is a name, a one-line role, an avatar (a colour and a glyph the app
+draws itself — no image files), a personality in the owner's words, an
+optional preferred brain, and the tools it may use. Plain JSON in
+~/.tolkienai/bots.json (mode 600): owner data, never in the repo.
+
+Rules:
+* The chief (TolkienAI itself) is always the first bot in the list. It is not
+  stored and cannot be renamed, narrowed or removed; only its avatar and group
+  can be changed.
+* A bot's tools are a subset of the chief's. The default is none: chat-only.
+  Giving a bot a tool never loosens the leash that tool is on — the allowlist,
+  the approval queue and the file jail are the chief's own.
+* No starter bots. The owner creates the ones he wants.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import unicodedata
+from pathlib import Path
+
+from .. import paths
+from ..prompts import TOOL_FAMILIES as _FAMILY_OF
+from ..storage import locked, read_json, write_json
+from ..tools import SPECS
+
+VERSION = 1
+CHIEF_ID = "chief"
+CHIEF_NAME = "TolkienAI"
+CHIEF_ROLE = "the chief — talks with you, hands out the work, reports back"
+MAX_BOTS = 24
+TOOL_NAMES = tuple(spec.name for spec in SPECS)
+# Friendly words for the CLI and the app: a family of tools, or all / none.
+TOOL_FAMILIES = {family: tuple(name for name in TOOL_NAMES if _FAMILY_OF.get(name) == family)
+                 for family in ("files", "commands", "web")}
+_NONE_WORDS = ("", "none", "chat", "chat-only", "chatonly")
+# Our own palette (the app's dark theme; sage is the chief's). Nothing borrowed.
+PALETTE = ("#6fb39f", "#d98c5f", "#7aa2d6", "#c58fc9", "#d9c35f", "#8fc97a", "#d97a8c", "#5fc9c3",
+           "#b3a16f", "#9a8fd9", "#d9a05f", "#6f9fb3")
+_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+_RESERVED = {CHIEF_ID, "tolkienai", "everyone", "all", "team", "bot", "bots", "tasks", "review", "default"}
+EDITABLE = ("name", "role", "avatar", "personality", "brain", "tools", "group")
+_LIMITS = {"name": 32, "role": 120, "personality": 2000, "group": 40}
+
+
+class BotError(Exception):
+    """A bot could not be created, changed or found. `code` is the API's machine code."""
+
+    def __init__(self, message: str, code: str = "bad_request"):
+        super().__init__(message)
+        self.code = code
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def _line(value: object, field: str) -> str:
+    """One printable line of text, within the field's length."""
+    text = " ".join(str(value or "").split())
+    text = "".join(ch for ch in text if unicodedata.category(ch)[0] != "C")
+    if len(text) > _LIMITS[field]:
+        raise BotError(f"The {field} is too long ({len(text)} characters; at most {_LIMITS[field]}).")
+    return text
+
+
+def slug(name: str) -> str:
+    """A bot's id, made from its name: lower-case letters, digits and dashes."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii").lower()
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:32].strip("-")
+
+
+def parse_tools(value: object) -> list[str]:
+    """Tool names from a list or a comma-separated string. Accepts the family
+    words (`files`, `commands`, `web`), `all`, and `none` / `chat-only`."""
+    if value is None:
+        return []
+    items = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    wanted: set[str] = set()
+    for item in items:
+        if not isinstance(item, str):
+            raise BotError("Tools must be given as names.")
+        word = item.strip().lower()
+        if word in _NONE_WORDS:
+            continue
+        if word == "all":
+            wanted.update(TOOL_NAMES)
+        elif word in TOOL_FAMILIES:
+            wanted.update(TOOL_FAMILIES[word])
+        elif word in TOOL_NAMES:
+            wanted.add(word)
+        else:
+            raise BotError(f"Unknown tool {item.strip()!r}. Choose from: {', '.join(TOOL_FAMILIES)} "
+                           f"(or the exact names: {', '.join(TOOL_NAMES)}), all, none.")
+    return [name for name in TOOL_NAMES if name in wanted]
+
+
+def tools_words(tools: list[str]) -> str:
+    """A bot's tools in a few plain words, for lists and reports."""
+    if not tools:
+        return "chat-only"
+    words = []
+    for family, names in TOOL_FAMILIES.items():
+        have = [n for n in names if n in tools]
+        if len(have) == len(names):
+            words.append(family)
+        else:
+            words.extend(have)
+    return ", ".join(words)
+
+
+def _glyph(value: object, name: str) -> str:
+    text = "".join(ch for ch in str(value or "").strip() if unicodedata.category(ch)[0] not in ("C", "Z")
+                   or ch in "‍️")
+    if not text:
+        return next((ch for ch in name if ch.isalnum()), "?").upper()
+    if len(text) > 4:       # one drawn mark: a letter or two, or one emoji with its joiners
+        raise BotError("The glyph is one or two characters (a letter, a digit or one emoji).")
+    return text
+
+
+def _avatar(value: object, name: str, fallback_color: str) -> dict:
+    data = value if isinstance(value, dict) else {}
+    if value is not None and not isinstance(value, dict):
+        raise BotError('The avatar is an object: {"color": "#rrggbb", "glyph": "W"}.')
+    color = str(data.get("color") or fallback_color).strip()
+    if not _COLOR.match(color):
+        raise BotError(f"The avatar colour must look like #6fb39f (got {color!r}).")
+    return {"color": color.lower(), "glyph": _glyph(data.get("glyph"), name)}
+
+
+def chief_bot(overrides: dict | None = None) -> dict:
+    over = overrides or {}
+    return {"id": CHIEF_ID, "name": CHIEF_NAME, "role": CHIEF_ROLE, "is_chief": True,
+            "avatar": dict(over.get("avatar") or {"color": PALETTE[0], "glyph": "T"}),
+            "personality": "", "brain": None, "tools": list(TOOL_NAMES), "group": over.get("group", ""),
+            "created_at": None, "updated_at": over.get("updated_at")}
+
+
+class BotStore:
+    def __init__(self, path: Path | None = None, brains: list[str] | None = None):
+        self.path = Path(path) if path else paths.bots_file()
+        self.brains = brains    # configured brain names a bot may prefer; None = not checked here
+
+    # -- storage ---------------------------------------------------------
+    def _load(self) -> dict:
+        data = read_json(self.path, None)
+        if data is None:
+            data = {"version": VERSION,
+                    "note": "TolkienAI crew. Manage with: tolkienai bot add | list | edit | remove",
+                    "chief": {}, "bots": []}
+        data.setdefault("chief", {})
+        data.setdefault("bots", [])
+        return data
+
+    def _save(self, data: dict) -> None:
+        paths.ensure_private_dir(self.path.parent)
+        write_json(self.path, data)
+
+    # -- reading -----------------------------------------------------------
+    def list(self) -> list[dict]:
+        """Every bot, the chief first."""
+        with locked(self.path):
+            data = self._load()
+        return [chief_bot(data["chief"])] + [dict(b, is_chief=False) for b in data["bots"]]
+
+    def find(self, ref: str) -> dict | None:
+        """A bot by id or by name (case does not matter). None if there is none."""
+        key = str(ref or "").strip().lstrip("@").casefold()
+        if not key:
+            return None
+        for bot in self.list():
+            if key in (bot["id"], bot["name"].casefold()):
+                return bot
+        return None
+
+    def get(self, ref: str) -> dict:
+        bot = self.find(ref)
+        if bot is None:
+            names = ", ".join(b["name"] for b in self.list())
+            raise BotError(f"There is no bot called {str(ref)!r}. The crew: {names}.", "not_found")
+        return bot
+
+    # -- checking ----------------------------------------------------------
+    def _brain(self, value: object) -> str | None:
+        name = str(value or "").strip()
+        if name.lower() in ("", "default", "chief", "none"):
+            return None                               # the chief's default brain, whatever it is that day
+        if self.brains is not None and name not in self.brains:
+            raise BotError(f"Unknown brain {name!r}. Configured brains: {', '.join(self.brains) or 'none'} "
+                           "(or `default` for the chief's default brain).")
+        return name
+
+    @staticmethod
+    def _name(value: object, others: list[dict]) -> tuple[str, str]:
+        name = _line(value, "name")
+        ident = slug(name)
+        if not name or not ident:
+            raise BotError("A bot needs a name with at least one letter or digit.")
+        if ident in _RESERVED or name.casefold() == CHIEF_NAME.casefold():
+            raise BotError(f"{name!r} is taken: that name belongs to the chief or to the crew itself.")
+        for other in others:
+            if ident == other["id"] or name.casefold() == other["name"].casefold():
+                raise BotError(f"There is already a bot called {other['name']!r}.", "conflict")
+        return name, ident
+
+    # -- changing ----------------------------------------------------------
+    def add(self, *, name: str, role: str = "", avatar: dict | None = None, personality: str = "",
+            brain: str | None = None, tools: object = None, group: str = "") -> dict:
+        with locked(self.path):
+            data = self._load()
+            if len(data["bots"]) >= MAX_BOTS:
+                raise BotError(f"The crew is full ({MAX_BOTS} bots). Remove one first.", "conflict")
+            clean, ident = self._name(name, data["bots"])
+            used = {b["avatar"]["color"] for b in data["bots"]} | {PALETTE[0]}
+            fallback = next((c for c in PALETTE if c not in used), PALETTE[len(data["bots"]) % len(PALETTE)])
+            now = _now()
+            bot = {"id": ident, "name": clean, "role": _line(role, "role"),
+                   "avatar": _avatar(avatar, clean, fallback),
+                   "personality": self._personality(personality), "brain": self._brain(brain),
+                   "tools": parse_tools(tools), "group": _line(group, "group"),
+                   "created_at": now, "updated_at": now}
+            data["bots"].append(bot)
+            self._save(data)
+        return dict(bot, is_chief=False)
+
+    @staticmethod
+    def _personality(value: object) -> str:
+        text = "".join(ch for ch in str(value or "").strip()
+                       if ch in "\n\t" or unicodedata.category(ch)[0] != "C")
+        if len(text) > _LIMITS["personality"]:
+            raise BotError(f"The personality is too long ({len(text)} characters; "
+                           f"at most {_LIMITS['personality']}).")
+        return text
+
+    def edit(self, ref: str, changes: dict) -> tuple[dict, list[str]]:
+        """Change some of a bot's fields. Returns (the bot, the names of what changed)."""
+        unknown = sorted(set(changes) - set(EDITABLE))
+        if unknown:
+            raise BotError(f"Not something a bot has: {', '.join(unknown)}. "
+                           f"You can change: {', '.join(EDITABLE)}.")
+        with locked(self.path):
+            data = self._load()
+            key = str(ref or "").strip().lstrip("@").casefold()
+            if key in (CHIEF_ID, CHIEF_NAME.casefold()):
+                return self._edit_chief(data, changes)
+            bot = next((b for b in data["bots"] if key in (b["id"], b["name"].casefold())), None)
+            if bot is None:
+                raise BotError(f"There is no bot called {str(ref)!r}.", "not_found")
+            before = {k: bot.get(k) for k in EDITABLE}
+            if "name" in changes:
+                # The id is the bot's handle in tasks, threads and the counter: it never changes.
+                others = [b for b in data["bots"] if b is not bot]
+                bot["name"], _ = self._name(changes["name"], others)
+            if "role" in changes:
+                bot["role"] = _line(changes["role"], "role")
+            if "avatar" in changes:
+                merged = dict(bot["avatar"])
+                if not isinstance(changes["avatar"], dict):
+                    raise BotError('The avatar is an object: {"color": "#rrggbb", "glyph": "W"}.')
+                merged.update({k: v for k, v in changes["avatar"].items() if v is not None})
+                bot["avatar"] = _avatar(merged, bot["name"], bot["avatar"]["color"])
+            if "personality" in changes:
+                bot["personality"] = self._personality(changes["personality"])
+            if "brain" in changes:
+                bot["brain"] = self._brain(changes["brain"])
+            if "tools" in changes:
+                bot["tools"] = parse_tools(changes["tools"])
+            if "group" in changes:
+                bot["group"] = _line(changes["group"], "group")
+            changed = [k for k in EDITABLE if bot.get(k) != before[k]]
+            if changed:
+                bot["updated_at"] = _now()
+                self._save(data)
+        return dict(bot, is_chief=False), changed
+
+    def _edit_chief(self, data: dict, changes: dict) -> tuple[dict, list[str]]:
+        fixed = sorted(set(changes) - {"avatar", "group"})
+        if fixed:
+            raise BotError(f"The chief's {', '.join(fixed)} cannot be changed here: it is TolkienAI itself. "
+                           "Its brain is the default brain in the settings, and its tools are the ones every "
+                           "bot's are cut from. Only its avatar and group can be changed.")
+        before = chief_bot(data["chief"])
+        over = dict(data["chief"])
+        if "avatar" in changes:
+            if not isinstance(changes["avatar"], dict):
+                raise BotError('The avatar is an object: {"color": "#rrggbb", "glyph": "T"}.')
+            merged = dict(before["avatar"])
+            merged.update({k: v for k, v in changes["avatar"].items() if v is not None})
+            over["avatar"] = _avatar(merged, CHIEF_NAME, before["avatar"]["color"])
+        if "group" in changes:
+            over["group"] = _line(changes["group"], "group")
+        after = chief_bot(over)
+        changed = [k for k in ("avatar", "group") if after[k] != before[k]]
+        if changed:
+            over["updated_at"] = _now()
+            data["chief"] = over
+            self._save(data)
+        return chief_bot(over), changed
+
+    def remove(self, ref: str) -> dict:
+        with locked(self.path):
+            data = self._load()
+            key = str(ref or "").strip().lstrip("@").casefold()
+            if key in (CHIEF_ID, CHIEF_NAME.casefold()):
+                raise BotError("The chief cannot be removed: it is TolkienAI itself.")
+            bot = next((b for b in data["bots"] if key in (b["id"], b["name"].casefold())), None)
+            if bot is None:
+                raise BotError(f"There is no bot called {str(ref)!r}.", "not_found")
+            data["bots"].remove(bot)
+            self._save(data)
+        return dict(bot, is_chief=False)

@@ -17,7 +17,7 @@ from typing import Callable
 from . import logs
 from .brains import Brain, BrainError, Completed, Delta, Message, ToolResult, Usage, build_brains
 from .config import load_config
-from .prompts import system_prompt
+from .prompts import bot_system_prompt, system_prompt
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
 from .secrets import Secrets
 from .sessions import SessionStore
@@ -38,6 +38,36 @@ class TurnResult:
     counter: dict  # the usage view: this turn, session totals, brain since reset
     switched_to: str | None = None
     tools_used: list[dict] = field(default_factory=list)  # what was asked of the tool gate, and how it ended
+
+
+@dataclass(frozen=True)
+class BotContext:
+    """A crew bot working one turn (Crew slice). The turn takes the very same
+    path as the chief's own — safety gate, tool gate, approvals, counter, audit —
+    with three differences, all of them narrowings: the bot's own prompt, only
+    the tools it was given, and its own bucket in the token counter."""
+    id: str
+    name: str
+    role: str = ""
+    personality: str = ""
+    tools: frozenset = frozenset()      # tool names it may use; empty = chat-only
+    task_id: str = ""
+    is_chief: bool = False              # the chief working a task itself: nothing is narrowed
+
+
+def _history(stored: list[dict], limit: int) -> list[Message]:
+    """Stored messages as the brain sees them. Neighbouring messages from the
+    same side are joined (the chief's report on a bot's task follows its own
+    earlier reply), so every brain gets strictly alternating turns."""
+    out: list[Message] = []
+    for m in stored[-limit:]:
+        if not m.get("text"):
+            continue
+        if out and out[-1].role == m["role"]:
+            out[-1] = Message(m["role"], out[-1].text + "\n\n" + m["text"])
+        else:
+            out.append(Message(m["role"], m["text"]))
+    return out
 
 
 def _add_usage(total: Usage, calls: int, new: Usage) -> Usage:
@@ -81,7 +111,10 @@ class Agent:
 
     def turn(self, *, session_id: str, text: str, brain: str | None = None, door: Door | None = None,
              door_name: str = "test_chat", on_delta: Callable[[str], None] | None = None,
-             turn_id: str | None = None, approval_timeout_s: float | None = None) -> TurnResult:
+             turn_id: str | None = None, approval_timeout_s: float | None = None,
+             bot: BotContext | None = None, on_tool: Callable[[dict], None] | None = None) -> TurnResult:
+        """`bot` (Crew slice) makes this a crew bot's turn; `on_tool` is told about
+        each tool call as it ends, so a long task can report progress."""
         door_cfg = (self.cfg.get("doors") or {}).get(door_name) or {}
         if not door_cfg.get("enabled"):
             raise BrainBlocked(f"The {door_name!r} door is not enabled.")
@@ -97,13 +130,29 @@ class Agent:
         session = self.sessions.load(session_id, door=door_name, domain=door_cfg.get("domain", "private"))
         turn_id = turn_id or uuid.uuid4().hex
         limit = int(self.cfg["agent"].get("max_history_messages", 40))
-        history = [Message(m["role"], m["text"]) for m in session["messages"][-limit:] if m.get("text")]
-        history.append(Message("user", text))
+        history = _history(session["messages"], limit)
+        if history and history[-1].role == "user":
+            history[-1] = Message("user", history[-1].text + "\n\n" + text)
+        else:
+            history.append(Message("user", text))
 
         # Tools are offered only on a private door that allows them, to a brain that can call them.
         specs = self.tools.specs() if (door_cfg.get("tools") and door_cfg.get("domain") == "private"
                                        and chosen.supports_tools) else []
         system = self.system_with_tools if specs else self.system
+        narrowed = bot is not None and not bot.is_chief
+        if narrowed:
+            # A bot is offered only the tools it was given (the gate refuses the rest
+            # whatever it asks for), and its prompt describes exactly those.
+            specs = [spec for spec in specs if spec.name in bot.tools]
+            system = bot_system_prompt(self.cfg["owner"]["name"], name=bot.name, role=bot.role,
+                                       personality=bot.personality, offered_tools=[s.name for s in specs])
+        bot_id = bot.id if bot is not None else None
+        bucket = bot_id if narrowed else None   # the chief's bucket is what no bot spent
+        # A bot that asks for a tool it was never offered is not just ignored: the ask goes to
+        # the gate, which refuses it, writes it to the audit log and tells the bot to ask the owner.
+        gated = bool(specs) or (narrowed and chosen.supports_tools and door_cfg.get("tools")
+                                and door_cfg.get("domain") == "private")
         owner_texts = [m["text"] for m in session["messages"] if m.get("role") == "user" and m.get("text")]
         owner_texts.append(text)
         max_rounds = int((self.cfg.get("tools") or {}).get("max_rounds_per_turn", 6))
@@ -136,7 +185,7 @@ class Agent:
                     notes.append(final.note)
                 if final.status != "complete":
                     status = final.status
-                if not final.tool_calls or not specs:
+                if not final.tool_calls or not gated:
                     break
                 if rounds > max_rounds:  # it was told the budget was spent and asked again anyway
                     status = "incomplete"
@@ -145,13 +194,20 @@ class Agent:
                 rounds += 1
                 ctx = ToolContext(session_id=session_id, turn_id=turn_id, door_name=door_name, brain=chosen.name,
                                   door=door, owner_texts=owner_texts, approval_timeout_s=approval_timeout_s,
-                                  budget_left=rounds <= max_rounds)
+                                  budget_left=rounds <= max_rounds, bot=bot_id,
+                                  task_id=bot.task_id if bot is not None else None,
+                                  allowed_tools=frozenset(bot.tools) if narrowed else None)
                 results: list[ToolResult] = []
                 for call in final.tool_calls:
                     result = self.tools.execute(call, ctx)  # the only path to a tool
                     results.append(result)
                     tools_used.append({"tool": call.name, "status": result.status,
                                        "action": self.tools.action_text(call.name, call.args)[:300]})
+                    if on_tool:
+                        try:
+                            on_tool(dict(tools_used[-1]))
+                        except Exception:
+                            pass  # progress is a courtesy; it never changes what the turn does
                 if on_delta and final.text:
                     on_delta("\n")
                 history.append(Message("assistant", final.text, tool_calls=final.tool_calls, raw=final.raw))
@@ -159,9 +215,10 @@ class Agent:
         except BaseException as exc:
             if calls:  # tokens already spent in this turn are counted even though it failed
                 self.ledger.record(session_id=session_id, turn_id=turn_id, brain=chosen.name, model=model,
-                                   usage=usage, pricing=chosen.pricing)
+                                   usage=usage, pricing=chosen.pricing, bot=bucket)
             log.warning("turn_failed", extra={"session": session_id, "turn_id": turn_id, "brain": chosen.name,
-                                              "door": door_name, "error": str(exc)[:300] or exc.__class__.__name__,
+                                              "door": door_name, "bot": bot_id,
+                                              "error": str(exc)[:300] or exc.__class__.__name__,
                                               "brain_calls": calls, "tool_calls": len(tools_used),
                                               "seconds": round(time.monotonic() - started, 2)})
             raise
@@ -175,11 +232,11 @@ class Agent:
         self.sessions.append_turn(session, turn_id=turn_id, brain=chosen.name, user_text=text,
                                   reply_text=final.text, status=final.status, tools=tools_used)
         counter = self.ledger.record(session_id=session_id, turn_id=turn_id, brain=chosen.name,
-                                     model=final.model, usage=final.usage, pricing=chosen.pricing)
+                                     model=final.model, usage=final.usage, pricing=chosen.pricing, bot=bucket)
         self.gate.after_turn(session_id=session_id, total_tokens=counter["turn"]["total_tokens"])
         log.info("turn_complete", extra={
             "session": session_id, "turn_id": turn_id, "brain": chosen.name, "model": final.model,
-            "door": door_name, "status": final.status, "note": final.note,
+            "door": door_name, "bot": bot_id, "status": final.status, "note": final.note,
             "usage_known": counter["turn"]["usage_known"],
             "input_tokens": counter["turn"]["input_tokens"], "output_tokens": counter["turn"]["output_tokens"],
             "total_tokens": counter["turn"]["total_tokens"], "est_cost_usd": counter["turn"]["est_cost_usd"],
