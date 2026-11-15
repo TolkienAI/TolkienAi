@@ -649,7 +649,9 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertEqual(events, [("bot_created", "wren", "test-owner"), ("bot_edited", "wren", "test-owner"),
                                   ("task_assigned", "wren", "test-owner"), ("task_started", "wren", None),
                                   ("task_finished", "wren", None), ("task_reported", "wren", None),
-                                  ("bot_removed", "wren", "test-owner")])
+                                  ("bot_removed", "wren", "test-owner"),
+                                  # bot-settings slice: its own folder (the daily log of that task) is set aside
+                                  ("bot_files_retired", "wren", "test-owner")])
         edited = rig.events("bot_edited")[0]
         self.assertEqual((edited["tools_before"], edited["tools"]), ([], ["list_files", "read_file", "write_file"]))
         assigned = rig.events("task_assigned")[0]

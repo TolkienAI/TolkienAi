@@ -309,7 +309,7 @@ class WebApp:
             return self._bot_topic(req, method, match.group(1), match.group(2))
         match = _BOT_UNDO_PATH.match(path)
         if match and method == "POST":
-            return self._bot_undo(self._node(req, "approvals"), match.group(1), match.group(2))
+            return self._bot_undo(req, self._node(req, "approvals"), match.group(1), match.group(2))
         if path == "/api/v1/commands" and method == "GET":
             self._node(req, "chat")
             return _json(200, {"ok": True, "commands": self._call(self.commands.list)})
@@ -866,7 +866,26 @@ class WebApp:
             changed += ["blurb" if f == "role" else "soul" if f == "personality" else f for f in did]
         if sections:
             before = {k: current[k] for k in sections}
-            self._call(self.crew.files.save_settings, bot["id"], sections)
+            asked = dict(body)
+
+            def fresh(now: dict) -> dict:
+                """The same change, built again on the settings as they are under the lock (another device may
+                have saved meanwhile), so neither save undoes the other."""
+                out = {}
+                if "look" in sections:
+                    out["look"] = bot_settings.clean_look({k: v for k, v in asked["identity"]["avatar"].items()
+                                                           if k in ("style", "shape", "body", "expression", "features")},
+                                                          now["look"], now["image"] is not None)
+                if "permissions" in sections:
+                    out["permissions"] = sections["permissions"]
+                if "access" in sections:
+                    out["access"] = bot_settings.clean_access(asked["access"], now["access"])
+                if "voice" in sections:
+                    out["voice"] = bot_settings.clean_voice(asked["voice"], now["voice"])
+                return out
+
+            saved = self._call(self.crew.files.save_settings, bot["id"], fresh)
+            sections = {k: saved[k] for k in sections}
             moved = [k for k in sections if sections[k] != before[k]]
             if moved:
                 self._record("bot_settings_changed", node, bot=bot["id"], name=bot["name"], sections=moved,
@@ -1003,9 +1022,13 @@ class WebApp:
                         added=change["added"], removed=change["removed"])
         return _json(200, {"ok": True, "change": change, "topic": self._call(files.topic, bot["id"], saved)})
 
-    def _bot_undo(self, node: dict, bot_id: str, change_id: str) -> Response:
+    def _bot_undo(self, req: Request, node: dict, bot_id: str, change_id: str) -> Response:
+        body = self._body(req)
+        if set(body) - {"force"} or body.get("force") not in (None, True, False):
+            raise ApiError(400, "bad_request", 'Undo takes nothing, or {"force": true} to also lose later changes.')
         bot = self._call(self.crew.bots.get, bot_id)
-        change = self._call(self.crew.files.undo, bot["id"], change_id, by=f"node:{node['id']}", by_name=node["name"])
+        change = self._call(self.crew.files.undo, bot["id"], change_id, by=f"node:{node['id']}", by_name=node["name"],
+                            force=body.get("force") is True)
         self._record("memory_change_undone", node, bot=bot["id"], file=change["file"], undo_of=change_id,
                     change=change["id"])
         return _json(200, {"ok": True, "change": change, "changes": self._call(self.crew.files.changes, bot["id"])})

@@ -220,6 +220,93 @@ class BotSettingsApiTests(unittest.TestCase):
             self.assertEqual(rig.err(method, path, {}), (405, "bad_request"), (method, path))
 
 
+class ReviewFixTests(unittest.TestCase):
+    """Things a review of this slice found, each pinned by a test."""
+
+    def test_a_skill_can_never_be_named_like_the_skill_index(self):
+        rig = SettingsRig(["ok"])
+        rig.bot()
+        rig.ok("PUT", "/api/v1/bots/wren/memory", {"text": "keep me"})
+        skill, _ = rig.crew.files.add_skill("wren", "index.json", "# x\n\nbody", source="github:a/b")
+        self.assertEqual(skill["name"], "index-json")
+        self.assertTrue((rig.crew.files.root / "wren" / "skills" / "index.json").is_file())
+        self.assertEqual([s["name"] for s in rig.ok("GET", "/api/v1/bots/wren/skills")["skills"]], ["index-json"])
+        self.assertEqual(rig.crew.files.prompt_context("wren", "hello")["memory"], "keep me")
+
+    def test_one_damaged_part_never_drops_the_rest_of_a_turns_notes(self):
+        rig = SettingsRig(["ok"])
+        rig.ok("PUT", "/api/v1/bots/chief", {"soul": {"text": "Call me Errin."}})
+        rig.ok("PUT", "/api/v1/bots/chief/memory", {"text": "keep me"})
+        (rig.crew.files.root / "chief" / "skills").mkdir()
+        (rig.crew.files.root / "chief" / "skills" / "index.json").write_text("{not json")
+        rig.ok("POST", "/api/v1/chat", {"session_id": "windows-d", "text": "hi"})
+        system = rig.brain.seen[-1]["system"]
+        self.assertIn("Call me Errin.", system)
+        self.assertIn("keep me", system)
+
+    def test_notes_are_limited_by_characters_not_bytes(self):
+        rig = SettingsRig(["ok"])
+        rig.bot()
+        text = "日本語のメモ。" * 1287 + "END"                                    # 9,012 characters, ~27 KB
+        rig.ok("PUT", "/api/v1/bots/wren/memory", {"text": text})
+        self.assertEqual(rig.crew.files.prompt_context("wren", "x")["memory"], text)
+
+    def test_a_removed_bots_files_and_routines_are_set_aside(self):
+        rig = SettingsRig()
+        rig.now = time.mktime((2026, 11, 16, 7, 0, 0, 0, 0, -1))
+        rig.bot()
+        rig.ok("PUT", "/api/v1/bots/wren/memory", {"text": "old wren"})
+        rig.ok("PUT", "/api/v1/bots/wren", {"access": {"doors": {"app": False}}})
+        rig.ok("POST", "/api/v1/routines", {"bot": "wren", "text": "x", "schedule": {"kind": "daily", "at": "08:00"}})
+        rig.crew.remove_bot("wren", by="test-owner")
+        self.assertEqual(rig.ok("GET", "/api/v1/routines")["routines"], [])
+        self.assertTrue(any(p.name.startswith(".removed-wren-") for p in rig.crew.files.root.iterdir()))
+        rig.bot()                                                                # a new Wren starts clean
+        self.assertEqual(rig.ok("GET", "/api/v1/bots/wren/memory")["text"], "")
+        self.assertEqual(rig.ok("GET", "/api/v1/bots/wren")["access"]["doors"]["app"], True)
+        self.assertIn("bot_files_retired", [e["event"] for e in rig.events()])
+
+    def test_a_settings_save_builds_on_whatever_another_device_saved_meanwhile(self):
+        rig = SettingsRig()
+        rig.bot()
+        files = rig.crew.files
+        files.save_settings("wren", {"voice": dict(files.settings("wren")["voice"], voice="Zira")})
+        after = files.save_settings("wren", lambda now: {"access": dict(now["access"], devices=["n-00000001"])})
+        self.assertEqual((after["voice"]["voice"], after["access"]["devices"]), ("Zira", ["n-00000001"]))
+
+    def test_letting_the_chief_pick_skips_a_bot_that_would_refuse(self):
+        rig = SettingsRig()
+        rig.bot("Ada", "android builds")
+        rig.ok("PUT", "/api/v1/bots/ada", {"access": {"doors": {"app": False}}})
+        picked = rig.ok("POST", "/api/v1/bots/chief/tasks", {"text": "fix the android build", "delegate": True})
+        self.assertEqual(picked["task"]["bot"], "chief")                        # Ada takes no app work: the chief keeps it
+
+    def test_ask_first_never_asks_about_what_would_be_refused_anyway(self):
+        rig = SettingsRig([[("web_fetch", {"url": "http://127.0.0.1:8787/api/status"})], "Refused."])
+        rig.bot("Ada", "reads pages", tools=["web_fetch"])
+        rig.ok("PUT", "/api/v1/bots/ada", {"permissions": {"ask_first": ["web_fetch"]}})
+        task, _ = rig.do("read http://127.0.0.1:8787/api/status", bot="ada")
+        self.assertEqual(task["tools_used"][0]["status"], "refused")
+        self.assertEqual(rig.queue.list(include_closed=True), [])               # no approval was asked for
+
+    def test_chatgpt_keeps_the_owners_notes_off_the_command_line(self):
+        from tolkienai.brains.chatgpt_codex import ChatGPTCodexBrain
+        from tolkienai.prompts import standing_prompt
+        system = system_prompt("Errin Tolkien") + "\n\n" + standing_prompt("Errin Tolkien", {"memory": "my bank is X"},
+                                                                            "Call me Errin.")
+        rules, notes = ChatGPTCodexBrain.split_system(system)
+        self.assertEqual(rules, system_prompt("Errin Tolkien"))
+        self.assertIn("my bank is X", notes)
+        self.assertIn("Call me Errin.", notes)
+        brain = ChatGPTCodexBrain.__new__(ChatGPTCodexBrain)
+        brain.cfg = {}
+        brain._base_overrides = lambda: []
+        args = brain.command("codex", system, SettingsRig().dir)
+        self.assertFalse(any("my bank is X" in a or "Call me Errin." in a for a in args))
+        sent = next(json.loads(a.split("=", 1)[1]) for a in args if a.startswith("developer_instructions="))
+        self.assertTrue(sent.startswith(system_prompt("Errin Tolkien")))         # the rules still go where they went
+
+
 class RealSocketTests(unittest.TestCase):
     def test_put_and_a_picture_work_through_the_real_socket(self):
         import threading
@@ -397,8 +484,13 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(rig.err("POST", f"/api/v1/bots/wren/memory/changes/{second['id']}/undo"), (409, "conflict"))
         redo = rig.ok("POST", f"/api/v1/bots/wren/memory/changes/{undone['change']['id']}/undo")   # undo the undo
         self.assertEqual((rig.ok("GET", "/api/v1/bots/wren/memory")["text"], redo["change"]["action"]), ("v2", "undone"))
-        rig.ok("POST", f"/api/v1/bots/wren/memory/changes/{first['id']}/undo")       # before the first: no file
+        # the first change has later ones on top: undoing it would lose them, so it asks first
+        self.assertEqual(rig.err("POST", f"/api/v1/bots/wren/memory/changes/{first['id']}/undo"), (409, "conflict"))
+        self.assertEqual(rig.ok("GET", "/api/v1/bots/wren/memory")["text"], "v2")
+        rig.ok("POST", f"/api/v1/bots/wren/memory/changes/{first['id']}/undo", {"force": True})   # before the first: no file
         self.assertFalse((rig.crew.files.root / "wren" / "MEMORY.md").exists())
+        self.assertEqual(rig.err("POST", f"/api/v1/bots/wren/memory/changes/{first['id']}/undo", {"force": "yes"}),
+                         (400, "bad_request"))
         made = rig.ok("POST", "/api/v1/bots/wren/memory/topics", {"name": "wifi", "text": "hall"})["change"]
         deleted = rig.ok("DELETE", "/api/v1/bots/wren/memory/topics/wifi")["change"]
         rig.ok("POST", f"/api/v1/bots/wren/memory/changes/{deleted['id']}/undo")

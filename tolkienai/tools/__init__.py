@@ -200,7 +200,13 @@ class ToolGate:
                     "web_fetch": "one read-only GET; no cookies, no login, no form data"}
 
     def _ask_first(self, name: str, args: dict, ctx: ToolContext, base: dict, extra: dict) -> tuple[str, dict]:
-        """The owner asked to approve every use of this tool by this bot: ask, and run it once on a yes."""
+        """The owner asked to approve every use of this tool by this bot: ask, and run it once on a yes.
+        What would be refused anyway is refused first, without a question."""
+        if name == "run_command" and not self.commands_enabled:
+            return self._handlers[name](args, ctx, base, extra)
+        if name == "web_fetch":
+            check_url(args["url"].strip())
+            self.fetcher.refuse_if_plainly_private(args["url"].strip())
         # A command is asked about as a command (the exact line, as the policy's own asks are).
         kind, action = ("command", args["command"]) if name == "run_command" else (name, self.action_text(name, args))
         why = f"you asked to approve every use of {name} by this bot (its Permissions)"

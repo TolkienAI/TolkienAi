@@ -162,7 +162,12 @@ class Crew:
         personality); the chief's is added here, to every door's turns."""
         ident = bot_id or CHIEF_ID
         soul = "" if narrowed else (self.bots.find(CHIEF_ID) or {}).get("personality", "")
-        return soul, self.files.prompt_context(ident, text)
+        try:
+            context = self.files.prompt_context(ident, text)
+        except (SettingsError, StorageError, OSError) as exc:     # notes that cannot be read never cost the soul
+            log.warning("notes_unreadable", extra={"bot": ident, "error": str(exc)[:300]})
+            context = {}
+        return soul, context
 
     def after_turn(self, bot_id: str | None, record: dict) -> None:
         """One line in the bot's daily log for each answered turn: what was asked, how it ended, what it cost."""
@@ -178,6 +183,13 @@ class Crew:
         if tools:
             line += " · tools: " + ", ".join(tools[:6])
         self.files.append_log(bot_id or CHIEF_ID, line)
+
+    def _accepts(self, bot: dict, door: str, by: str) -> bool:
+        try:
+            self.check_access(bot, door, by)
+            return True
+        except CrewError:
+            return False
 
     def check_access(self, bot: dict, door: str, by: str) -> None:
         """A bot's Access settings: which doors may hand it work, and which paired devices."""
@@ -239,6 +251,15 @@ class Crew:
                             "finish, or cancel / reassign the queued ones first (tolkienai task list).", "conflict")
         self.audit.write("bot_removed", bot=bot["id"], name=bot["name"], decided_by=by)
         removed = self.bots.remove(ref)
+        # Its own files are set aside and its routines dropped, so a new bot with the same name starts clean.
+        try:
+            aside = self.files.retire(removed["id"])
+            dropped = self.routines.forget_bot(removed["id"])
+            if aside or dropped:
+                self.audit.write("bot_files_retired", bot=removed["id"], moved_to=aside, routines_dropped=dropped,
+                                 decided_by=by)
+        except (OSError, SettingsError, StorageError, AuditError) as exc:
+            log.error("bot_files_not_retired", extra={"bot": removed["id"], "error": str(exc)[:300]})
         log.info("bot_removed", extra={"bot": removed["id"], "by": by})
         return removed
 
@@ -252,10 +273,11 @@ class Crew:
         return self.agent.brains[name]
 
     # --------------------------------------------------------------- routing
-    def pick(self, text: str) -> tuple[dict, str]:
+    def pick(self, text: str, door: str = "", by: str = "") -> tuple[dict, str]:
         """Role match: the bot whose role shares the most words with the task.
-        Returns (bot, the chief's words on why). No fit -> the chief itself."""
-        roster = self.bots.list()
+        Returns (bot, the chief's words on why). No fit -> the chief itself.
+        A bot whose Access settings would refuse this door or device is not picked."""
+        roster = [b for b in self.bots.list() if b["is_chief"] or self._accepts(b, door, by)]
         wanted = _words(text)
         load = {b["id"]: 0 for b in roster}
         for task in self.tasks.list(statuses=T.OPEN):
@@ -321,7 +343,7 @@ class Crew:
         if not self.enabled:
             raise CrewError("The crew is switched off in the settings (crew.enabled).", "conflict")
         if bot is None:
-            record, why = self.pick(text)
+            record, why = self.pick(text, door, by)
             how = "role-match"
         else:
             record = bot if isinstance(bot, dict) else self.bots.get(bot)

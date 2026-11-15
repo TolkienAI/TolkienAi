@@ -121,7 +121,17 @@ class ChatGPTCodexBrain(Brain):
                   messages[-1].text]
         return "\n".join(lines)
 
+    @staticmethod
+    def split_system(system: str) -> tuple[str, str]:
+        """(the rules, the owner's notes). The rules go on the command line as they always did; the notes —
+        soul, MEMORY.md, topics, skills — go in with the conversation on stdin, so they never show in a
+        process list and never hit the command line's length limit."""
+        from ..prompts import STANDING_MARKER
+        rules, marker, notes = system.partition(STANDING_MARKER)
+        return rules.rstrip(), (marker + notes).strip()
+
     def command(self, binary: str, system: str, scratch: Path) -> list[str]:
+        system, _ = self.split_system(system)
         cmd = [binary, "exec", "--json", "--color", "never", "--ephemeral", "--skip-git-repo-check",
                "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--cd", str(scratch),
                *self._base_overrides(),
@@ -164,7 +174,8 @@ class ChatGPTCodexBrain(Brain):
         last_error = ""
         tool_items: list[str] = []
         try:
-            proc.stdin.write(self.render_prompt(messages))
+            _, notes = self.split_system(system)
+            proc.stdin.write((notes + "\n\n" if notes else "") + self.render_prompt(messages))
             proc.stdin.close()
             for line in proc.stdout:
                 line = line.strip()

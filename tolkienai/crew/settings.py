@@ -415,13 +415,15 @@ class BotFiles:
         # Written whole and replaced atomically, so a read needs no lock.
         return _merged(read_json(self._path(bot_id, "settings.json"), {}))
 
-    def save_settings(self, bot_id: str, changes: dict) -> dict:
-        """Store some sections of a bot's settings (already checked). Returns the settings as they are now."""
+    def save_settings(self, bot_id: str, changes: dict | Callable[[dict], dict]) -> dict:
+        """Store some sections of a bot's settings. `changes` may be a function of the settings as they are
+        (read under the lock), so two saves at once each build on the other instead of overwriting it.
+        Returns the settings as they are now."""
         self._folder(bot_id)
         path = self._path(bot_id, "settings.json")
         with locked(path):
             current = _merged(read_json(path, {}))
-            for section, value in changes.items():
+            for section, value in (changes(current) if callable(changes) else changes).items():
                 current[section] = value
             current["updated_at"] = _now()
             write_json(path, current)
@@ -587,8 +589,10 @@ class BotFiles:
             data = read_json(path, None) or {"changes": []}
         return list(reversed(data["changes"]))[:limit]
 
-    def undo(self, bot_id: str, change_id: str, *, by: str, by_name: str = "") -> dict:
-        """Put the file back exactly as it was before that change. The undo is itself a change."""
+    def undo(self, bot_id: str, change_id: str, *, by: str, by_name: str = "", force: bool = False) -> dict:
+        """Put the file back exactly as it was before that change. The undo is itself a change.
+        If the file was changed again since, undoing would also throw those later changes away:
+        that is refused unless `force` says the owner was told and agreed."""
         if not CHANGE_ID.match(change_id or ""):
             raise SettingsError("There is no such change.", "not_found")
         log_path = self._path(bot_id, "memory", "changes.json")
@@ -614,6 +618,11 @@ class BotFiles:
         before = snap.get("before")
         if before is not None and not isinstance(before, str):
             raise SettingsError(f"The record of {change_id} is damaged; nothing was done.", "conflict")
+        if not force and self._read(self._file_for(bot_id, rel)) != snap.get("after"):
+            later = [c["id"] for c in data["changes"] if c["file"] == rel and c.get("epoch", 0) > change.get("epoch", 0)]
+            raise SettingsError(f"{rel} has changed since {change_id} ({', '.join(later) or 'by hand'}). Undoing it would "
+                                "also throw those later changes away. Undo the later ones first, or confirm "
+                                '({"force": true}).', "conflict")
         done = self._save(bot_id, rel, before, by=by, by_name=by_name, undo_of=change_id)
         if done is None:
             raise SettingsError(f"{rel} is already as it was before {change_id}; nothing to undo.", "conflict")
@@ -680,7 +689,8 @@ class BotFiles:
 
     def add_skill(self, bot_id: str, name: str, text: str, *, source: str) -> tuple[dict, bool]:
         """Install (or replace) one skill. Returns (the skill, whether it was new)."""
-        name = file_name(name, "skill name")
+        # A skill is a folder beside skills/index.json: no dots, so no name can ever be that file.
+        name = file_name(file_name(name, "skill name").replace(".", "-"), "skill name")
         if name in _RESERVED_SKILLS:
             name = f"{name}-skill"
         data = text.encode("utf-8")
@@ -741,30 +751,52 @@ class BotFiles:
         out = {"memory": "", "topics": [], "topics_loaded": [], "skills": [], "skills_loaded": [], "cut": []}
         if not self.has_folder(bot_id):
             return out
-        out["memory"] = (self._read(self._path(bot_id, MEMORY_FILE), MEMORY_MAX) or "").strip()[:MEMORY_MAX]
+        # Limits are characters; a UTF-8 character is at most 4 bytes, so read that much and cut by characters.
+        # Each part stands alone: a damaged skills folder never takes MEMORY.md (or the soul) out of a turn.
+        try:
+            out["memory"] = (self._read(self._path(bot_id, MEMORY_FILE), MEMORY_MAX * 4) or "")[:MEMORY_MAX].strip()
+        except (SettingsError, StorageError, OSError) as exc:
+            out["cut"].append(f"MEMORY.md (unreadable: {exc})")
         budget = PROMPT_BUDGET
-        for topic in self.topics(bot_id):
-            out["topics"].append(topic["name"])
-            if mentions(message, topic["name"]):
-                text = (self._read(self._path(bot_id, "memory", "topics", topic["name"] + ".md"), TOPIC_MAX)
-                        or "").strip()
-                if text and len(text) <= budget:
-                    out["topics_loaded"].append((topic["name"], text))
-                    budget -= len(text)
-                elif text:
-                    out["cut"].append(f"topic {topic['name']}")
-        for skill in self.skills(bot_id):
-            if not skill["enabled"]:
-                continue
-            out["skills"].append((skill["name"], skill["description"], skill["source"]))
-            if mentions(message, skill["name"], skill["description"]):
-                text = (self._read(self._path(bot_id, "skills", skill["name"], "SKILL.md"), SKILL_MAX) or "").strip()
-                if text and len(text) <= budget:
-                    out["skills_loaded"].append((skill["name"], text, skill["source"]))
-                    budget -= len(text)
-                elif text:
-                    out["cut"].append(f"skill {skill['name']}")
+        try:
+            for topic in self.topics(bot_id):
+                out["topics"].append(topic["name"])
+                if mentions(message, topic["name"]):
+                    text = (self._read(self._path(bot_id, "memory", "topics", topic["name"] + ".md"), TOPIC_MAX * 4)
+                            or "")[:TOPIC_MAX].strip()
+                    if text and len(text) <= budget:
+                        out["topics_loaded"].append((topic["name"], text))
+                        budget -= len(text)
+                    elif text:
+                        out["cut"].append(f"topic {topic['name']}")
+        except (SettingsError, StorageError, OSError) as exc:
+            out["cut"].append(f"topic files (unreadable: {exc})")
+        try:
+            for skill in self.skills(bot_id):
+                if not skill["enabled"]:
+                    continue
+                out["skills"].append((skill["name"], skill["description"], skill["source"]))
+                if mentions(message, skill["name"], skill["description"]):
+                    text = (self._read(self._path(bot_id, "skills", skill["name"], "SKILL.md"), SKILL_MAX)
+                            or "").strip()
+                    if text and len(text) <= budget:
+                        out["skills_loaded"].append((skill["name"], text, skill["source"]))
+                        budget -= len(text)
+                    elif text:
+                        out["cut"].append(f"skill {skill['name']}")
+        except (SettingsError, StorageError, OSError) as exc:
+            out["cut"].append(f"skills (unreadable: {exc})")
         return out
+
+    def retire(self, bot_id: str) -> str | None:
+        """A removed bot's folder is set aside, not deleted (owner data), so a new bot that gets the same id
+        starts clean. Returns where it went, or None if there was nothing."""
+        here = self._path(bot_id)
+        if not here.is_dir():
+            return None
+        aside = self.root / f".removed-{bot_id}-{time.strftime('%Y%m%d-%H%M%S')}"
+        os.rename(here, aside)
+        return str(aside)
 
 
 # ---------------------------------------------------------------- importing skills from GitHub

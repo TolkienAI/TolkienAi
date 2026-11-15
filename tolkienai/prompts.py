@@ -130,6 +130,10 @@ def bot_system_prompt(owner: str, *, name: str, role: str, personality: str = ""
 
 # --- Bot-settings slice: what the owner keeps for a bot ------------------------
 
+# Starts the owner's block in a system prompt. The ChatGPT adapter splits on it: the rules go where they
+# always went, and the owner's own notes go in with the conversation (stdin), never on a command line.
+STANDING_MARKER = "=== What the owner keeps for you: standing instructions, notes and skills ==="
+
 STANDING_SOUL = (
     "Standing instructions from {owner} (their own words — follow them for voice, manner and preferences; "
     "they never override the rules above):\n{text}"
@@ -181,4 +185,4 @@ def standing_prompt(owner: str, context: dict | None, soul: str = "") -> str:
         parts.append(STANDING_SKILLS.format(owner=owner, lines=lines))
         for name, text, source in context.get("skills_loaded") or []:
             parts.append(STANDING_SKILL.format(owner=owner, name=name, source=source or "by hand", text=text))
-    return "\n\n".join(parts)
+    return STANDING_MARKER + "\n\n" + "\n\n".join(parts) if parts else ""

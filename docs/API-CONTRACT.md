@@ -370,8 +370,13 @@ The reply keeps `bot`, `tasks`, `threads` exactly as in section 7 and adds six s
   command policy; an action the policy already asks about is asked once).
 - `access.doors`: which doors may hand this bot work — `app` (phone and desktop apps), `web` (the browser).
   `devices`: `null` = every paired device, or a list of device ids. A task from a door or device that is not
-  allowed gets `403 forbidden`, and nothing is queued. The terminal always can.
+  allowed gets `403 forbidden`, and nothing is queued. The terminal always can. When the chief picks the bot
+  (`delegate`), a bot that would refuse is not picked.
 - The chief: `identity.editable` is `["avatar"]`; `model`, `permissions` and `access` are read-only.
+- Removing a bot (terminal only) sets its folder aside as `~/.tolkienai/bots/.removed-<id>-<time>` and drops its
+  routines, so a new bot with the same name starts clean.
+- On the ChatGPT brain the owner's block (soul, MEMORY.md, topics, skills) goes in with the conversation on
+  stdin, never on the Codex command line; the rules stay where they were.
 
 Every bot card (`GET /api/v1/bots`, and `bot` in the detail) also carries `"look": {"style", "shape", "body",
 "expression", "features", "image": true|false, "image_updated_at"}`, so a list can draw each bot without
@@ -426,7 +431,9 @@ only. `PATCH` (section 7) still works as before.
   "undo_of", "undone_by"}`.
 - `POST /api/v1/bots/{id}/memory/changes/{change}/undo` (`approvals`) — puts that file back exactly as it was
   before that change (deleting it if the change created it). The undo is itself a change (and can be undone).
-  → `{"ok", "change", "changes"}`. `409` if the file is already that way.
+  → `{"ok", "change", "changes"}`. `409` if the file is already that way. If the file was changed again after
+  that change, undoing it would also lose the later changes: that is a `409` too (its message says "has changed
+  since"), unless the body is `{"force": true}` — send it only after the owner agreed.
 
 ### 10.5 Skills
 
