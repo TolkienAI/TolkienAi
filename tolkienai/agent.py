@@ -17,7 +17,7 @@ from typing import Callable
 from . import logs
 from .brains import Brain, BrainError, Completed, Delta, Message, ToolResult, Usage, build_brains
 from .config import load_config
-from .prompts import bot_system_prompt, system_prompt
+from .prompts import bot_system_prompt, standing_prompt, system_prompt
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
 from .secrets import Secrets
 from .sessions import SessionStore
@@ -53,6 +53,7 @@ class BotContext:
     tools: frozenset = frozenset()      # tool names it may use; empty = chat-only
     task_id: str = ""
     is_chief: bool = False              # the chief working a task itself: nothing is narrowed
+    ask_first: frozenset = frozenset()  # tools the owner wants to approve on every use (bot-settings slice)
 
 
 def _history(stored: list[dict], limit: int) -> list[Message]:
@@ -99,6 +100,12 @@ class Agent:
         self.policy = CommandPolicy(self.cfg["policy"], self.tools.allowlist)
         self.system = system_prompt(self.cfg["owner"]["name"])
         self.system_with_tools = system_prompt(self.cfg["owner"]["name"], tools=True)
+        # Bot-settings slice. `standing(bot_id, text, narrowed)` gives (soul, context) for a turn: the
+        # owner's standing instructions (the chief's soul; a bot's is its personality) and the notes and
+        # skills the turn should see. `after_turn(bot_id, record)` hears about each answered turn (the
+        # daily log). Both are set by the crew; a failure in either never changes what a turn does.
+        self.standing: Callable[[str | None, str, bool], tuple[str, dict] | None] | None = None
+        self.after_turn: Callable[[str | None, dict], None] | None = None
 
     @property
     def default_brain(self) -> str:
@@ -112,9 +119,15 @@ class Agent:
     def turn(self, *, session_id: str, text: str, brain: str | None = None, door: Door | None = None,
              door_name: str = "test_chat", on_delta: Callable[[str], None] | None = None,
              turn_id: str | None = None, approval_timeout_s: float | None = None,
-             bot: BotContext | None = None, on_tool: Callable[[dict], None] | None = None) -> TurnResult:
+             bot: BotContext | None = None, on_tool: Callable[[dict], None] | None = None,
+             private: bool = False) -> TurnResult:
         """`bot` (Crew slice) makes this a crew bot's turn; `on_tool` is told about
-        each tool call as it ends, so a long task can report progress."""
+        each tool call as it ends, so a long task can report progress.
+
+        `private` (bot-settings slice) is the per-device Q&A-only mode: the brain gets this one
+        message and nothing else — no system prompt, no history, no notes or skills, no tools —
+        and the exchange is not written into the conversation, so it never becomes context later.
+        The token counter still counts it."""
         door_cfg = (self.cfg.get("doors") or {}).get(door_name) or {}
         if not door_cfg.get("enabled"):
             raise BrainBlocked(f"The {door_name!r} door is not enabled.")
@@ -130,7 +143,7 @@ class Agent:
         session = self.sessions.load(session_id, door=door_name, domain=door_cfg.get("domain", "private"))
         turn_id = turn_id or uuid.uuid4().hex
         limit = int(self.cfg["agent"].get("max_history_messages", 40))
-        history = _history(session["messages"], limit)
+        history = [] if private else _history(session["messages"], limit)
         if history and history[-1].role == "user":
             history[-1] = Message("user", history[-1].text + "\n\n" + text)
         else:
@@ -138,7 +151,7 @@ class Agent:
 
         # Tools are offered only on a private door that allows them, to a brain that can call them.
         specs = self.tools.specs() if (door_cfg.get("tools") and door_cfg.get("domain") == "private"
-                                       and chosen.supports_tools) else []
+                                       and chosen.supports_tools and not private) else []
         system = self.system_with_tools if specs else self.system
         narrowed = bot is not None and not bot.is_chief
         if narrowed:
@@ -149,10 +162,22 @@ class Agent:
                                        personality=bot.personality, offered_tools=[s.name for s in specs])
         bot_id = bot.id if bot is not None else None
         bucket = bot_id if narrowed else None   # the chief's bucket is what no bot spent
+        if private:
+            system = ""
+        elif self.standing is not None:
+            try:
+                standing = self.standing(bot_id, text, narrowed)
+            except Exception as exc:                 # notes that cannot be read never stop a turn
+                log.warning("standing_unreadable", extra={"bot": bot_id, "error": str(exc)[:300]})
+                standing = None
+            if standing:
+                extra = standing_prompt(self.cfg["owner"]["name"], standing[1], standing[0])
+                if extra:
+                    system = system + "\n\n" + extra
         # A bot that asks for a tool it was never offered is not just ignored: the ask goes to
         # the gate, which refuses it, writes it to the audit log and tells the bot to ask the owner.
-        gated = bool(specs) or (narrowed and chosen.supports_tools and door_cfg.get("tools")
-                                and door_cfg.get("domain") == "private")
+        gated = not private and (bool(specs) or (narrowed and chosen.supports_tools and door_cfg.get("tools")
+                                                 and door_cfg.get("domain") == "private"))
         owner_texts = [m["text"] for m in session["messages"] if m.get("role") == "user" and m.get("text")]
         owner_texts.append(text)
         max_rounds = int((self.cfg.get("tools") or {}).get("max_rounds_per_turn", 6))
@@ -196,7 +221,8 @@ class Agent:
                                   door=door, owner_texts=owner_texts, approval_timeout_s=approval_timeout_s,
                                   budget_left=rounds <= max_rounds, bot=bot_id,
                                   task_id=bot.task_id if bot is not None else None,
-                                  allowed_tools=frozenset(bot.tools) if narrowed else None)
+                                  allowed_tools=frozenset(bot.tools) if narrowed else None,
+                                  ask_first=frozenset(bot.ask_first) if narrowed else frozenset())
                 results: list[ToolResult] = []
                 for call in final.tool_calls:
                     result = self.tools.execute(call, ctx)  # the only path to a tool
@@ -229,8 +255,9 @@ class Agent:
             status = "incomplete"
         final = Completed(text=reply, usage=usage, model=model, status=status, note="; ".join(notes))
 
-        self.sessions.append_turn(session, turn_id=turn_id, brain=chosen.name, user_text=text,
-                                  reply_text=final.text, status=final.status, tools=tools_used)
+        if not private:
+            self.sessions.append_turn(session, turn_id=turn_id, brain=chosen.name, user_text=text,
+                                      reply_text=final.text, status=final.status, tools=tools_used)
         counter = self.ledger.record(session_id=session_id, turn_id=turn_id, brain=chosen.name,
                                      model=final.model, usage=final.usage, pricing=chosen.pricing, bot=bucket)
         self.gate.after_turn(session_id=session_id, total_tokens=counter["turn"]["total_tokens"])
@@ -241,8 +268,18 @@ class Agent:
             "input_tokens": counter["turn"]["input_tokens"], "output_tokens": counter["turn"]["output_tokens"],
             "total_tokens": counter["turn"]["total_tokens"], "est_cost_usd": counter["turn"]["est_cost_usd"],
             "session_total_tokens": counter["session"]["total_tokens"],
-            "brain_calls": calls, "tool_calls": len(tools_used),
+            "brain_calls": calls, "tool_calls": len(tools_used), "private": private,
             "seconds": round(time.monotonic() - started, 2)})
+        if self.after_turn is not None:
+            try:
+                self.after_turn(bot_id, {"turn_id": turn_id, "session": session_id, "door": door_name,
+                                         "brain": chosen.name, "model": final.model, "status": final.status,
+                                         "total_tokens": counter["turn"]["total_tokens"], "private": private,
+                                         "text": None if private else text,
+                                         "task_id": bot.task_id if bot is not None else None,
+                                         "tools": [f"{u['tool']} {u['status']}" for u in tools_used]})
+            except Exception as exc:                 # the daily log is a courtesy, never a reason to fail a turn
+                log.warning("after_turn_failed", extra={"bot": bot_id, "error": str(exc)[:300]})
         return TurnResult(turn_id=turn_id, brain=chosen.name, model=final.model, text=final.text,
                           status=final.status, note=final.note, counter=counter, switched_to=switched_to,
                           tools_used=tools_used)

@@ -86,6 +86,9 @@ class ToolContext:
     bot: str | None = None
     task_id: str | None = None
     allowed_tools: frozenset[str] | None = None
+    # Bot-settings slice: tools the owner asked to approve on every use by this bot. Only ever adds a
+    # question: an action the policy already asks about is asked once, not twice.
+    ask_first: frozenset[str] = frozenset()
 
 
 class ToolGate:
@@ -179,7 +182,43 @@ class ToolGate:
         for key in sorted(required):
             if not isinstance(args.get(key), str) or (key != "content" and not args[key].strip()):
                 return "refused", {"error": f"'{key}' is required and must be text."}
+        if name in ctx.ask_first and not self._asks_anyway(name, args, ctx):
+            return self._ask_first(name, args, ctx, base, extra)
         return self._handlers[name](args, ctx, base, extra)
+
+    def _asks_anyway(self, name: str, args: dict, ctx: ToolContext) -> bool:
+        """Would the policy itself put this exact action in front of the owner? Then that one question is enough."""
+        if name == "run_command":
+            return self.commands_enabled and self.allowlist.match(args["command"]) is None
+        if name == "web_fetch":
+            return self.owner_linked_only and normalise(args["url"].strip()) not in linked_urls(ctx.owner_texts)
+        return False
+
+    _ASK_EFFECTS = {"list_files": "lists one folder inside the workspace folder; nothing is changed",
+                    "read_file": "reads one file inside the workspace folder; nothing is changed",
+                    "write_file": "creates or overwrites one file inside the workspace folder",
+                    "web_fetch": "one read-only GET; no cookies, no login, no form data"}
+
+    def _ask_first(self, name: str, args: dict, ctx: ToolContext, base: dict, extra: dict) -> tuple[str, dict]:
+        """The owner asked to approve every use of this tool by this bot: ask, and run it once on a yes."""
+        # A command is asked about as a command (the exact line, as the policy's own asks are).
+        kind, action = ("command", args["command"]) if name == "run_command" else (name, self.action_text(name, args))
+        why = f"you asked to approve every use of {name} by this bot (its Permissions)"
+        self.audit.write("policy_decision", **base, action=action, decision="approval_required", why=why,
+                         ask_first=True)
+        effects = self.runner.effects() if name == "run_command" else self._ASK_EFFECTS.get(name, "")
+        closed = self._ask_owner(kind=kind, action=action, why=why, agent_reason=str(args.get("reason", ""))[:500],
+                                 effects=effects, ctx=ctx, base=base, extra=extra)
+        if closed["status"] != "running":
+            return self._not_approved(closed, f"use of {name}")
+        if closed["action"] != action:  # the approval is for one exact action
+            self.approvals.finish(closed["id"], "refused: action mismatch")
+            extra["decision"] = "refused"
+            return "blocked", {"error": "The approved action did not match this request. Nothing ran."}
+        try:
+            return self._handlers[name](args, ctx, base, extra)
+        finally:
+            self.approvals.finish(closed["id"], "ran")
 
     # -- audit helpers ------------------------------------------------------
     def action_text(self, name: str, args: dict) -> str:

@@ -127,8 +127,8 @@ class ChatGPTCodexBrain(Brain):
                *self._base_overrides(),
                "-c", "project_doc_max_bytes=0",
                "-c", "developer_instructions=" + json.dumps(
-                   system + "\n\nYou are answering in a chat. Do not use tools, run commands or read "
-                            "files; answer directly in plain text.", ensure_ascii=False)]
+                   (system + "\n\n" if system else "") + "You are answering in a chat. Do not use tools, run "
+                   "commands or read files; answer directly in plain text.", ensure_ascii=False)]
         for feature in DISABLED_FEATURES:
             cmd += ["--disable", feature]
         if self.cfg.get("model"):

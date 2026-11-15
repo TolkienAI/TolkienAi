@@ -144,7 +144,7 @@ class BotStoreTests(unittest.TestCase):
                              ({"name": "TolkienAI"}, "belongs to the chief"), ({"name": "chief"}, "belongs to"),
                              ({"name": "everyone"}, "belongs to"), ({"name": "x" * 33}, "too long"),
                              ({"name": "Ada", "role": "r" * 121}, "too long"),
-                             ({"name": "Ada", "personality": "p" * 2001}, "too long"),
+                             ({"name": "Ada", "personality": "p" * 20_001}, "too long"),   # a soul: room for a document
                              ({"name": "Ada", "avatar": {"color": "red"}}, "colour"),
                              ({"name": "Ada", "avatar": {"glyph": "ABCDE"}}, "glyph"),
                              ({"name": "Ada", "avatar": "blue"}, "avatar is an object"),
@@ -184,8 +184,7 @@ class BotStoreTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "not_found")
 
     def test_the_chief_cannot_be_renamed_narrowed_or_removed(self):
-        for changes in ({"name": "Boss"}, {"tools": "none"}, {"personality": "rude"}, {"brain": "gemini"},
-                        {"role": "x"}):
+        for changes in ({"name": "Boss"}, {"tools": "none"}, {"brain": "gemini"}, {"role": "x"}):
             with self.assertRaises(BotError, msg=changes):
                 self.bots.edit("chief", changes)
         with self.assertRaises(BotError):
@@ -193,6 +192,10 @@ class BotStoreTests(unittest.TestCase):
         chief, changed = self.bots.edit("chief", {"avatar": {"glyph": "★"}, "group": "home"})
         self.assertEqual((chief["avatar"]["glyph"], chief["group"], changed), ("★", "home", ["avatar", "group"]))
         self.assertEqual(self.bots.list()[0]["avatar"], {"color": PALETTE[0], "glyph": "★"})
+        # bot-settings slice: the chief has a soul too — the owner's standing instructions
+        chief, changed = self.bots.edit("chief", {"personality": "Answer in short paragraphs."})
+        self.assertEqual((chief["personality"], changed), ("Answer in short paragraphs.", ["personality"]))
+        self.assertEqual(self.bots.list()[0]["personality"], "Answer in short paragraphs.")
 
     def test_remove_and_the_crew_size_limit(self):
         for index in range(MAX_BOTS):
@@ -713,6 +716,8 @@ class CrewLoopTests(unittest.TestCase):
         self.wait(lambda: rig.crew.running_here() == 0)
         self.assertEqual(rig.crew.tick(), 2)
         self.wait(lambda: all(rig.crew.tasks.get(i)["status"] == "done" for i in ids))
+        # A task is marked done a moment before its worker reports it: wait for the reports, not just the status.
+        self.wait(lambda: sum(1 for e, _, _ in rig.heard if e == "report") >= 4)
         self.assertEqual(sorted(e for e, _, _ in rig.heard if e == "report"), ["report"] * 4)
         self.assertEqual(config_mod.load_config(user_file=rig.dir / "none.json")["crew"]["max_tasks_running"], 2)
 

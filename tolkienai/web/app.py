@@ -20,6 +20,17 @@ Who may call what:
   the crew (Crew slice):
     chat        GET /api/v1/bots · GET /api/v1/bots/<id> · POST /api/v1/bots/<id>/tasks
     approvals   POST /api/v1/bots · PATCH /api/v1/bots/<id> · GET /api/v1/review
+  a bot's settings and files, commands, library, routines (bot-settings slice):
+    chat        GET /api/v1/bots/<id>/{usage,history,skills,skills/<name>,avatar,memory,memory/topics,
+                memory/topics/<name>,memory/logs,memory/changes} · GET /api/v1/commands
+                GET /api/v1/library · /api/v1/library/file · GET /api/v1/routines · /api/v1/routines/<id>
+    approvals   PUT /api/v1/bots/<id> · PUT|DELETE /api/v1/bots/<id>/avatar
+                PUT|DELETE /api/v1/bots/<id>/skills/<name> · POST /api/v1/bots/<id>/skills/import
+                PUT /api/v1/bots/<id>/memory · POST /api/v1/bots/<id>/memory/topics
+                PUT|DELETE /api/v1/bots/<id>/memory/topics/<name>
+                POST /api/v1/bots/<id>/memory/changes/<change>/undo
+                POST /api/v1/commands · DELETE /api/v1/commands/<name>
+                POST /api/v1/routines · PUT|DELETE /api/v1/routines/<id>
 
 The shapes are written down in docs/API-CONTRACT.md.
 
@@ -35,6 +46,8 @@ ask for a decision to be recorded; it cannot run anything.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -47,7 +60,15 @@ from .. import __version__, logs, paths
 from ..approvals import ApprovalError
 from ..audit import AuditError
 from ..brains import BrainError
-from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded
+from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded, parse_tools
+from ..crew import settings as bot_settings
+from ..crew.bots import PALETTE
+from ..crew.routines import RoutineError
+from ..crew.settings import SettingsError, SkillImporter
+from ..custom_commands import CommandError, CustomCommands
+from ..prompts import TOOL_FAMILIES
+from ..tools import SPECS
+from ..tools.files import JailError, Workspace
 from ..nodes import NodeError, NodeStore
 from ..safety import BrainBlocked
 from ..sessions import SessionError
@@ -76,6 +97,21 @@ _APPROVAL_PATH = re.compile(r"^/api/v1/approvals/(a-[0-9a-f]{4,32})/(approve|den
 _BUILD_PATH = re.compile(r"^/api/v1/builds/(build-\d{8}-[a-z0-9][a-z0-9.\-]{0,40})$")
 _BOT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})$")
 _BOT_TASKS_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/tasks$")
+_BOT_PART_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/(usage|history|skills|skills/import|avatar|memory|"
+                            r"memory/topics|memory/logs|memory/changes)$")
+_BOT_SKILL_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/skills/([a-z0-9][a-z0-9._-]{0,47})$")
+_BOT_TOPIC_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/topics/([a-z0-9][a-z0-9._-]{0,47})$")
+_BOT_UNDO_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/changes/(c-[0-9a-f]{8})/undo$")
+_COMMAND_PATH = re.compile(r"^/api/v1/commands/([a-z0-9][a-z0-9_-]{0,31})$")
+_ROUTINE_PATH = re.compile(r"^/api/v1/routines/(r-[0-9a-f]{8})$")
+_SETTINGS_SECTIONS = ("identity", "soul", "model", "permissions", "access", "voice")
+KNOWN_BRAINS = (("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("radium", "Radium"))
+_NOT_CONFIGURED = {
+    "radium": "There is no Radium brain in this service yet: no Radium adapter is built, and no RADIUM_API_KEY "
+              "is set in ~/.tolkienai/secrets.env. It cannot be picked until both exist.",
+}
+LIBRARY_MAX_FILES = 500
+LIBRARY_MAX_DEPTH = 6
 _TASK_VIEW = ("id", "status", "bot", "bot_name", "title", "text", "owner", "by", "how", "routing", "door", "thread",
               "origin_session", "created_at", "started_at", "finished_at", "updated_at", "approval_id", "approvals",
               "progress", "result", "error", "note", "brain", "model", "tools_used", "total_tokens", "est_cost_usd",
@@ -171,6 +207,9 @@ class WebApp:
         self.allowed_hosts = list(allowed_hosts if allowed_hosts is not None else svc.get("allowed_hosts") or [])
         self._turns = threading.Lock()
         self._in_flight: set[str] = set()            # session ids with a turn running
+        self.commands = CustomCommands(self.crew.bots.path.parent / "commands.json")
+        self.skill_importer = SkillImporter()
+        self._brains_seen: tuple[float, dict] = (0.0, {})   # brain readiness, cached: the ChatGPT check runs a program
 
     # -- entry point -------------------------------------------------------
     def handle(self, req: Request) -> Response:
@@ -257,6 +296,55 @@ class WebApp:
             return self._bot(match.group(1))
         if match and method == "PATCH":
             return self._bot_edit(req, self._node(req, "approvals"), match.group(1))
+        if match and method == "PUT":
+            return self._bot_settings_put(req, self._node(req, "approvals"), match.group(1))
+        match = _BOT_PART_PATH.match(path)
+        if match:
+            return self._bot_part(req, method, match.group(1), match.group(2))
+        match = _BOT_SKILL_PATH.match(path)
+        if match and method in ("GET", "PUT", "DELETE"):
+            return self._bot_skill(req, method, match.group(1), match.group(2))
+        match = _BOT_TOPIC_PATH.match(path)
+        if match and method in ("GET", "PUT", "DELETE"):
+            return self._bot_topic(req, method, match.group(1), match.group(2))
+        match = _BOT_UNDO_PATH.match(path)
+        if match and method == "POST":
+            return self._bot_undo(self._node(req, "approvals"), match.group(1), match.group(2))
+        if path == "/api/v1/commands" and method == "GET":
+            self._node(req, "chat")
+            return _json(200, {"ok": True, "commands": self._call(self.commands.list)})
+        if path == "/api/v1/commands" and method == "POST":
+            return self._command_save(req, self._node(req, "approvals"))
+        match = _COMMAND_PATH.match(path)
+        if match and method == "DELETE":
+            node = self._node(req, "approvals")
+            gone = self._call(self.commands.delete, match.group(1))
+            self._record("command_deleted", node, command=gone["name"])
+            return _json(200, {"ok": True, "deleted": gone["name"]})
+        if path == "/api/v1/library" and method == "GET":
+            self._node(req, "chat")
+            return self._library()
+        if path == "/api/v1/library/file" and method == "GET":
+            self._node(req, "chat")
+            return self._library_file(req.query.get("path", ""))
+        if path == "/api/v1/routines" and method == "GET":
+            self._node(req, "chat")
+            bot = req.query.get("bot") or None
+            return _json(200, {"ok": True, "routines": self._call(self.crew.routines.list, bot),
+                               "engine": self._routine_engine()})
+        if path == "/api/v1/routines" and method == "POST":
+            return self._routine_add(req, self._node(req, "approvals"))
+        match = _ROUTINE_PATH.match(path)
+        if match and method == "GET":
+            self._node(req, "chat")
+            return _json(200, {"ok": True, "routine": self._call(self.crew.routines.get, match.group(1))})
+        if match and method == "PUT":
+            return self._routine_set(req, self._node(req, "approvals"), match.group(1))
+        if match and method == "DELETE":
+            node = self._node(req, "approvals")
+            gone = self._call(self.crew.routines.delete, match.group(1))
+            self._record("routine_deleted", node, routine=gone["id"], bot=gone["bot"])
+            return _json(200, {"ok": True, "deleted": gone["id"]})
         match = _BOT_TASKS_PATH.match(path)
         if match and method == "POST":
             return self._bot_task(req, self._node(req, "chat"), match.group(1))
@@ -266,10 +354,14 @@ class WebApp:
             return _json(200, {"ok": True, "count": len(waiting), "review": waiting})
         if path.startswith("/api/") and any(path == known or _APPROVAL_PATH.match(path) or _BUILD_PATH.match(path)
                                             or _BOT_PATH.match(path) or _BOT_TASKS_PATH.match(path)
+                                            or _BOT_PART_PATH.match(path) or _BOT_SKILL_PATH.match(path)
+                                            or _BOT_TOPIC_PATH.match(path) or _BOT_UNDO_PATH.match(path)
+                                            or _COMMAND_PATH.match(path) or _ROUTINE_PATH.match(path)
                                             for known in (
                 "/api/health", "/api/status", "/api/v1/pair", "/api/v1/me", "/api/v1/chat", "/api/v1/chat/history",
                 "/api/v1/approvals", "/api/v1/usage", "/api/v1/usage/reset", "/api/v1/audit", "/api/v1/nodes",
-                "/api/v1/builds", "/api/v1/bots", "/api/v1/review")):
+                "/api/v1/builds", "/api/v1/bots", "/api/v1/review", "/api/v1/commands", "/api/v1/library",
+                "/api/v1/library/file", "/api/v1/routines")):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         raise ApiError(404, "not_found", "No such page or endpoint.")
 
@@ -406,8 +498,11 @@ class WebApp:
             raise ApiError(400, "bad_request", "That is a crew bot's thread. To continue it, send the message to "
                            "that bot: POST /api/v1/bots/<id>/tasks with this `thread`.")
         door = WebDoor(self.door_for(node), confirmed=body.get("confirm_warning") is True)
+        private = body.get("private") is True            # Q&A only: this message alone goes to the brain
+        if body.get("private") not in (None, True, False):
+            raise ApiError(400, "bad_request", "`private` must be true or false.")
         routed = None
-        if (self.agent.cfg.get("crew") or {}).get("chat_routing", True):
+        if not private and (self.agent.cfg.get("crew") or {}).get("chat_routing", True):
             try:
                 routed = self.crew.parse(text)
             except StorageError as exc:              # a damaged crew file must not take the chief's chat down
@@ -421,7 +516,8 @@ class WebApp:
                 raise ApiError(429, "rate_limited", "Too many turns are running at once; try again in a moment.")
             self._in_flight.add(session_id)
         try:
-            result = self.agent.turn(session_id=session_id, text=text, brain=brain, door=door, door_name=door.name)
+            result = self.agent.turn(session_id=session_id, text=text, brain=brain, door=door, door_name=door.name,
+                                     private=private)
         except SessionError as exc:
             raise ApiError(400, "bad_request", str(exc)) from None
         except BrainBlocked as exc:
@@ -441,6 +537,8 @@ class WebApp:
                    "tools_used": result.tools_used, "counter": result.counter}
         if result.switched_to:
             payload["switched_to"] = result.switched_to
+        if private:
+            payload["private"] = True
         if door.reminder:
             payload["reminder"] = door.reminder
         return _json(200, payload)
@@ -465,9 +563,11 @@ class WebApp:
             return work(*args, **kwargs)
         except WarningNeeded as exc:
             raise ApiError(503, "brain_blocked", str(exc), needs_confirmation=True, warning=exc.warning) from None
-        except (BotError, CrewError, TaskError) as exc:
-            status = {"not_found": 404, "conflict": 409, "brain_blocked": 503}.get(exc.code, 400)
-            raise ApiError(status, exc.code if exc.code in ("not_found", "conflict", "brain_blocked")
+        except (BotError, CrewError, TaskError, SettingsError, CommandError, RoutineError) as exc:
+            status = {"not_found": 404, "conflict": 409, "brain_blocked": 503, "forbidden": 403,
+                      "internal_error": 500}.get(exc.code, 400)
+            raise ApiError(status, exc.code if exc.code in ("not_found", "conflict", "brain_blocked", "forbidden",
+                                                            "internal_error")
                            else "bad_request", str(exc)) from None
         except SessionError as exc:
             raise ApiError(400, "bad_request", str(exc)) from None
@@ -508,7 +608,8 @@ class WebApp:
                           last_task_id=task["id"], preview=" ".join(str(words).split())[:140])
         return _json(200, {"ok": True, "bot": self._bot_card(card, detail=True),
                            "tasks": [self._task_view(t) for t in reversed(tasks)],
-                           "threads": sorted(threads.values(), key=lambda t: t["updated_at"], reverse=True)})
+                           "threads": sorted(threads.values(), key=lambda t: t["updated_at"], reverse=True),
+                           **self._settings_view(card)})
 
     def _bot_fields(self, body: dict) -> dict:
         unknown = sorted(set(body) - set(_BOT_FIELDS))
@@ -574,6 +675,495 @@ class WebApp:
                            "brain": CHIEF_ID, "model": "", "text": said, "status": "complete", "note": "",
                            "tools_used": [], "counter": self.agent.ledger.idle_view(session_id, self.agent.default_brain),
                            "task": self._task_view(task), "bot": self._bot_card(self.crew.card(task["bot"]))})
+
+
+    # -- a bot's settings and files (bot-settings slice) -----------------------------
+    _call = _crew_call                               # the same plain-words-to-API-errors mapping
+
+    def _record(self, event: str, node: dict, **fields) -> None:
+        """Owner changes are logged like every other one. If the log cannot be written, say so."""
+        try:
+            self.agent.tools.audit.write(event, decided_by=f"node:{node['id']}", **fields)
+        except AuditError as exc:
+            raise ApiError(500, "internal_error", f"The change was made but the audit log could not be written: "
+                           f"{str(exc)[:200]}") from None
+
+    def _brain_status(self) -> dict:
+        at, seen = self._brains_seen
+        if time.time() - at > 60 or not seen:
+            seen = self.agent.status()
+            self._brains_seen = (time.time(), seen)
+        return seen
+
+    def _brain_choices(self) -> list[dict]:
+        """Every configured brain with whether it can answer now, and the planned ones that are not here."""
+        out = []
+        for name, st in self._brain_status().items():
+            ready = st.get("state") == "ready"
+            out.append({"name": name, "label": st.get("label") or name, "kind": st.get("kind") or "standard",
+                        "model": st.get("model") or "", "state": st.get("state") or "", "configured": True,
+                        "available": ready,
+                        "missing": "" if ready else (st.get("owner_action") or st.get("detail") or st.get("state") or "")})
+        for name, label in KNOWN_BRAINS:
+            if all(c["name"] != name for c in out):
+                out.append({"name": name, "label": label, "kind": "standard", "model": "", "state": "not_configured",
+                            "configured": False, "available": False,
+                            "missing": _NOT_CONFIGURED.get(name, f"{label} is not configured in this service "
+                                                                 f"(brains.{name} in ~/.tolkienai/config.json).")})
+        return out
+
+    def _image_provider(self) -> dict:
+        provider = str(((self.agent.cfg.get("images") or {}).get("provider")) or "").strip()
+        if not provider:
+            return {"available": False, "provider": None,
+                    "why": "No image provider is configured on the service, so avatars cannot be generated. Until "
+                           "one is set up, build a mascot or upload a picture."}
+        return {"available": False, "provider": provider,
+                "why": f"An image provider ({provider}) is named in the settings, but generating avatars is not "
+                       "built into this service yet. Build a mascot or upload a picture instead."}
+
+    def _tool_rows(self) -> list[dict]:
+        policy = self.agent.cfg["policy"]
+        linked_only = bool(((self.agent.cfg.get("tools") or {}).get("web_fetch") or {}).get("owner_linked_only", True))
+        forms = len(self.agent.tools.allowlist.forms)
+        asks = {"list_files": "runs without asking — inside the workspace folder only",
+                "read_file": "runs without asking — inside the workspace folder only",
+                "write_file": "runs without asking — inside the workspace folder only; cannot delete or move",
+                "run_command": (f"{forms} exact read-only command form(s) run without asking; every other command "
+                                "asks you first" if policy.get("command_execution_enabled")
+                                else "switched off in the settings: no command runs"),
+                "web_fetch": ("pages you linked in the conversation are read without asking; any other address "
+                              "asks you first" if linked_only else "reads any page without asking")}
+        return [{"name": spec.name, "family": TOOL_FAMILIES.get(spec.name, ""),
+                 "description": spec.description.split(". ")[0].rstrip(".") + ".", "policy": asks.get(spec.name, "")}
+                for spec in SPECS]
+
+    def _settings_view(self, card: dict) -> dict:
+        """The settings sections of GET /api/v1/bots/{id}: identity, soul, model, permissions, access, voice."""
+        bot_id, chief = card["id"], card["is_chief"]
+        st = self._call(self.crew.files.settings, bot_id)
+        image = dict(st["image"], url=f"/api/v1/bots/{bot_id}/avatar") if st["image"] else None
+        service_doors = {k: bool(v.get("enabled")) for k, v in (self.agent.cfg.get("doors") or {}).items()}
+        return {
+            "identity": {
+                "name": card["name"], "blurb": card["role"],
+                "avatar": {"color": card["avatar"]["color"], "glyph": card["avatar"]["glyph"], **st["look"],
+                           "image": image},
+                "options": {"styles": list(bot_settings.STYLES), "shapes": list(bot_settings.SHAPES),
+                            "bodies": list(bot_settings.BODIES), "expressions": list(bot_settings.EXPRESSIONS),
+                            "features": list(bot_settings.FEATURES), "colors": list(PALETTE),
+                            "image_types": list(bot_settings.IMAGE_TYPES), "image_max_bytes": bot_settings.IMAGE_MAX},
+                "generate": self._image_provider(),
+                "editable": ["avatar"] if chief else ["name", "blurb", "avatar"]},
+            "soul": {"text": card.get("personality") or "", "max_chars": 20_000,
+                     "where": "added to every turn the chief takes, through every door" if chief
+                              else "added to this bot's prompt on every task"},
+            "model": {"brain": card["brain"], "effective": card["brain_effective"], "kind": card["brain_kind"],
+                      "editable": not chief, "choices": self._brain_choices(),
+                      "note": "The chief runs on the default brain in the service's settings; every bot set to the "
+                              "default follows it." if chief else ""},
+            "permissions": {"tools": card["tools"], "ask_first": [] if chief else st["permissions"]["ask_first"],
+                            "available": self._tool_rows(), "editable": not chief,
+                            "policy": {"command_policy": self.agent.policy.name,
+                                       "command_execution_enabled": self.agent.policy.enabled,
+                                       "allowlisted_forms": len(self.agent.tools.allowlist.forms)}},
+            "access": {"doors": {d: True for d in bot_settings.DOORS} if chief else st["access"]["doors"],
+                       "devices": None if chief else st["access"]["devices"], "editable": not chief,
+                       "service_doors": service_doors,
+                       "telegram": {"available": chief,
+                                    "why": "The Telegram door talks to the chief." if chief else
+                                           "The Telegram door talks to the chief only; it cannot hand work to a bot yet."}},
+            "voice": {**st["voice"], "playback": {
+                "available": False,
+                "why": "Read-aloud is not built yet: no speech synthesis is wired into TolkienAI. The choice is kept "
+                       "for when it is."}},
+        }
+
+    def _bot_settings_put(self, req: Request, node: dict, bot_id: str) -> Response:
+        body = self._body(req)
+        unknown = sorted(set(body) - set(_SETTINGS_SECTIONS))
+        if unknown or not body:
+            raise ApiError(400, "bad_request", ("Not a settings section: " + ", ".join(unknown) + ". " if unknown
+                                                else "Nothing to change. ") + f"Sections: {', '.join(_SETTINGS_SECTIONS)}.")
+        bot = self._call(self.crew.bots.get, bot_id)
+        chief = bot["is_chief"]
+        for key, value in body.items():
+            if not isinstance(value, dict):
+                raise ApiError(400, "bad_request", f"`{key}` is an object.")
+        current = self._call(self.crew.files.settings, bot["id"])
+        fields: dict = {}                 # what goes to bots.json (the card)
+        sections: dict = {}               # what goes to the bot's settings.json
+        if "identity" in body:
+            ident = body["identity"]
+            extra = sorted(set(ident) - {"name", "blurb", "avatar"})
+            if extra:
+                raise ApiError(400, "bad_request", f"Not part of identity: {', '.join(extra)}. Parts: name, blurb, avatar.")
+            if chief and ("name" in ident or "blurb" in ident):
+                raise ApiError(400, "bad_request", "The chief's name and blurb are TolkienAI's own and cannot be "
+                                                   "changed. Its avatar can.")
+            for key, field in (("name", "name"), ("blurb", "role")):
+                if key in ident:
+                    if not isinstance(ident[key], str):
+                        raise ApiError(400, "bad_request", f"`identity.{key}` must be text.")
+                    fields[field] = ident[key]
+            if "avatar" in ident:
+                avatar = ident["avatar"]
+                if not isinstance(avatar, dict):
+                    raise ApiError(400, "bad_request", "`identity.avatar` is an object.")
+                extra = sorted(set(avatar) - {"color", "glyph", "style", "shape", "body", "expression", "features"})
+                if extra:
+                    raise ApiError(400, "bad_request", f"Not part of an avatar: {', '.join(extra)}. A picture is "
+                                                       "uploaded with PUT /api/v1/bots/<id>/avatar.")
+                drawn = {k: avatar[k] for k in ("color", "glyph") if avatar.get(k) is not None}
+                if drawn:
+                    fields["avatar"] = drawn
+                look = {k: avatar[k] for k in ("style", "shape", "body", "expression", "features") if k in avatar}
+                if look:
+                    sections["look"] = self._call(bot_settings.clean_look, look, current["look"],
+                                                  current["image"] is not None)
+        if "soul" in body:
+            if set(body["soul"]) != {"text"}:
+                raise ApiError(400, "bad_request", 'The soul is {"text": "…"}.')
+            fields["personality"] = body["soul"]["text"]
+            if not isinstance(fields["personality"], str):
+                raise ApiError(400, "bad_request", "`soul.text` must be text.")
+        if "model" in body:
+            if chief:
+                raise ApiError(400, "bad_request", "The chief runs on the default brain set in the service's settings "
+                                                   "(agent.default_brain); it is not changed from here.")
+            if set(body["model"]) != {"brain"}:
+                raise ApiError(400, "bad_request", 'The model is {"brain": "<name>"} — or null for the default.')
+            brain = body["model"]["brain"]
+            if brain is not None and not isinstance(brain, str):
+                raise ApiError(400, "bad_request", "`model.brain` is a brain's name, or null for the chief's default.")
+            fields["brain"] = brain
+        tools_on = bot["tools"]
+        if "permissions" in body:
+            perms = body["permissions"]
+            if chief:
+                raise ApiError(400, "bad_request", "The chief's tools are the ones every bot's are cut from, and the "
+                                                   "command policy decides what it asks you about. Nothing to change here.")
+            extra = sorted(set(perms) - {"tools", "ask_first"})
+            if extra:
+                raise ApiError(400, "bad_request", f"Not a permission: {', '.join(extra)}. Permissions: tools, ask_first.")
+            if "tools" in perms:
+                if not (isinstance(perms["tools"], list) and all(isinstance(t, str) for t in perms["tools"])):
+                    raise ApiError(400, "bad_request", "`permissions.tools` is a list of tool names ([] = chat-only).")
+                tools_on = self._call(parse_tools, perms["tools"])
+                fields["tools"] = perms["tools"]
+            ask = perms.get("ask_first", [t for t in current["permissions"]["ask_first"] if t in tools_on])
+            sections["permissions"] = {"ask_first": self._call(bot_settings.clean_ask_first, ask, tools_on)}
+        if "access" in body:
+            if chief:
+                raise ApiError(400, "bad_request", "The chief is reached through every door that is switched on in the "
+                                                   "service's settings; those are changed on the server, not here.")
+            sections["access"] = self._call(bot_settings.clean_access, body["access"], current["access"])
+        if "voice" in body:
+            sections["voice"] = self._call(bot_settings.clean_voice, body["voice"], current["voice"])
+        changed: list[str] = []
+        if fields:
+            _, did = self._crew_call(self.crew.edit_bot, bot["id"], fields, by=f"node:{node['id']}")
+            changed += ["blurb" if f == "role" else "soul" if f == "personality" else f for f in did]
+        if sections:
+            before = {k: current[k] for k in sections}
+            self._call(self.crew.files.save_settings, bot["id"], sections)
+            moved = [k for k in sections if sections[k] != before[k]]
+            if moved:
+                self._record("bot_settings_changed", node, bot=bot["id"], name=bot["name"], sections=moved,
+                            ask_first=sections.get("permissions", {}).get("ask_first"),
+                            doors=sections.get("access", {}).get("doors"),
+                            devices=sections.get("access", {}).get("devices"))
+            changed += [{"look": "avatar"}.get(k, k) for k in moved]
+        card = self.crew.card(bot["id"])
+        return _json(200, {"ok": True, "changed": sorted(set(changed)), "bot": self._bot_card(card, detail=True),
+                           **self._settings_view(card)})
+
+    def _bot_part(self, req: Request, method: str, bot_id: str, part: str) -> Response:
+        reads = {"usage", "history", "skills", "avatar", "memory", "memory/topics", "memory/logs", "memory/changes"}
+        writes = {("skills/import", "POST"), ("avatar", "PUT"), ("avatar", "DELETE"), ("memory", "PUT"),
+                  ("memory/topics", "POST")}
+        if method == "GET" and part in reads:
+            self._node(req, "chat")
+            bot = self._call(self.crew.bots.get, bot_id)
+        elif (part, method) in writes:
+            node = self._node(req, "approvals")
+            bot = self._call(self.crew.bots.get, bot_id)
+        else:
+            raise ApiError(405, "bad_request", f"{method} is not supported on {req.path}.")
+        files, ident = self.crew.files, bot["id"]
+        if part == "usage":
+            return _json(200, self._bot_usage(bot))
+        if part == "history":
+            return _json(200, self._bot_history(bot, _int(req.query.get("limit"), 50, 1, 200)))
+        if part == "skills" and method == "GET":
+            return _json(200, {"ok": True, "skills": self._call(files.skills, ident),
+                               "how": "A skill's full text is added to a turn when the message is about it (its name, "
+                                      "or words from its description); the rest are listed by name. Off = never used."})
+        if part == "skills/import":
+            body = self._body(req)
+            if set(body) - {"repo"} or not isinstance(body.get("repo"), str):
+                raise ApiError(400, "bad_request", 'Say which repository: {"repo": "owner/repo"}.')
+            where, found = self._call(self.skill_importer.find, body["repo"])
+            imported, updated = [], []
+            for name, text, source in found:
+                skill, new = self._call(files.add_skill, ident, name, text, source=source)
+                (imported if new else updated).append(skill)
+            self._record("skills_imported", node, bot=ident, repo=where,
+                        skills=[s["name"] for s in imported + updated])
+            return _json(200, {"ok": True, "repo": where, "imported": imported, "updated": updated,
+                               "skills": self._call(files.skills, ident)})
+        if part == "avatar":
+            if method == "GET":
+                found = self._call(files.image, ident)
+                if found is None:
+                    raise ApiError(404, "not_found", f"{bot['name']} has no uploaded picture.")
+                data, kind = found
+                return Response(200, data, kind, {"Cache-Control": "no-store"})
+            if method == "DELETE":
+                self._call(files.delete_image, ident)
+                self._record("bot_avatar_removed", node, bot=ident)
+                return self._bot(ident)
+            body = self._body(req)
+            if set(body) - {"image"} or not isinstance(body.get("image"), str):
+                raise ApiError(400, "bad_request", 'Send the picture as {"image": "<base64>"} (PNG, JPEG, GIF or WebP).')
+            try:
+                data = base64.b64decode(body["image"], validate=True)
+            except (binascii.Error, ValueError):
+                raise ApiError(400, "bad_request", "The picture is not valid base64.") from None
+            self._call(files.save_image, ident, data)
+            self._record("bot_avatar_uploaded", node, bot=ident, bytes=len(data))
+            return self._bot(ident)
+        if part == "memory":
+            if method == "GET":
+                return _json(200, {"ok": True, **self._call(files.memory, ident),
+                                   "where": "added to every turn this bot takes"})
+            body = self._body(req)
+            if set(body) != {"text"}:
+                raise ApiError(400, "bad_request", 'Send the whole file: {"text": "…"}.')
+            change = self._call(files.save_memory, ident, body["text"], by=f"node:{node['id']}", by_name=node["name"])
+            if change:
+                self._record("memory_changed", node, bot=ident, file=change["file"], change=change["id"],
+                            added=change["added"], removed=change["removed"])
+            return _json(200, {"ok": True, "change": change, **self._call(files.memory, ident)})
+        if part == "memory/topics":
+            if method == "GET":
+                return _json(200, {"ok": True, "topics": self._call(files.topics, ident)})
+            body = self._body(req)
+            if set(body) - {"name", "text"} or "name" not in body:
+                raise ApiError(400, "bad_request", 'A new topic is {"name": "clients", "text": "…"}.')
+            name, change = self._call(files.save_topic, ident, body["name"], body.get("text") or "",
+                                      by=f"node:{node['id']}", by_name=node["name"], create_only=True)
+            if change:
+                self._record("memory_changed", node, bot=ident, file=change["file"], change=change["id"],
+                            added=change["added"], removed=change["removed"])
+            return _json(200, {"ok": True, "change": change, "topic": self._call(files.topic, ident, name)})
+        if part == "memory/logs":
+            return _json(200, {"ok": True, "logs": self._call(files.logs, ident),
+                               "how": "Written by the service: one line for each turn this bot answered. Never added "
+                                      "to a conversation."})
+        return _json(200, {"ok": True, "changes": self._call(files.changes, ident)})     # memory/changes
+
+    def _bot_skill(self, req: Request, method: str, bot_id: str, name: str) -> Response:
+        if method == "GET":
+            self._node(req, "chat")
+            bot = self._call(self.crew.bots.get, bot_id)
+            return _json(200, {"ok": True, "skill": self._call(self.crew.files.skill, bot["id"], name)})
+        node = self._node(req, "approvals")
+        bot = self._call(self.crew.bots.get, bot_id)
+        if method == "DELETE":
+            gone = self._call(self.crew.files.delete_skill, bot["id"], name)
+            self._record("skill_deleted", node, bot=bot["id"], skill=gone["name"])
+            return _json(200, {"ok": True, "deleted": gone["name"], "skills": self._call(self.crew.files.skills, bot["id"])})
+        body = self._body(req)
+        if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+            raise ApiError(400, "bad_request", 'Turn a skill on or off with {"enabled": true} or {"enabled": false}.')
+        skill = self._call(self.crew.files.set_skill, bot["id"], name, body["enabled"])
+        self._record("skill_switched", node, bot=bot["id"], skill=skill["name"], enabled=skill["enabled"])
+        return _json(200, {"ok": True, "skill": skill})
+
+    def _bot_topic(self, req: Request, method: str, bot_id: str, name: str) -> Response:
+        if method == "GET":
+            self._node(req, "chat")
+            bot = self._call(self.crew.bots.get, bot_id)
+            return _json(200, {"ok": True, "topic": self._call(self.crew.files.topic, bot["id"], name)})
+        node = self._node(req, "approvals")
+        bot = self._call(self.crew.bots.get, bot_id)
+        files, by = self.crew.files, f"node:{node['id']}"
+        if method == "DELETE":
+            change = self._call(files.delete_topic, bot["id"], name, by=by, by_name=node["name"])
+            self._record("memory_changed", node, bot=bot["id"], file=change["file"], change=change["id"],
+                        added=change["added"], removed=change["removed"])
+            return _json(200, {"ok": True, "change": change, "topics": self._call(files.topics, bot["id"])})
+        body = self._body(req)
+        if set(body) != {"text"}:
+            raise ApiError(400, "bad_request", 'Send the whole topic file: {"text": "…"}.')
+        saved, change = self._call(files.save_topic, bot["id"], name, body["text"], by=by, by_name=node["name"])
+        if change:
+            self._record("memory_changed", node, bot=bot["id"], file=change["file"], change=change["id"],
+                        added=change["added"], removed=change["removed"])
+        return _json(200, {"ok": True, "change": change, "topic": self._call(files.topic, bot["id"], saved)})
+
+    def _bot_undo(self, node: dict, bot_id: str, change_id: str) -> Response:
+        bot = self._call(self.crew.bots.get, bot_id)
+        change = self._call(self.crew.files.undo, bot["id"], change_id, by=f"node:{node['id']}", by_name=node["name"])
+        self._record("memory_change_undone", node, bot=bot["id"], file=change["file"], undo_of=change_id,
+                    change=change["id"])
+        return _json(200, {"ok": True, "change": change, "changes": self._call(self.crew.files.changes, bot["id"])})
+
+    def _bot_usage(self, bot: dict) -> dict:
+        """One bot's own bucket in the token counter, per brain, and its latest turns."""
+        snap = self.agent.ledger.snapshot()
+        from ..usage import bot_buckets, zero_bucket
+        out = {"ok": True, "bot": bot["id"], "file": str(self.agent.ledger.path)}
+        for scope in ("since_reset", "all_time"):
+            data = snap[scope]
+            out[scope] = bot_buckets(data, CHIEF_ID).get(bot["id"], zero_bucket())
+            if bot["is_chief"]:
+                brains = {name: dict(b) for name, b in (data.get("brains") or {}).items()}
+                for other in (data.get("bots") or {}).values():
+                    for name, b in (other.get("brains") or {}).items():
+                        mine = brains.setdefault(name, zero_bucket())
+                        for key in ("turns", "input_tokens", "output_tokens", "total_tokens", "turns_usage_unknown"):
+                            mine[key] = max(0, int(mine.get(key, 0)) - int(b.get(key, 0)))
+                        mine["est_cost_usd"] = round(max(0.0, float(mine.get("est_cost_usd", 0))
+                                                         - float(b.get("est_cost_usd", 0))), 6)
+            else:
+                brains = dict(((data.get("bots") or {}).get(bot["id"]) or {}).get("brains") or {})
+            out[f"{scope}_by_brain"] = brains
+        out["since_reset_at"] = snap["since_reset"].get("reset_at")
+        turns = []
+        for session_id, session in snap["sessions"].items():
+            for turn in session.get("turns") or []:
+                if (turn.get("bot") or CHIEF_ID) == bot["id"]:
+                    turns.append({"at": turn.get("at"), "session": session_id, "turn_id": turn.get("turn_id"),
+                                  "brain": turn.get("brain"), "model": turn.get("model"),
+                                  "input_tokens": turn.get("input_tokens", 0), "output_tokens": turn.get("output_tokens", 0),
+                                  "total_tokens": turn.get("total_tokens", 0), "est_cost_usd": turn.get("est_cost_usd", 0.0),
+                                  "usage_known": turn.get("usage_known", True)})
+        turns.sort(key=lambda t: str(t["at"]))
+        out["recent"] = list(reversed(turns[-30:]))
+        return out
+
+    def _bot_history(self, bot: dict, limit: int) -> dict:
+        """A bot's past conversations and tasks. The chief's conversations are every chat it had, through any door."""
+        tasks = self.crew.tasks.list(bot=bot["id"])
+        conversations = []
+        if bot["is_chief"]:
+            folder = self.agent.sessions.dir
+            for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+                if path.stem.startswith("crew-"):
+                    continue
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                messages = data.get("messages") or []
+                last = next((m for m in reversed(messages) if m.get("text")), None)
+                conversations.append({"id": data.get("id") or path.stem, "door": data.get("door"),
+                                      "created_at": data.get("created_at"), "updated_at": data.get("updated_at"),
+                                      "messages": len(messages),
+                                      "preview": " ".join(str((last or {}).get("text") or "").split())[:140]})
+        return {"ok": True, "bot": bot["id"], "conversations": conversations,
+                "tasks": [self._task_view(t) for t in reversed(tasks[-limit:])]}
+
+    def _command_save(self, req: Request, node: dict) -> Response:
+        body = self._body(req)
+        extra = sorted(set(body) - {"name", "description", "prompt"})
+        if extra:
+            raise ApiError(400, "bad_request", f"Not part of a command: {', '.join(extra)}. "
+                                               "Parts: name, description, prompt.")
+        command, new = self._call(self.commands.save, body.get("name"), body.get("description"), body.get("prompt"))
+        self._record("command_saved", node, command=command["name"], new=new)
+        return _json(200, {"ok": True, "command": command, "created": new, "commands": self.commands.list()})
+
+    def _workspace(self) -> Workspace:
+        return self.agent.tools.workspace
+
+    def _library(self) -> Response:
+        """The workspace folder — the files the chief and any bot with the file tools can read — as a flat list."""
+        ws = self._workspace()
+        files, folders, truncated = [], [], False
+        pending = [("", 0)]
+        while pending:
+            folder, depth = pending.pop(0)
+            try:
+                listing = ws.list(folder or ".")
+            except JailError:
+                continue
+            for entry in listing["entries"]:
+                rel = f"{folder}/{entry['name']}" if folder else entry["name"]
+                if entry["type"] == "folder":
+                    folders.append(rel)
+                    if depth + 1 < LIBRARY_MAX_DEPTH:
+                        pending.append((rel, depth + 1))
+                elif entry["type"] == "file":
+                    if len(files) >= LIBRARY_MAX_FILES:
+                        truncated = True
+                        break
+                    files.append({"path": rel, "bytes": entry["bytes"]})
+            truncated = truncated or bool(listing.get("truncated"))
+        for item in files:
+            try:
+                st = os.stat(ws.root / item["path"], follow_symlinks=False)
+                item["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(st.st_mtime))
+            except OSError:
+                item["updated_at"] = None
+        return _json(200, {"ok": True, "root": "workspace", "files": files, "folders": folders, "truncated": truncated,
+                           "how": "The workspace folder on the server: the only place the chief and bots with the "
+                                  "file tools can read or write. Shared by all of them."})
+
+    def _library_file(self, rel: str) -> Response:
+        if not rel.strip():
+            raise ApiError(400, "bad_request", "Say which file: /api/v1/library/file?path=<path>.")
+        try:
+            read = self._workspace().read(rel)       # the server has already decoded the query string
+        except JailError as exc:
+            missing = str(exc).startswith("no such file")
+            raise ApiError(404 if missing else 400, "not_found" if missing else "bad_request",
+                           f"{rel}: {exc}") from None
+        return _json(200, {"ok": True, "path": read.get("path", rel), "bytes": read.get("bytes"),
+                           "readable": read.get("readable"), "truncated": read.get("truncated"),
+                           "text": read.get("text") if read.get("readable") else None,
+                           "note": read.get("note") or ""})
+
+    def _routine_engine(self) -> dict:
+        return {"running": self.crew.enabled,
+                "how": "The crew loop checks every few seconds and hands a due routine's task to its bot, like a task "
+                       "you gave it. Times are the server's clock. A routine missed while the service was off runs "
+                       "once when it is back." if self.crew.enabled else
+                       "The crew is switched off in the settings (crew.enabled), so no routine runs."}
+
+    def _routine_add(self, req: Request, node: dict) -> Response:
+        body = self._body(req)
+        extra = sorted(set(body) - {"bot", "text", "title", "schedule", "enabled", "session_id"})
+        if extra:
+            raise ApiError(400, "bad_request", f"Not part of a routine: {', '.join(extra)}. "
+                                               "Parts: bot, text, title, schedule, enabled, session_id.")
+        bot = self._call(self.crew.bots.get, str(body.get("bot") or ""))
+        session_id = body.get("session_id")
+        if session_id is not None:
+            if not isinstance(session_id, str):
+                raise ApiError(400, "bad_request", "`session_id` must be text.")
+            try:
+                self.agent.sessions.load(session_id, door=self.door_for(node), domain="private")
+            except SessionError as exc:
+                raise ApiError(400, "bad_request", str(exc)) from None
+        enabled = body.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ApiError(400, "bad_request", "`enabled` must be true or false.")
+        routine = self._call(self.crew.routines.add, bot=bot["id"], text=body.get("text"),
+                             schedule=body.get("schedule"), title=body.get("title"), enabled=enabled,
+                             session_id=session_id)
+        self._record("routine_added", node, routine=routine["id"], bot=bot["id"], when=routine["when"])
+        return _json(200, {"ok": True, "routine": routine, "engine": self._routine_engine()})
+
+    def _routine_set(self, req: Request, node: dict, routine_id: str) -> Response:
+        body = self._body(req)
+        if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+            raise ApiError(400, "bad_request", 'Switch a routine with {"enabled": true} or {"enabled": false}.')
+        routine = self._call(self.crew.routines.set_enabled, routine_id, body["enabled"])
+        self._record("routine_switched", node, routine=routine_id, enabled=routine["enabled"])
+        return _json(200, {"ok": True, "routine": routine})
 
     # -- approvals -----------------------------------------------------------
     @staticmethod

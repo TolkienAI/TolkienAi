@@ -7,8 +7,8 @@ optional preferred brain, and the tools it may use. Plain JSON in
 
 Rules:
 * The chief (TolkienAI itself) is always the first bot in the list. It is not
-  stored and cannot be renamed, narrowed or removed; only its avatar and group
-  can be changed.
+  stored and cannot be renamed, narrowed or removed; only its avatar, group and
+  personality (its soul: the owner's standing instructions) can be changed.
 * A bot's tools are a subset of the chief's. The default is none: chat-only.
   Giving a bot a tool never loosens the leash that tool is on — the allowlist,
   the approval queue and the file jail are the chief's own.
@@ -43,7 +43,8 @@ PALETTE = ("#6fb39f", "#d98c5f", "#7aa2d6", "#c58fc9", "#d9c35f", "#8fc97a", "#d
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _RESERVED = {CHIEF_ID, "tolkienai", "everyone", "all", "team", "bot", "bots", "tasks", "review", "default"}
 EDITABLE = ("name", "role", "avatar", "personality", "brain", "tools", "group")
-_LIMITS = {"name": 32, "role": 120, "personality": 2000, "group": 40}
+# The personality is the bot's soul: standing instructions with room for a whole document.
+_LIMITS = {"name": 32, "role": 120, "personality": 20_000, "group": 40}
 
 
 class BotError(Exception):
@@ -136,7 +137,8 @@ def chief_bot(overrides: dict | None = None) -> dict:
     over = overrides or {}
     return {"id": CHIEF_ID, "name": CHIEF_NAME, "role": CHIEF_ROLE, "is_chief": True,
             "avatar": dict(over.get("avatar") or {"color": PALETTE[0], "glyph": "T"}),
-            "personality": "", "brain": None, "tools": list(TOOL_NAMES), "group": over.get("group", ""),
+            "personality": over.get("personality", ""), "brain": None, "tools": list(TOOL_NAMES),
+            "group": over.get("group", ""),
             "created_at": None, "updated_at": over.get("updated_at")}
 
 
@@ -278,11 +280,11 @@ class BotStore:
         return dict(bot, is_chief=False), changed
 
     def _edit_chief(self, data: dict, changes: dict) -> tuple[dict, list[str]]:
-        fixed = sorted(set(changes) - {"avatar", "group"})
+        fixed = sorted(set(changes) - {"avatar", "group", "personality"})
         if fixed:
             raise BotError(f"The chief's {', '.join(fixed)} cannot be changed here: it is TolkienAI itself. "
                            "Its brain is the default brain in the settings, and its tools are the ones every "
-                           "bot's are cut from. Only its avatar and group can be changed.")
+                           "bot's are cut from. Only its avatar, group and soul can be changed.")
         before = chief_bot(data["chief"])
         over = dict(data["chief"])
         if "avatar" in changes:
@@ -293,8 +295,10 @@ class BotStore:
             over["avatar"] = _avatar(merged, CHIEF_NAME, before["avatar"]["color"])
         if "group" in changes:
             over["group"] = _line(changes["group"], "group")
+        if "personality" in changes:
+            over["personality"] = self._personality(changes["personality"])
         after = chief_bot(over)
-        changed = [k for k in ("avatar", "group") if after[k] != before[k]]
+        changed = [k for k in ("avatar", "group", "personality") if after[k] != before[k]]
         if changed:
             over["updated_at"] = _now()
             data["chief"] = over

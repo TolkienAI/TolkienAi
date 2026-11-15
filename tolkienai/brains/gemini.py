@@ -63,10 +63,9 @@ class GeminiBrain(Brain):
         if not key:
             st = self.status()
             raise BrainNotReady(st.detail, st.owner_action)
-        body = {
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [_content(m) for m in messages],
-        }
+        body = {"contents": [_content(m) for m in messages]}
+        if system:                                   # private (Q&A-only) turns send no system prompt at all
+            body["systemInstruction"] = {"parts": [{"text": system}]}
         if tools:
             body["tools"] = [{"functionDeclarations": [
                 {"name": t.name, "description": t.description, "parameters": _schema(t.parameters)}
