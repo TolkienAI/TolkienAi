@@ -47,7 +47,7 @@ from ..usage import bot_buckets, zero_bucket
 from . import tasks as T
 from .bots import CHIEF_ID, BotStore, parse_tools, tools_words
 from .routines import RoutineError, RoutineStore
-from .settings import BotFiles, SettingsError
+from .settings import BotFiles, SettingsError, default_settings
 from .tasks import TaskError, TaskStore
 
 log = logs.get("crew")
@@ -632,6 +632,7 @@ class Crew:
             brain = bot.get("brain") or self.agent.default_brain
             cards.append({
                 "id": bot["id"], "name": bot["name"], "role": bot["role"], "avatar": bot["avatar"],
+                "look": self.look(bot["id"]),
                 "group": bot.get("group", ""), "is_chief": bot["is_chief"], "status": status,
                 "brain": bot.get("brain"), "brain_effective": brain,
                 "brain_kind": getattr(self.agent.brains.get(brain), "kind", None),
@@ -644,6 +645,15 @@ class Crew:
                           "all_time": ever.get(bot["id"], zero_bucket())},
             })
         return cards
+
+    def look(self, bot_id: str) -> dict:
+        """How the apps draw this bot (bot-settings slice): the mascot look, and whether a picture is uploaded."""
+        try:
+            settings = self.files.settings(bot_id)
+        except (SettingsError, StorageError):
+            settings = default_settings()
+        image = settings["image"]
+        return dict(settings["look"], image=bool(image), image_updated_at=(image or {}).get("updated_at"))
 
     def card(self, ref: str) -> dict:
         bot = self.bots.get(ref)

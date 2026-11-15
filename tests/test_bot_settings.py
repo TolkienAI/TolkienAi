@@ -141,6 +141,9 @@ class BotSettingsApiTests(unittest.TestCase):
                           done["voice"]["alerts"]["approval_needed"]), (True, "Microsoft Zira Desktop", False, True))
         again = rig.ok("GET", "/api/v1/bots/wren")                              # it is stored, not just echoed
         self.assertEqual((again["identity"]["avatar"]["body"], again["access"]["doors"]["web"]), ("drop", False))
+        card = next(c for c in rig.ok("GET", "/api/v1/bots")["bots"] if c["id"] == "wren")   # the list draws it too
+        self.assertEqual(card["look"], {"style": "mascot", "shape": "rounded", "body": "drop", "expression": "wink",
+                                        "features": "dark", "image": False, "image_updated_at": None})
         same = rig.ok("PUT", "/api/v1/bots/wren", {"soul": {"text": "Dry wit.\nShort sentences."}})
         self.assertEqual(same["changed"], [])
         events = [(e["event"], e.get("decided_by")) for e in rig.events() if e["event"].startswith("bot_")]
@@ -215,6 +218,38 @@ class BotSettingsApiTests(unittest.TestCase):
                              ("DELETE", "/api/v1/bots/wren/memory"), ("GET", "/api/v1/bots/wren/skills/import"),
                              ("POST", "/api/v1/bots/wren/usage"), ("GET", "/api/v1/bots/wren/memory/changes/c-12345678/undo")):
             self.assertEqual(rig.err(method, path, {}), (405, "bad_request"), (method, path))
+
+
+class RealSocketTests(unittest.TestCase):
+    def test_put_and_a_picture_work_through_the_real_socket(self):
+        import threading
+        import urllib.request
+        from tolkienai import service
+        rig = SettingsRig()
+        rig.bot()
+        rig.cfg["service"]["port"] = 0
+        httpd = service.make_server(rig.agent)
+        httpd.RequestHandlerClass.app = rig.app
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}/api/v1/bots/wren"
+
+        def send(method, path, body=None):
+            request = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                                             headers={"Authorization": f"Bearer {rig.token}", "Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.headers.get("Content-Type"), response.read()
+
+        try:
+            _, raw = send("PUT", "", {"soul": {"text": "Through the socket."}})
+            self.assertEqual(json.loads(raw)["soul"]["text"], "Through the socket.")
+            send("PUT", "/avatar", {"image": base64.b64encode(PNG).decode()})
+            kind, raw = send("GET", "/avatar")
+            self.assertEqual((kind, raw), ("image/png", PNG))
+            _, raw = send("DELETE", "/avatar")
+            self.assertIsNone(json.loads(raw)["identity"]["avatar"]["image"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
 
 # ------------------------------------------------------------------ the soul, memory and skills reach the brain

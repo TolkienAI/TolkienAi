@@ -373,6 +373,10 @@ The reply keeps `bot`, `tasks`, `threads` exactly as in section 7 and adds six s
   allowed gets `403 forbidden`, and nothing is queued. The terminal always can.
 - The chief: `identity.editable` is `["avatar"]`; `model`, `permissions` and `access` are read-only.
 
+Every bot card (`GET /api/v1/bots`, and `bot` in the detail) also carries `"look": {"style", "shape", "body",
+"expression", "features", "image": true|false, "image_updated_at"}`, so a list can draw each bot without
+asking for its detail.
+
 ### 10.2 `PUT /api/v1/bots/{id}` (`approvals`)
 
 Send any of the sections; inside each, only what changes:
