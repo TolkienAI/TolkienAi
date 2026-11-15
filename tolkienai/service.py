@@ -9,6 +9,9 @@ routes and their rules (who may call what). What is served:
   /  and  /api/v1/...    the web face (Slice 3) and the client API: paired
                          devices only, on this machine and the tailnet only
 
+It also runs the Telegram door (Slice 1), which listens on nothing: it
+long-polls Telegram from inside this process (tolkienai/telegram).
+
 It also runs the crew loop (Crew slice): each free bot's next queued task is
 started here, one task at a time per bot.
 
@@ -27,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__, logs
 from .agent import Agent
+from .telegram import start_telegram
 from .web.app import MAX_BODY_BYTES, Request, WebApp
 
 log = logs.get("service")
@@ -106,18 +110,19 @@ def serve() -> int:
     started = time.time()
     httpd = make_server(agent, started)
 
+    stop = threading.Event()
+    telegram = start_telegram(agent, stop)       # long-polling out to Telegram; nothing listens for it
+
     snap = agent.ledger.snapshot()
     log.info("service_started", extra={
         "version": __version__, "pid": os.getpid(), "bind": svc["bind"], "port": svc["port"],
         "brains": {n: s["state"] for n, s in agent.status().items()},
-        "command_policy": agent.policy.name,
+        "command_policy": agent.policy.name, "telegram": telegram,
         "secrets_loaded": agent.secrets.loaded, "secret_names": agent.secrets.names(),
         "usage_file": str(agent.ledger.path),
         "all_time_total_tokens": snap["all_time"]["total"]["total_tokens"],
         "all_time_turns": snap["all_time"]["total"]["turns"],
         "sessions": len(snap["sessions"])})
-
-    stop = threading.Event()
 
     def _stop(signum, _frame) -> None:
         log.info("service_stopping", extra={"signal": signal.Signals(signum).name})

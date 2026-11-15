@@ -1,6 +1,6 @@
 """The agent core.
 
-Every door (test chat now; Telegram, web, watch later) calls `Agent.turn`.
+Every door (test chat, web, app, Telegram; watch later) calls `Agent.turn`.
 One path for every turn: safety gate -> brain (-> tool gate -> brain ...) ->
 session history -> token counter -> log. Doors and brains are adapters on
 either side of it. The brain can only ask for a tool; `ToolGate.execute` is the

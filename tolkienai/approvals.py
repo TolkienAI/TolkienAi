@@ -1,9 +1,9 @@
 """The approval queue: "ask first" for anything that is not pre-approved.
 
 One queue, any door. A pending request is a record on disk naming the EXACT
-action. The owner decides through whichever surface is at hand — the CLI today
-(`tolkienai approvals / approve <id> / deny <id>`), Telegram buttons and the
-web page later; they all call `decide()` on this same queue.
+action. The owner decides through whichever surface is at hand — the CLI
+(`tolkienai approvals / approve <id> / deny <id>`), the web page, or the ✅/❌
+buttons on Telegram; they all call `decide()` on this same queue.
 
 Rules (fail closed):
 * No decision before the deadline = no. The deadline is at most 10 minutes.
@@ -204,7 +204,7 @@ class ApprovalQueue:
                 self._close(req, ABANDONED, by="system", note=note)
                 self._save(data)
 
-    # -- the deciding side (CLI now; Telegram and web later) --------------
+    # -- the deciding side (CLI, web page, Telegram buttons) ---------------
     def decide(self, request_id: str, approve: bool, *, by: str, note: str = "") -> dict:
         with locked(self.path):
             data = self._load()

@@ -68,12 +68,17 @@
   },
   "doors": {
     "test_chat": {"enabled": true, "domain": "private", "tools": true},
-    "telegram": {"enabled": false, "domain": "private"},
+    "telegram": {"enabled": true, "domain": "private", "tools": true},
     "web": {"enabled": true, "domain": "private", "tools": true},
     "app": {"enabled": true, "domain": "private", "tools": true},
     "watch": {"enabled": false, "domain": "private"},
     "crew": {"enabled": true, "domain": "private", "tools": true},
     "public_tryit": {"enabled": false, "domain": "public"}
+  },
+  "telegram": {
+    "owner_id": null,
+    "poll_timeout_s": 25,
+    "edit_interval_s": 1.5
   },
   "crew": {
     "enabled": true,

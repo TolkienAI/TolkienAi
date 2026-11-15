@@ -140,6 +140,13 @@ class UsageLedger:
             return previous
 
 
+def format_bucket(b: dict) -> str:
+    """One totals bucket on one line — the same words on every door."""
+    unknown = f" · {b['turns_usage_unknown']} turn(s) with unreported usage" if b["turns_usage_unknown"] else ""
+    return (f"in {b['input_tokens']:,} · out {b['output_tokens']:,} · total {b['total_tokens']:,} · "
+            f"{b['turns']} turn(s) · est. cost ${b['est_cost_usd']:.2f}{unknown}")
+
+
 def _minus(total: dict, spent: list[dict]) -> dict:
     out = dict(total)
     for bucket in spent:
