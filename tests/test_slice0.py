@@ -356,6 +356,13 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(key, "sekretsekret")
         self.assertEqual(body["systemInstruction"]["parts"][0]["text"], "SYSTEM")
 
+    def test_a_private_turn_sends_no_system_instruction_at_all(self):
+        _FakeGemini.seen.clear()
+        list(self.brain("ok-model").send([Message("user", "What is 2+2?")], ""))   # bot-settings slice: private mode
+        _, _, body = _FakeGemini.seen[0]
+        self.assertNotIn("systemInstruction", body)
+        self.assertEqual([c["parts"][0]["text"] for c in body["contents"]], ["What is 2+2?"])
+
     def test_busy_model_falls_back_to_another_free_model(self):
         done = list(self.brain("busy-model", ["ok-model"]).send([Message("user", "hi")], "S"))[-1]
         self.assertIn("still free tier", done.note)

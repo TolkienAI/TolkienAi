@@ -76,7 +76,7 @@ class _Handler(BaseHTTPRequestHandler):
             log.info("http", extra={"method": self.command, "path": parsed.path[:120], "status": response.status,
                                     "ms": int((time.monotonic() - started) * 1000)})
 
-    do_GET = do_POST = do_DELETE = do_PATCH = _serve
+    do_GET = do_POST = do_DELETE = do_PATCH = do_PUT = _serve
 
 
 def _watch_builds(cfg: dict, stop: threading.Event) -> None:

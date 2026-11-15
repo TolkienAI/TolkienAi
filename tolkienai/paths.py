@@ -120,3 +120,20 @@ def bots_file() -> Path:
 def tasks_file() -> Path:
     """Every crew task and where it stands, beside the token counter."""
     return state_dir() / "tasks.json"
+
+
+# --- Bot-settings slice: each bot's own files, custom commands, routines ---------
+
+def bot_data_dir() -> Path:
+    """One private folder per bot: its look, memory, skills, access and voice settings."""
+    return home_dir() / "bots"
+
+
+def commands_file() -> Path:
+    """The owner's /commands: a name, a line on what it does, and the prompt it stands for."""
+    return home_dir() / "commands.json"
+
+
+def routines_file() -> Path:
+    """Scheduled tasks: which bot, what to do, when."""
+    return home_dir() / "routines.json"

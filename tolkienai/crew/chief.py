@@ -19,6 +19,13 @@ result (or exactly why it failed), and what it cost. The report is kept on the
 task, written into the conversation that asked, and handed to whichever door
 is listening. Writing it calls no brain: the bot's words are passed on as they
 are, never paraphrased.
+
+Settings (bot-settings slice) — each bot's own files (settings.py): its soul,
+MEMORY.md, topic notes and skills reach its turns through `Agent.standing`;
+each answered turn adds a line to its daily log through `Agent.after_turn`;
+its Access settings are checked when work is handed to it; its "ask me first"
+tools go with its turn to the gate; and its routines (routines.py) are handed
+out by the crew loop like any other task.
 """
 
 from __future__ import annotations
@@ -39,6 +46,8 @@ from ..storage import StorageError
 from ..usage import bot_buckets, zero_bucket
 from . import tasks as T
 from .bots import CHIEF_ID, BotStore, parse_tools, tools_words
+from .routines import RoutineError, RoutineStore
+from .settings import BotFiles, SettingsError, default_settings
 from .tasks import TaskError, TaskStore
 
 log = logs.get("crew")
@@ -131,14 +140,73 @@ class CrewDoor:
 
 
 class Crew:
-    def __init__(self, agent, bots: BotStore | None = None, tasks: TaskStore | None = None):
+    def __init__(self, agent, bots: BotStore | None = None, tasks: TaskStore | None = None,
+                 files: BotFiles | None = None, routines: RoutineStore | None = None):
         self.agent = agent
         self.cfg = agent.cfg.get("crew") or {}
         self.bots = bots or BotStore(brains=list(agent.brains))
         self.tasks = tasks or TaskStore()
+        # Beside bots.json: ~/.tolkienai/bots/<id>/ and ~/.tolkienai/routines.json in the service.
+        self.files = files or BotFiles(self.bots.path.parent / "bots")
+        self.routines = routines or RoutineStore(self.bots.path.parent / "routines.json", clock=self.tasks.now)
         self.audit = agent.tools.audit
         self.listeners: list[Callable[[str, dict, str], None]] = []   # (event, task, text)
         self._wake = threading.Event()
+        # The crew owns each bot's files, so it is what tells every turn — any door's — about them.
+        agent.standing = self.standing
+        agent.after_turn = self.after_turn
+
+    # ------------------------------------------------------- a bot's own files
+    def standing(self, bot_id: str | None, text: str, narrowed: bool) -> tuple[str, dict]:
+        """(soul, notes and skills) for one turn. A bot's soul is already in its own prompt (its
+        personality); the chief's is added here, to every door's turns."""
+        ident = bot_id or CHIEF_ID
+        soul = "" if narrowed else (self.bots.find(CHIEF_ID) or {}).get("personality", "")
+        try:
+            context = self.files.prompt_context(ident, text)
+        except (SettingsError, StorageError, OSError) as exc:     # notes that cannot be read never cost the soul
+            log.warning("notes_unreadable", extra={"bot": ident, "error": str(exc)[:300]})
+            context = {}
+        return soul, context
+
+    def after_turn(self, bot_id: str | None, record: dict) -> None:
+        """One line in the bot's daily log for each answered turn: what was asked, how it ended, what it cost."""
+        if record.get("private"):
+            what = f"private Q&A ({record.get('door')}) — not kept"
+        else:
+            words = " ".join(str(record.get("text") or "").split())
+            asked = f"“{words[:120]}{'…' if len(words) > 120 else ''}”"
+            what = (f"task {record['task_id']} — {asked}" if record.get("task_id")
+                    else f"chat ({record.get('door')}) — {asked}")
+        line = f"{what} → {record.get('status')} · {record.get('brain')} · {int(record.get('total_tokens') or 0):,} tok"
+        tools = record.get("tools") or []
+        if tools:
+            line += " · tools: " + ", ".join(tools[:6])
+        self.files.append_log(bot_id or CHIEF_ID, line)
+
+    def _accepts(self, bot: dict, door: str, by: str) -> bool:
+        try:
+            self.check_access(bot, door, by)
+            return True
+        except CrewError:
+            return False
+
+    def check_access(self, bot: dict, door: str, by: str) -> None:
+        """A bot's Access settings: which doors may hand it work, and which paired devices."""
+        if bot["is_chief"]:
+            return
+        try:
+            access = self.files.settings(bot["id"])["access"]
+        except (SettingsError, StorageError) as exc:
+            raise CrewError(f"{bot['name']}'s settings could not be read, so nothing was queued: {exc}",
+                            "conflict") from None
+        if door in access["doors"] and not access["doors"][door]:
+            raise CrewError(f"{bot['name']} does not take work through the {door} door (its Access settings). "
+                            "Nothing was queued.", "forbidden")
+        devices = access["devices"]
+        if devices is not None and by.startswith("node:") and by[5:] not in devices:
+            raise CrewError(f"This device is not one of the devices allowed to give {bot['name']} work "
+                            "(its Access settings). Nothing was queued.", "forbidden")
 
     @property
     def enabled(self) -> bool:
@@ -183,6 +251,15 @@ class Crew:
                             "finish, or cancel / reassign the queued ones first (tolkienai task list).", "conflict")
         self.audit.write("bot_removed", bot=bot["id"], name=bot["name"], decided_by=by)
         removed = self.bots.remove(ref)
+        # Its own files are set aside and its routines dropped, so a new bot with the same name starts clean.
+        try:
+            aside = self.files.retire(removed["id"])
+            dropped = self.routines.forget_bot(removed["id"])
+            if aside or dropped:
+                self.audit.write("bot_files_retired", bot=removed["id"], moved_to=aside, routines_dropped=dropped,
+                                 decided_by=by)
+        except (OSError, SettingsError, StorageError, AuditError) as exc:
+            log.error("bot_files_not_retired", extra={"bot": removed["id"], "error": str(exc)[:300]})
         log.info("bot_removed", extra={"bot": removed["id"], "by": by})
         return removed
 
@@ -196,10 +273,11 @@ class Crew:
         return self.agent.brains[name]
 
     # --------------------------------------------------------------- routing
-    def pick(self, text: str) -> tuple[dict, str]:
+    def pick(self, text: str, door: str = "", by: str = "") -> tuple[dict, str]:
         """Role match: the bot whose role shares the most words with the task.
-        Returns (bot, the chief's words on why). No fit -> the chief itself."""
-        roster = self.bots.list()
+        Returns (bot, the chief's words on why). No fit -> the chief itself.
+        A bot whose Access settings would refuse this door or device is not picked."""
+        roster = [b for b in self.bots.list() if b["is_chief"] or self._accepts(b, door, by)]
         wanted = _words(text)
         load = {b["id"]: 0 for b in roster}
         for task in self.tasks.list(statuses=T.OPEN):
@@ -265,11 +343,12 @@ class Crew:
         if not self.enabled:
             raise CrewError("The crew is switched off in the settings (crew.enabled).", "conflict")
         if bot is None:
-            record, why = self.pick(text)
+            record, why = self.pick(text, door, by)
             how = "role-match"
         else:
             record = bot if isinstance(bot, dict) else self.bots.get(bot)
             how, why = how or "explicit", why or "you named it"
+        self.check_access(record, door, by)
         brain = self.brain_for(record)
         if brain.kind == "abliterated" and not confirm_warning:
             warning = self.agent.cfg["abliterated_warning"]["full_text"]
@@ -372,8 +451,11 @@ class Crew:
             self.audit.write("task_started", task_id=task_id, bot=bot["id"], title=task["title"],
                              brain=brain.name, session=task["thread"])
             self._emit("started", task, f"{bot['name']} started on the {brain.name} brain")
+            ask_first = frozenset() if bot["is_chief"] else \
+                frozenset(self.files.settings(bot["id"])["permissions"]["ask_first"]) & frozenset(bot["tools"])
             context = BotContext(id=bot["id"], name=bot["name"], role=bot["role"], personality=bot["personality"],
-                                 tools=frozenset(bot["tools"]), task_id=task_id, is_chief=bot["is_chief"])
+                                 tools=frozenset(bot["tools"]), task_id=task_id, is_chief=bot["is_chief"],
+                                 ask_first=ask_first)
             result = self.agent.turn(
                 session_id=task["thread"], text=task["text"], brain=brain.name, door=CrewDoor(self, task),
                 door_name=DOOR, turn_id=f"task-{task_id}", bot=context,
@@ -386,7 +468,7 @@ class Crew:
                       "est_cost_usd": result.counter["turn"]["est_cost_usd"],
                       "note": "; ".join(n for n in (result.note, "" if result.status == "complete" else
                                                     "the answer is incomplete") if n)}
-        except (CrewError, BrainBlocked, BrainError, SessionError, StorageError, AuditError) as exc:
+        except (CrewError, BrainBlocked, BrainError, SessionError, StorageError, AuditError, SettingsError) as exc:
             fields = {"error": str(exc)[:600] or exc.__class__.__name__}
             action = getattr(exc, "owner_action", "")
             if action:
@@ -497,6 +579,7 @@ class Crew:
         """One pass of the service's crew loop: close tasks whose worker died,
         deliver reports that are owed, and start each free bot's next task.
         Returns how many tasks it started."""
+        self.fire_routines()
         self.tasks.sweep()
         for task in self.tasks.unreported():
             if self.tasks.now() - float(task.get("updated_epoch") or 0) >= 5:   # its own worker reports first
@@ -510,6 +593,32 @@ class Crew:
             threading.Thread(target=self.work, args=(task,), daemon=True, name=f"crew-{task['bot']}").start()
             started += 1
         return started
+
+    def fire_routines(self) -> int:
+        """Hand each due routine's task to its bot, exactly as the owner would. Returns how many were handed out."""
+        try:
+            due = self.routines.claim_due()
+        except (RoutineError, StorageError) as exc:
+            log.error("routines_unreadable", extra={"error": str(exc)[:300]})
+            return 0
+        handed = 0
+        for routine in due:
+            try:
+                bot = self.bots.get(routine["bot"])
+                task, _ = self.assign(routine["text"], bot=bot, by=f"routine:{routine['id']}", door="routine",
+                                      origin_session=routine.get("session_id") or None,
+                                      how="routine", why=f"routine {routine['id']} ({routine['title']})")
+                self.routines.ran(routine["id"], task_id=task["id"])
+                handed += 1
+            except WarningNeeded:
+                self.routines.ran(routine["id"], error="Its bot runs on an abliterated brain, which needs your "
+                                                       "confirmation every time; a routine cannot give it. Nothing ran.")
+            except (CrewError, TaskError, StorageError, AuditError, SessionError) as exc:
+                self.routines.ran(routine["id"], error=f"Not handed out: {exc}")
+            except Exception as exc:        # a bad routine never stops the loop
+                log.error("routine_failed", extra={"routine": routine["id"], "error": str(exc)[:300]})
+                self.routines.ran(routine["id"], error=f"Not handed out: {exc.__class__.__name__}")
+        return handed
 
     def serve(self, stop: threading.Event) -> None:
         """The service's crew loop. A failure in one pass never ends the loop."""
@@ -545,6 +654,7 @@ class Crew:
             brain = bot.get("brain") or self.agent.default_brain
             cards.append({
                 "id": bot["id"], "name": bot["name"], "role": bot["role"], "avatar": bot["avatar"],
+                "look": self.look(bot["id"]),
                 "group": bot.get("group", ""), "is_chief": bot["is_chief"], "status": status,
                 "brain": bot.get("brain"), "brain_effective": brain,
                 "brain_kind": getattr(self.agent.brains.get(brain), "kind", None),
@@ -557,6 +667,15 @@ class Crew:
                           "all_time": ever.get(bot["id"], zero_bucket())},
             })
         return cards
+
+    def look(self, bot_id: str) -> dict:
+        """How the apps draw this bot (bot-settings slice): the mascot look, and whether a picture is uploaded."""
+        try:
+            settings = self.files.settings(bot_id)
+        except (SettingsError, StorageError):
+            settings = default_settings()
+        image = settings["image"]
+        return dict(settings["look"], image=bool(image), image_updated_at=(image or {}).get("updated_at"))
 
     def card(self, ref: str) -> dict:
         bot = self.bots.get(ref)

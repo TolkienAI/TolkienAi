@@ -121,14 +121,24 @@ class ChatGPTCodexBrain(Brain):
                   messages[-1].text]
         return "\n".join(lines)
 
+    @staticmethod
+    def split_system(system: str) -> tuple[str, str]:
+        """(the rules, the owner's notes). The rules go on the command line as they always did; the notes —
+        soul, MEMORY.md, topics, skills — go in with the conversation on stdin, so they never show in a
+        process list and never hit the command line's length limit."""
+        from ..prompts import STANDING_MARKER
+        rules, marker, notes = system.partition(STANDING_MARKER)
+        return rules.rstrip(), (marker + notes).strip()
+
     def command(self, binary: str, system: str, scratch: Path) -> list[str]:
+        system, _ = self.split_system(system)
         cmd = [binary, "exec", "--json", "--color", "never", "--ephemeral", "--skip-git-repo-check",
                "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--cd", str(scratch),
                *self._base_overrides(),
                "-c", "project_doc_max_bytes=0",
                "-c", "developer_instructions=" + json.dumps(
-                   system + "\n\nYou are answering in a chat. Do not use tools, run commands or read "
-                            "files; answer directly in plain text.", ensure_ascii=False)]
+                   (system + "\n\n" if system else "") + "You are answering in a chat. Do not use tools, run "
+                   "commands or read files; answer directly in plain text.", ensure_ascii=False)]
         for feature in DISABLED_FEATURES:
             cmd += ["--disable", feature]
         if self.cfg.get("model"):
@@ -164,7 +174,8 @@ class ChatGPTCodexBrain(Brain):
         last_error = ""
         tool_items: list[str] = []
         try:
-            proc.stdin.write(self.render_prompt(messages))
+            _, notes = self.split_system(system)
+            proc.stdin.write((notes + "\n\n" if notes else "") + self.render_prompt(messages))
             proc.stdin.close()
             for line in proc.stdout:
                 line = line.strip()

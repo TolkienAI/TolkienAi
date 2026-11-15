@@ -204,13 +204,13 @@ STRICT allowlist, the approval queue, the sandbox and the audit log are the chie
   A thread is `{id, title, created_at, updated_at, task_count, status, last_task_id, preview}`; its
   messages are read with the existing `GET /api/v1/chat/history?session_id=<thread id>`.
 - `POST /api/v1/bots` (`approvals`) — create a bot. Body: `name` (required, ≤ 32), `role` (≤ 120),
-  `avatar` `{color: "#rrggbb", glyph}`, `personality` (≤ 2,000 — the owner's own words, added to the bot's
-  prompt), `brain` (a configured brain's name, or `null`), `tools` (a list of tool names; default `[]`),
+  `avatar` `{color: "#rrggbb", glyph}`, `personality` (≤ 20,000 since section 10 — the bot's soul, in the owner's
+  own words, added to the bot's prompt), `brain` (a configured brain's name, or `null`), `tools` (a list of tool names; default `[]`),
   `group` (≤ 40). → `{"ok": true, "bot": card + "personality"}`. A name already in use → `409 conflict`.
 - `PATCH /api/v1/bots/{id}` (`approvals`) — change any of the same fields; send only what changes
   (`avatar` may carry just `color` or just `glyph`). → `{"ok": true, "changed": ["role", …], "bot": …}`.
-  The chief accepts `avatar` and `group` only (`400` otherwise): its brain is the default brain and its
-  tools are the ones every bot's are cut from.
+  The chief accepts `avatar`, `group` and (since section 10) `personality` — its soul — only (`400`
+  otherwise): its brain is the default brain and its tools are the ones every bot's are cut from.
 - `POST /api/v1/bots/{id}/tasks` (`chat`) — give that bot a task. Body:
 
   ```json
@@ -306,3 +306,198 @@ are not breaking; clients ignore fields they do not know.
 9. `GET /api/status` without a token is answered on the server itself only.
 10. Section 7 (the crew) is new in 0.5.0: `/api/v1/bots…`, `/api/v1/review`, `PATCH` as a method, the
     chief's hand-over reply in chat, `crew_report` messages in history, `crew` in status, `bots` in usage.
+
+## 10. A bot's settings and files, /commands, the library, routines — branch `api-bot-settings` **(all added)**
+
+Live at the service's next restart. Code: `tolkienai/crew/settings.py` (each bot's files),
+`tolkienai/crew/routines.py`, `tolkienai/custom_commands.py`, the routes in `tolkienai/web/app.py`.
+Tests: `tests/test_bot_settings.py`. Errors keep the usual shape `{"ok": false, "error": "…", "code": "…"}`
+(`bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict` 409). Reads need the
+`chat` capability; every change needs `approvals` and is written to the audit log.
+
+Each bot's own files live in `~/.tolkienai/bots/<id>/` (folders 700, files 600). Nothing is read or written
+outside that folder: names are checked, paths are resolved and checked again, symlinks are refused.
+
+### 10.1 `GET /api/v1/bots/{id}` — now also carries the settings
+
+The reply keeps `bot`, `tasks`, `threads` exactly as in section 7 and adds six sections:
+
+```json
+{
+  "identity": {
+    "name": "Wren", "blurb": "drafts blog posts",
+    "avatar": {"color": "#d98c5f", "glyph": "W", "style": "mascot", "shape": "circle", "body": "drop",
+               "expression": "wink", "features": "light",
+               "image": null},
+    "options": {"styles": ["glyph","mascot","image"], "shapes": ["mascot","circle","rounded","square"],
+                "bodies": ["pebble","orb","tile","drop","bell","hex","kite","star","cloud","leaf"],
+                "expressions": ["calm","happy","grin","wink","curious","focused","sleepy","surprised","proud","shy"],
+                "features": ["light","dark"], "colors": ["#6fb39f", "…"],
+                "image_types": ["image/png","image/jpeg","image/gif","image/webp"], "image_max_bytes": 196608},
+    "generate": {"available": false, "provider": null, "why": "No image provider is configured on the service…"},
+    "editable": ["name", "blurb", "avatar"]
+  },
+  "soul": {"text": "Dry wit.\nShort sentences.", "max_chars": 20000, "where": "added to this bot's prompt on every task"},
+  "model": {"brain": null, "effective": "gemini", "kind": "standard", "editable": true, "note": "",
+            "choices": [{"name": "gemini", "label": "Gemini (free API tier)", "kind": "standard",
+                         "model": "gemini-flash-latest", "state": "ready", "configured": true, "available": true,
+                         "missing": ""},
+                        {"name": "radium", "label": "Radium", "kind": "standard", "model": "", "state": "not_configured",
+                         "configured": false, "available": false, "missing": "There is no Radium brain in this service yet…"}]},
+  "permissions": {"tools": ["read_file", "write_file"], "ask_first": ["write_file"], "editable": true,
+                  "available": [{"name": "read_file", "family": "files", "description": "…",
+                                 "policy": "runs without asking — inside the workspace folder only"}],
+                  "policy": {"command_policy": "STRICT", "command_execution_enabled": true, "allowlisted_forms": 14}},
+  "access": {"doors": {"app": true, "web": true}, "devices": null, "editable": true,
+             "service_doors": {"app": true, "web": true, "telegram": true, "…": false},
+             "telegram": {"available": false, "why": "The Telegram door talks to the chief only; …"}},
+  "voice": {"read_aloud": false, "voice": "", "alerts": {"approval_needed": true, "task_done": true, "task_failed": true},
+            "playback": {"available": false, "why": "Read-aloud is not built yet: …"}}
+}
+```
+
+- `identity.blurb` is the bot's `role` from section 7 — the one line shown in rosters and used by the chief to
+  pick a bot. `identity.avatar.color` / `glyph` are the card's avatar; the rest is the mascot look. `style`
+  is what the apps draw: `glyph` (the letter tile — every bot's look until changed), `mascot` (body,
+  expression, features, inside `shape`), or `image` (the uploaded picture; only when `image` is not null).
+  `image`, when present, is `{"type", "bytes", "updated_at", "url": "/api/v1/bots/<id>/avatar"}`.
+- `generate` is a hook only: no image provider is built in. The apps show it disabled with `why`.
+- `soul.text` is the bot's `personality` (section 7), now up to 20,000 characters. The chief has one too: it
+  is added to every turn the chief takes, through every door (`soul.where` says which).
+- `model.choices` is every configured brain plus ChatGPT, Gemini and Radium when they are not configured.
+  `available: false` comes with `missing`: what the owner has to do. Readiness is cached for 60 s.
+- `permissions.ask_first`: tools that put every use in front of the owner as an approval (on top of the
+  command policy; an action the policy already asks about is asked once).
+- `access.doors`: which doors may hand this bot work — `app` (phone and desktop apps), `web` (the browser).
+  `devices`: `null` = every paired device, or a list of device ids. A task from a door or device that is not
+  allowed gets `403 forbidden`, and nothing is queued. The terminal always can. When the chief picks the bot
+  (`delegate`), a bot that would refuse is not picked.
+- The chief: `identity.editable` is `["avatar"]`; `model`, `permissions` and `access` are read-only.
+- Removing a bot (terminal only) sets its folder aside as `~/.tolkienai/bots/.removed-<id>-<time>` and drops its
+  routines, so a new bot with the same name starts clean.
+- On the ChatGPT brain the owner's block (soul, MEMORY.md, topics, skills) goes in with the conversation on
+  stdin, never on the Codex command line; the rules stay where they were.
+
+Every bot card (`GET /api/v1/bots`, and `bot` in the detail) also carries `"look": {"style", "shape", "body",
+"expression", "features", "image": true|false, "image_updated_at"}`, so a list can draw each bot without
+asking for its detail.
+
+### 10.2 `PUT /api/v1/bots/{id}` (`approvals`)
+
+Send any of the sections; inside each, only what changes:
+
+```json
+{"identity": {"name": "Wren", "blurb": "…", "avatar": {"color": "#d98c5f", "glyph": "W", "style": "mascot",
+              "shape": "circle", "body": "drop", "expression": "wink", "features": "dark"}},
+ "soul": {"text": "…"},
+ "model": {"brain": "gemini"},
+ "permissions": {"tools": ["read_file"], "ask_first": ["read_file"]},
+ "access": {"doors": {"web": false}, "devices": ["n-1a2b3c4d"]},
+ "voice": {"read_aloud": true, "voice": "Microsoft Zira Desktop", "alerts": {"task_done": false}}}
+```
+
+→ the same reply as `GET`, plus `"changed": ["avatar", "blurb", "soul", …]`. `model.brain: null` = the chief's
+default. Turning a tool off drops it from `ask_first`. The chief accepts `soul`, `identity.avatar` and `voice`
+only. `PATCH` (section 7) still works as before.
+
+### 10.3 The uploaded picture
+
+- `PUT /api/v1/bots/{id}/avatar` (`approvals`) `{"image": "<base64>"}` — PNG, JPEG, GIF or WebP (read from the
+  bytes), at most 196,608 bytes (the request limit is 256 KB: shrink first). Sets `style` to `image`. → the bot
+  detail.
+- `GET /api/v1/bots/{id}/avatar` (`chat`) → the picture's bytes with its `Content-Type`; `404` if none.
+- `DELETE /api/v1/bots/{id}/avatar` (`approvals`) → the bot detail (`style` falls back to `mascot`).
+
+### 10.4 Memory
+
+- `GET /api/v1/bots/{id}/memory` → `{"ok", "file": "MEMORY.md", "text", "chars", "max_chars": 20000,
+  "updated_at", "where"}`. MEMORY.md is added to every turn the bot takes.
+- `PUT /api/v1/bots/{id}/memory` `{"text": "…"}` (the whole file) → the same plus `"change"` (or `null` if
+  nothing changed).
+- `GET /api/v1/bots/{id}/memory/topics` → `{"ok", "topics": [{"name", "file", "bytes", "updated_at"}]}`.
+- `POST /api/v1/bots/{id}/memory/topics` `{"name": "My Clients", "text": ""}` — a new topic; the name is
+  stored as `my-clients` (lower-case letters, digits, `.` `-` `_`); `409` if it exists.
+- `GET | PUT | DELETE /api/v1/bots/{id}/memory/topics/{name}` — `PUT {"text"}` saves (and creates).
+  `GET` → `{"ok", "topic": {"name", "file", "text", "chars", "max_chars": 50000, "updated_at"}}`; writes
+  return `"change"`. A topic's text is added to a turn when the message is about it (its name, or a word of
+  five letters or more from its name); otherwise only its name is listed to the bot.
+- `GET /api/v1/bots/{id}/memory/logs` → `{"ok", "logs": [{"date": "2026-11-14", "bytes", "updated_at",
+  "lines", "text", "truncated"}], "how"}`, newest first (60 days). The service writes one line for each turn
+  the bot answers (what was asked, how it ended, brain, tokens; a private turn says only that it happened).
+  A log is never added to a conversation.
+- `GET /api/v1/bots/{id}/memory/changes` → `{"ok", "changes": [change, …]}`, newest first (the last 300).
+  A change: `{"id": "c-1a2b3c4d", "at", "file": "MEMORY.md" | "topics/<name>.md", "action": "created" |
+  "edited" | "deleted" | "undone", "by": "node:<id>", "by_name", "added", "removed", "diff", "summary",
+  "undo_of", "undone_by"}`.
+- `POST /api/v1/bots/{id}/memory/changes/{change}/undo` (`approvals`) — puts that file back exactly as it was
+  before that change (deleting it if the change created it). The undo is itself a change (and can be undone).
+  → `{"ok", "change", "changes"}`. `409` if the file is already that way. If the file was changed again after
+  that change, undoing it would also lose the later changes: that is a `409` too (its message says "has changed
+  since"), unless the body is `{"force": true}` — send it only after the owner agreed.
+
+### 10.5 Skills
+
+- `GET /api/v1/bots/{id}/skills` → `{"ok", "skills": [{"name", "description", "source", "enabled",
+  "added_at", "updated_at", "bytes"}], "how"}`.
+- `GET /api/v1/bots/{id}/skills/{name}` → `{"ok", "skill": {… , "text"}}` (the SKILL.md).
+- `PUT /api/v1/bots/{id}/skills/{name}` `{"enabled": false}` · `DELETE /api/v1/bots/{id}/skills/{name}`.
+- `POST /api/v1/bots/{id}/skills/import` `{"repo": "owner/repo"}` (also `owner/repo/path` or a
+  `https://github.com/…` address, `…/tree/<branch>/<path>` too). The service reads SKILL.md files from the
+  public repository — at the path, or one folder down, also inside a `skills/` folder; at most 20 — and
+  nothing else: no script in the repository is ever run. → `{"ok", "repo", "imported": [skill], "updated":
+  [skill], "skills": [skill]}`. `404` if there is no such public repository or no SKILL.md in it.
+- An enabled skill's name and description are listed to the bot on every turn; its full text is added when
+  the message is about it (its name, a long word of its name, or two longer words of its description). The
+  service decides this before the brain is called.
+
+### 10.6 Usage and history
+
+- `GET /api/v1/bots/{id}/usage` → `{"ok", "bot", "since_reset": bucket, "all_time": bucket,
+  "since_reset_by_brain": {brain: bucket}, "all_time_by_brain": {…}, "since_reset_at", "recent": [{"at",
+  "session", "turn_id", "brain", "model", "input_tokens", "output_tokens", "total_tokens", "est_cost_usd",
+  "usage_known"}]}` — the bot's own bucket from the token counter (the chief's is everything no bot spent).
+- `GET /api/v1/bots/{id}/history?limit=50` → `{"ok", "bot", "conversations": [{"id", "door", "created_at",
+  "updated_at", "messages", "preview"}], "tasks": [task]}`. Conversations are the chief's chats (any door);
+  a bot has its tasks (and their threads in `GET /bots/{id}`).
+
+### 10.7 Custom /commands
+
+- `GET /api/v1/commands` → `{"ok", "commands": [{"name", "description", "prompt", "created_at",
+  "updated_at"}]}`.
+- `POST /api/v1/commands` `{"name": "tldr", "description": "one line", "prompt": "Summarise: {input}"}` —
+  creates, or replaces the one with that name. → `{"ok", "command", "created", "commands"}`. Names: one word,
+  `a-z 0-9 - _`, ≤ 32; TolkienAI's own words (`task`, `brain`, `usage`, `help`, …) are refused.
+- `DELETE /api/v1/commands/{name}`.
+- The apps expand them: `/tldr the post` sends the prompt with `{input}` → `the post` (or the words after
+  the prompt when it has no `{input}`), as an ordinary message.
+
+### 10.8 The library
+
+- `GET /api/v1/library` → `{"ok", "root": "workspace", "files": [{"path", "bytes", "updated_at"}], "folders",
+  "truncated", "how"}` — the workspace folder (the file tools' jail, shared by the chief and every bot with
+  the file tools), 500 files, 6 folders deep; links are not followed.
+- `GET /api/v1/library/file?path=notes/todo.md` → `{"ok", "path", "bytes", "readable", "truncated", "text",
+  "note"}` (`text` is null for a file that is not UTF-8 text).
+
+### 10.9 Routines
+
+- `GET /api/v1/routines[?bot=<id>]` → `{"ok", "routines": [routine], "engine": {"running", "how"}}`.
+- `POST /api/v1/routines` `{"bot": "wren", "text": "Summarise my inbox", "title": "", "schedule": {…},
+  "enabled": true, "session_id": "windows-n-1a2b3c4d"}`. A schedule is `{"kind": "daily", "at": "08:30"}`,
+  `{"kind": "weekly", "at": "08:30", "days": ["mon", "wed"]}` or `{"kind": "hourly", "hours": 3}`.
+  `session_id` (optional) is the conversation the chief's reports go into.
+- `GET | DELETE /api/v1/routines/{id}` · `PUT /api/v1/routines/{id}` `{"enabled": false}`.
+- A routine: `{"id": "r-1a2b3c4d", "bot", "title", "text", "schedule", "when": "every day at 08:30",
+  "enabled", "session_id", "created_at", "updated_at", "next_run_at", "last_run_at", "runs",
+  "last_task_id", "last_error", "history": [{"at", "task_id", "error"}]}`.
+- They run: the crew loop hands a due routine's task to its bot exactly as the owner would (`how: "routine"`,
+  `door: "routine"`), so approvals, the token counter and the audit log apply. Times are the service
+  machine's clock. A routine missed while the service was off runs once when it is back. A routine never
+  confirms an abliterated brain: that run records `last_error` and nothing is sent.
+
+### 10.10 Private (Q&A-only) chat
+
+`POST /api/v1/chat` accepts `"private": true`: the brain gets this one message and nothing else — no system
+prompt, no history, no soul, memory or skills, no tools — and no hand-over to a bot. The exchange is not
+written into the conversation, so it never becomes context later. The token counter still counts it, and
+the reply carries `"private": true`. It is per message: the app keeps the switch per device.
