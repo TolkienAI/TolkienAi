@@ -17,6 +17,10 @@ Who may call what:
     status      GET /api/status · /api/v1/usage · /api/v1/audit · /api/v1/nodes
                 GET /api/v1/builds · /api/v1/builds/<id>
     (any)       GET /api/v1/me · DELETE /api/v1/pair (unpair this device)
+  plugins and skills (Hermes parity) — tolkienai/web/plugin_routes.py, plus each switched-on
+  plugin's own routes (every one of them behind a paired device's capability):
+    chat        GET /api/v1/plugins · /api/v1/plugins/<id> · /api/v1/skills · /api/v1/skills/<name>
+    approvals   POST /api/v1/plugins/<id>/enable|disable · POST /api/v1/skills/<name>/install
   the crew (Crew slice):
     chat        GET /api/v1/bots · GET /api/v1/bots/<id> · POST /api/v1/bots/<id>/tasks
     approvals   POST /api/v1/bots · PATCH /api/v1/bots/<id> · GET /api/v1/review
@@ -196,7 +200,7 @@ class WebDoor:
 class WebApp:
     def __init__(self, agent, nodes: NodeStore | None = None, started_at: float | None = None,
                  allowed_hosts: list[str] | None = None, jobs=None, merge_runner: MergeRunner | None = None,
-                 crew: Crew | None = None):
+                 crew: Crew | None = None, plugins: list | None = None):
         self.agent = agent
         self.crew = crew or Crew(agent)              # bots, their tasks, the chief's routing
         self.nodes = nodes or NodeStore(audit=agent.tools.audit)
@@ -210,6 +214,10 @@ class WebApp:
         self.commands = CustomCommands(self.crew.bots.path.parent / "commands.json")
         self.skill_importer = SkillImporter()
         self._brains_seen: tuple[float, dict] = (0.0, {})   # brain readiness, cached: the ChatGPT check runs a program
+        # Plugins and skills (Hermes-parity): each feature is a plugin the owner switches on and off.
+        from .plugin_routes import PluginRouter
+        self.router = PluginRouter(self, builtins=plugins)
+        self.plugins = self.router.registry
 
     # -- entry point -------------------------------------------------------
     def handle(self, req: Request) -> Response:
@@ -352,6 +360,11 @@ class WebApp:
             self._node(req, "approvals")
             waiting = self._crew_call(self.crew.review)
             return _json(200, {"ok": True, "count": len(waiting), "review": waiting})
+        handled = self.router.dispatch(req, method, path)     # plugins, skills, and what each plugin adds
+        if handled is not None:
+            return handled
+        if path.startswith("/api/") and self.router.knows(path):
+            raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         if path.startswith("/api/") and any(path == known or _APPROVAL_PATH.match(path) or _BUILD_PATH.match(path)
                                             or _BOT_PATH.match(path) or _BOT_TASKS_PATH.match(path)
                                             or _BOT_PART_PATH.match(path) or _BOT_SKILL_PATH.match(path)

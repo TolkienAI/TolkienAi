@@ -501,3 +501,42 @@ only. `PATCH` (section 7) still works as before.
 prompt, no history, no soul, memory or skills, no tools — and no hand-over to a bot. The exchange is not
 written into the conversation, so it never becomes context later. The token counter still counts it, and
 the reply carries `"private": true`. It is per message: the app keeps the switch per device.
+
+## 11. Plugins and skills — branch `hermes-parity` **(all added)**
+
+Code: `tolkienai/plugins/` (registry, skill library, one module per built-in plugin),
+`tolkienai/web/plugin_routes.py`. Tests: `tests/test_plugins.py`. Every Hermes-parity feature is a
+plugin; its routes (sections 12 onward) answer only while it is switched on — while it is off they answer
+`409 conflict` naming the plugin and how to switch it on. A plugin can never add a route that skips the
+paired-device check.
+
+### 11.1 Plugins
+
+- `GET /api/v1/plugins` (`chat`) → `{"ok", "plugins": [plugin], "categories": [...], "problems": [...],
+  "counts": {"total", "enabled", "skills"}}`. `problems` lists local plugin folders that were not loaded
+  and why (never half-loaded).
+- `GET /api/v1/plugins/{id}` (`chat`) → `{"ok", "plugin": plugin + {"description", "routes", "commands",
+  "has_loop"}}`.
+- `POST /api/v1/plugins/{id}/enable` · `POST /api/v1/plugins/{id}/disable` (`approvals`) →
+  `{"ok", "plugin"}`. Audit-logged (`plugin_enabled` / `plugin_disabled`). Takes effect at once; no restart.
+- A plugin: `{"id", "name", "version", "category", "tier": "built-in"|"local", "author", "summary",
+  "enabled", "default_enabled", "state": "ready"|"not_configured"|"error", "detail", "needs_secrets": [names],
+  "secrets_present": [names]}`. `not_configured` means a key named in `needs_secrets` is not in
+  `~/.tolkienai/secrets.env`; `detail` says which. Key values never appear anywhere in the API.
+- Categories: `crew`, `automation`, `workspace`, `doors`, `media`, `tools`, `integration`, `skills`.
+- **Local plugins** are folders in `~/.tolkienai/plugins/<id>/` with a `plugin.json`
+  (`{"id", "name", "category", "version", "summary", "description", "author"}`) and optionally
+  `skills/<name>/SKILL.md`. Data only: a manifest naming code (`module`, `code`, `entry`, `main`, `script`,
+  `command`) is refused. There is no "install from Git" for code plugins — see the report.
+
+### 11.2 Skills (the library)
+
+- `GET /api/v1/skills[?bot=<id>]` (`chat`) → `{"ok", "skills": [skill], "count"}`. With `bot`, each skill
+  also carries `"installed": true|false` for that bot.
+- `GET /api/v1/skills/{name}` (`chat`) → `{"ok", "skill": skill + {"text"}}`.
+- `POST /api/v1/skills/{name}/install` (`approvals`) `{"bot": "wren"}` → `{"ok", "skill", "bot", "new"}` —
+  copies the skill into that bot's skills (section 10.5), `source: "library:<origin>"`. Audit-logged.
+- A skill: `{"name", "title", "description", "origin": "owner"|"plugin:<id>"|"library", "available",
+  "bytes", "installed_in": [bot ids], "shadows": [origins]?}`. `available` is false for a skill from a
+  switched-off plugin. Sources, highest first: `~/.tolkienai/skills/`, switched-on local plugins, the
+  repo's `skills/`. A skill is text only; it never adds a tool or a permission.
