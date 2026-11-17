@@ -8,5 +8,6 @@ def builtins() -> list:
     from .artifacts import Artifacts
     from .delegation import Delegation
     from .importers import Importers
+    from .projects import Projects
     from .scheduler import Scheduler
-    return [Importers, Delegation, Scheduler, Artifacts]
+    return [Importers, Delegation, Scheduler, Artifacts, Projects]

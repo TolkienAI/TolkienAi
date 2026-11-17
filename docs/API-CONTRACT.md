@@ -640,3 +640,23 @@ hook on the tool gate, `ToolGate.listeners`); tests: `tests/test_parity_artifact
   A version: `{"at", "bytes", "sha256", "session", "turn_id", "door", "brain", "bot"?, "task_id"?, "source"}`.
 - Recorded while the plugin is on: each successful `write_file` (source `write_file`); other plugins record
   what they make (source `music`, `browser`, …).
+
+## 16. Projects — plugin `projects` **(added)**
+
+Group conversations and work by project. Code: `tolkienai/plugins/projects.py`; tests:
+`tests/test_parity_projects.py`.
+
+- `GET /api/v1/projects[?archived=1]` (`chat`) → `{"ok", "projects": [project], "item_types"}`.
+  `GET /api/v1/projects?type=session&ref=web` → `{"ok", "project": project | null}` — which project holds it.
+- `POST /api/v1/projects` (`approvals`) `{"name", "description"?}` → `{"ok", "project"}` (`409` on a name taken).
+- `GET /api/v1/projects/{id}` (`chat`) → `{"ok", "project": project + {"items": [{"type", "ref", "added_at",
+  "by", "present", "title", …}]}}` — each item described (a conversation's title or first message, a task's
+  bot and status, an artifact's name and kind, a job's state); `present: false` if it is gone.
+- `PUT /api/v1/projects/{id}` (`approvals`) `{"name"?, "description"?, "archived"?}`.
+- `DELETE /api/v1/projects/{id}` (`approvals`) → removes the grouping only.
+- `POST /api/v1/projects/{id}/items` (`approvals`) `{"type": "session"|"thread"|"task"|"job"|"artifact",
+  "ref"}` → `{"ok", "project", "item", "moved_from": {"id", "name"} | null}`. The item must exist; an item is in
+  at most one project, so assigning moves it.
+- `POST /api/v1/projects/{id}/items/remove` (`approvals`) `{"type", "ref"}` → `{"ok", "project"}`.
+- A project: `{"id": "p-1a2b3c4d", "name", "description", "archived", "created_at", "updated_at",
+  "counts": {"session", "thread", "task", "job", "artifact"}, "items_total"}`. All changes are audit-logged.
