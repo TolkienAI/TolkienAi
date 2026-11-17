@@ -135,6 +135,15 @@ def _one_turn(agent: Agent, door: TerminalDoor, session: str, brain: str, text: 
     return True
 
 
+def _splash(agent: Agent | None = None) -> None:
+    """The startup banner, for a person at a terminal. It must never break a command."""
+    from . import splash
+    try:
+        splash.show(agent if agent is not None else _agent(), nodes=_nodes())
+    except Exception:
+        pass
+
+
 def cmd_test_chat(args) -> int:
     agent = _agent()
     brain = args.brain or agent.default_brain
@@ -142,6 +151,9 @@ def cmd_test_chat(args) -> int:
         print(f"Unknown brain {brain!r}. Available: {', '.join(agent.brains)}")
         return 2
     door = TerminalDoor()
+    from . import splash
+    if not args.message and splash.should_show(quiet=getattr(args, "quiet", False)):
+        _splash(agent)
     print(f"TolkienAI test chat · brain: {brain} · session: {args.session}")
     print(f"Token counter file: {agent.ledger.path}")
     if args.message:
@@ -151,7 +163,7 @@ def cmd_test_chat(args) -> int:
             ok = _one_turn(agent, door, args.session, brain, text, args.approval_timeout) and ok
         return 0 if ok else 1
 
-    print("Type a message. Commands: /brain <name> · /brains · /usage · /quit")
+    print(CHAT_HELP)
     while True:
         try:
             text = input("\nyou> ").strip()
@@ -162,7 +174,9 @@ def cmd_test_chat(args) -> int:
             continue
         if text in ("/quit", "/exit"):
             return 0
-        if text == "/brains":
+        if text == "/help":
+            print(CHAT_HELP)
+        elif text == "/brains":
             _print_brains(agent)
         elif text == "/usage":
             _print_usage(agent)
@@ -174,9 +188,12 @@ def cmd_test_chat(args) -> int:
             else:
                 print(f"Usage: /brain <{'|'.join(agent.brains)}>")
         elif text.startswith("/"):
-            print("Unknown command. Commands: /brain <name> · /brains · /usage · /quit")
+            print("Unknown command. " + CHAT_HELP)
         else:
             _one_turn(agent, door, args.session, brain, text, args.approval_timeout)
+
+
+CHAT_HELP = "Type a message. Commands: /help · /brain <name> · /brains · /usage · /quit"
 
 
 def _print_brains(agent: Agent) -> None:
@@ -472,12 +489,14 @@ def cmd_telegram(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--quiet", "-q", action="store_true", help="no startup banner")
+    sub = parser.add_subparsers(dest="command")
 
     p = sub.add_parser("test-chat", help="talk to a brain from this terminal")
     p.add_argument("--brain", "-b", help="gemini or chatgpt (default: the configured default brain)")
     p.add_argument("--session", "-s", default="test-chat", help="conversation name (default: test-chat)")
     p.add_argument("--message", "-m", action="append", help="send this message and exit (repeat for more turns)")
+    p.add_argument("--quiet", "-q", action="store_true", default=argparse.SUPPRESS, help="no startup banner")
     p.add_argument("--approval-timeout", type=float, metavar="SECONDS",
                    help="shorten the approval deadline for this chat (it can never exceed the 10-minute limit)")
     p.set_defaults(func=cmd_test_chat)
@@ -557,6 +576,12 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_telegram)
 
     args = parser.parse_args(argv)
+    if args.command is None:  # bare `tolkienai`: banner (people only), then the command help
+        from . import splash
+        if splash.should_show(quiet=args.quiet):
+            _splash()
+        parser.print_help()
+        return 0
     try:
         return args.func(args)
     except ConfigError as exc:
