@@ -115,6 +115,9 @@ class ToolGate:
         self._handlers = {"list_files": self._list_files, "read_file": self._read_file,
                           "write_file": self._write_file, "run_command": self._run_command,
                           "web_fetch": self._web_fetch}
+        # Told about every finished tool call (name, args, context, status, result) — e.g. the Artifacts
+        # plugin noting which turn wrote which file. A listener can never change or stop a result.
+        self.listeners: list = []
 
     def specs(self) -> list[ToolSpec]:
         return list(SPECS) if self.enabled else []
@@ -156,6 +159,11 @@ class ToolGate:
             log.error("audit_unavailable", extra={"tool": call.name, "error": str(exc)[:300]})
             status, content = "blocked", {"error": "The audit log could not be written; the result is withheld."}
         log.info("tool_call", extra={**base, "status": status, "seconds": round(time.monotonic() - started, 2)})
+        for listener in list(self.listeners):
+            try:
+                listener(call.name, args, ctx, status, content)
+            except Exception as exc:                  # a listener is a courtesy, never part of the result
+                log.warning("tool_listener_failed", extra={"tool": call.name, "error": str(exc)[:300]})
         return ToolResult(call.id, call.name, status, content, call.provider_id)
 
     def _checked(self, name: str, args: dict, ctx: ToolContext, base: dict, extra: dict) -> tuple[str, dict]:

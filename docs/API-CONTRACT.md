@@ -618,3 +618,25 @@ tests: `tests/test_parity_jobs.py`. Routines (10.9) are unchanged and separate.
   `@daily`, `@weekly`, `@monthly`, `@yearly`. Faster than every 5 minutes is refused. Service machine's local
   time. A job missed while the service was off runs once when it is back. A job never confirms an abliterated
   brain.
+
+## 15. Artifacts — plugin `artifacts` **(added)**
+
+Files the agent makes, with the turn that made them. Code: `tolkienai/plugins/artifacts.py` (+ a listener
+hook on the tool gate, `ToolGate.listeners`); tests: `tests/test_parity_artifacts.py`.
+
+- `GET /api/v1/artifacts[?kind=code|document|image|audio|data|other&session=<id>&bot=<id>]` (`chat`) →
+  `{"ok", "artifacts": [artifact], "count", "kinds"}` — newest first.
+- `GET /api/v1/artifacts/{id}` (`chat`) → `{"ok", "artifact": artifact + {"history": [version],
+  "on_disk": {"present", "bytes", "changed_since"} | {"present": false, "why"}}}`. `changed_since` is true when
+  the file was edited after the agent last wrote it.
+- `GET /api/v1/artifacts/{id}/content` (`chat`) → the file's bytes, `Content-Disposition: attachment`.
+  Images, audio and PDF go out with their own type; other text as `text/plain`; anything else as
+  `application/octet-stream` — nothing is ever served as a page. Read from the workspace jail only (no links,
+  no `..`); at most 25 MB.
+- `DELETE /api/v1/artifacts/{id}` (`approvals`) → `{"ok", "forgotten", "note"}` — removes the record only; the
+  file stays in the workspace (nothing here can delete files).
+- An artifact: `{"id": "f-1a2b3c4d", "name", "path", "kind", "bytes", "sha256", "created_at", "updated_at",
+  "versions", "created_by": {"session", "turn_id", "door", "brain", "bot", "task_id", "source"}, "last_by": {…}}`.
+  A version: `{"at", "bytes", "sha256", "session", "turn_id", "door", "brain", "bot"?, "task_id"?, "source"}`.
+- Recorded while the plugin is on: each successful `write_file` (source `write_file`); other plugins record
+  what they make (source `music`, `browser`, …).
