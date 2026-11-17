@@ -807,3 +807,9 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   `/fork` — a copy of this conversation (`forked_from`); `--here` switches to it in this door, otherwise it is
   handed to the owner's messaging door (Telegram if set up, else Discord) and you stay in the original. Notes
   older than an hour are dropped. Slack / Matrix doors do not exist.
+- Context group (item 16; all doors): `/compress [here [N] | focus <topic> | --preview | --dry-run]` ·
+  `/compact` — the messages before your last N turns (default 4) become one summary message (`kind:
+  "summary"`); `focus` keeps what matters for a topic. The summary is written in private mode (the brain sees only
+  the transcript; no system prompt, no tools; counted). `--preview` / `--dry-run` only say what would happen
+  (`data.messages_replaced`, `chars_replaced`). The replaced messages stay in the file under `compressions`; if the
+  conversation changed meanwhile, nothing is changed.

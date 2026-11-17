@@ -162,11 +162,22 @@ class SessionStore:
             return gone
         return self._change(session_id, cut)
 
-    def replace_messages(self, session_id: str, messages: list[dict], note: dict) -> None:
-        def put(d):
-            d["messages"] = messages
-            d.setdefault("compressions", []).append(note)
-        self._change(session_id, put)
+    def compress(self, session_id: str, *, upto: int, summary: str, expected: int, note: dict) -> int:
+        """Replace messages [0, upto) with one summary message (/compress). Refused if the conversation
+        changed since it was read (`expected` messages). The replaced messages stay in the file, under
+        "compressions". Returns how many messages there are now."""
+        def go(d):
+            if len(d["messages"]) != expected:
+                raise SessionError("The conversation changed while it was being compressed; nothing was changed. "
+                                   "Try again.")
+            old = d["messages"][:upto]
+            d["messages"] = [{"role": "user", "kind": "summary", "at": _now(),
+                              "text": "(A summary of the earlier part of this conversation, made with /compress.)\n\n"
+                                      + summary}] + d["messages"][upto:]
+            d.setdefault("compressions", []).append({**note, "at": _now(), "replaced": len(old), "messages": old[:400]})
+            d["compressions"] = d["compressions"][-10:]
+            return len(d["messages"])
+        return self._change(session_id, go)
 
     def fork(self, session_id: str, new_id: str, *, upto_index: int | None = None, title: str = "",
              door: str | None = None) -> dict:
