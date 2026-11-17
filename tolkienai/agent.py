@@ -164,7 +164,9 @@ class Agent:
         bucket = bot_id if narrowed else None   # the chief's bucket is what no bot spent
         if private:
             system = ""
-        elif self.standing is not None:
+        elif self.standing is not None and door_cfg.get("domain", "private") == "private":
+            # The owner's standing context (soul, memory, skills) joins private doors only: a public door
+            # (a guest on Discord) never carries the owner's data.
             try:
                 standing = self.standing(bot_id, text, narrowed)
             except Exception as exc:                 # notes that cannot be read never stop a turn

@@ -660,3 +660,27 @@ Group conversations and work by project. Code: `tolkienai/plugins/projects.py`; 
 - `POST /api/v1/projects/{id}/items/remove` (`approvals`) `{"type", "ref"}` → `{"ok", "project"}`.
 - A project: `{"id": "p-1a2b3c4d", "name", "description", "archived", "created_at", "updated_at",
   "counts": {"session", "thread", "task", "job", "artifact"}, "items_total"}`. All changes are audit-logged.
+
+## 17. The Discord door — plugin `discord-door` **(added)**
+
+Chat-only, to start. Code: `tolkienai/plugins/discord.py`; tests: `tests/test_parity_discord.py`.
+
+- `GET /api/v1/doors/discord` (`status`) → `{"ok", "door": {"state", "detail", "token_present", "owner_set",
+  "servers", "channels", "guests", "guest_turns_per_hour", "watching", "refused_channels", "how", "tools":
+  false}}`. Never the token.
+- Setup (owner, on the server): `DISCORD_BOT_TOKEN=…` in `~/.tolkienai/secrets.env`; in
+  `~/.tolkienai/config.json`: `"discord": {"owner_id": "<your user id>", "guild_ids": [...], "channel_ids":
+  [...], "guest_user_ids": [...], "guest_turns_per_hour": 30}`; switch the plugin on. Without the token the
+  plugin is `not_configured` and does nothing.
+- Transport: polling Discord's REST API (no gateway socket, no webhook, no open port). The first look at a
+  channel starts from "now": old messages are never answered.
+- Who is answered: DMs from the owner and listed guests; in a server, only allowlisted channels of allowlisted
+  servers, and only messages that mention the bot or reply to it. Everyone else: silence.
+- Shapes: the owner's DM is the private `discord` door (the owner's history and standing context; no tools,
+  so no approvals). Everyone else — and the owner inside a server channel, where everyone reads the answer —
+  is on the public `discord_guest` door: own history per person, never the owner's data, no tools, at most
+  `guest_turns_per_hour` (≤ 30, enforced by config validation) per person, with one notice when the limit is
+  reached. Replies are scrubbed of secret values, split at 2000 characters, and never ping anyone.
+- Core change that goes with it: `Agent.turn` adds the owner's standing context (soul, memory, skills) only on
+  private-domain doors.
+- Slack and Teams doors: not built (follow-ups).

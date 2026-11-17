@@ -7,7 +7,8 @@ from __future__ import annotations
 def builtins() -> list:
     from .artifacts import Artifacts
     from .delegation import Delegation
+    from .discord import DiscordPlugin
     from .importers import Importers
     from .projects import Projects
     from .scheduler import Scheduler
-    return [Importers, Delegation, Scheduler, Artifacts, Projects]
+    return [Importers, Delegation, Scheduler, Artifacts, Projects, DiscordPlugin]

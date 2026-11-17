@@ -48,6 +48,15 @@ def load_config(default_file: Path | None = None, user_file: Path | None = None)
     return cfg
 
 
+def _snowflake(value: object) -> bool:
+    """A Discord id: a positive number, as a number or as digits."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value > 0
+    return isinstance(value, str) and value.isdigit() and 0 < len(value) <= 20
+
+
 def validate(cfg: dict) -> None:
     """Fail closed: a config that loosens a safety rail does not load."""
     policy = cfg.get("policy") or {}
@@ -84,6 +93,26 @@ def validate(cfg: dict) -> None:
     owner = (cfg.get("telegram") or {}).get("owner_id")
     if owner is not None and (not isinstance(owner, int) or isinstance(owner, bool) or owner <= 0):
         raise ConfigError("telegram.owner_id must be empty or one Telegram user id (a positive number)")
+
+    # The Discord door (Hermes parity): one owner, allowlisted servers / channels / guests, chat-only,
+    # guests on a public door at no more than 30 turns an hour each.
+    discord = cfg.get("discord") or {}
+    if discord:
+        owner = discord.get("owner_id")
+        if owner is not None and not _snowflake(owner):
+            raise ConfigError("discord.owner_id must be empty or one Discord user id")
+        for key in ("guild_ids", "channel_ids", "guest_user_ids"):
+            ids = discord.get(key, [])
+            if not isinstance(ids, list) or not all(_snowflake(i) for i in ids):
+                raise ConfigError(f"discord.{key} must be a list of Discord ids")
+        per_hour = discord.get("guest_turns_per_hour", 30)
+        if not isinstance(per_hour, int) or isinstance(per_hour, bool) or not 0 <= per_hour <= 30:
+            raise ConfigError("discord.guest_turns_per_hour must be between 0 and 30")
+    doors = cfg.get("doors") or {}
+    if (doors.get("discord") or {}).get("tools") or (doors.get("discord_guest") or {}).get("tools"):
+        raise ConfigError("the Discord doors are chat-only: doors.discord and doors.discord_guest take no tools")
+    if "discord_guest" in doors and doors["discord_guest"].get("domain") != "public":
+        raise ConfigError("doors.discord_guest must be a public door (guests never see the owner's data)")
 
     crew = cfg.get("crew") or {}
     if crew:
