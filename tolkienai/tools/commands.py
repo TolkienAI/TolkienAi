@@ -119,6 +119,9 @@ class Allowlist:
         self.forms: list[Form] = []
         self.unusable: dict[str, str] = {}  # form id -> why it cannot run here
         self.recorded = 0
+        # Forms the owner switched off in Settings > Safety (Hermes parity): they no longer run without asking.
+        # Only ever a subset of the approved forms; nothing can be added this way.
+        self.switched_off: set[str] = set()
         self._load()
 
     def _load(self) -> None:
@@ -157,7 +160,7 @@ class Allowlist:
             return None
         tokens = [t for t in command.split(" ") if t]
         for form in self.forms:
-            if tokens == form.tokens:
+            if tokens == form.tokens and form.id not in self.switched_off:
                 return form
         return None
 

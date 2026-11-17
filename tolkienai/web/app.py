@@ -221,6 +221,11 @@ class WebApp:
         self.agent.delegation = self._delegation_plan   # Advanced Delegation, asked by the crew per task
         from .. import checkpoints                     # a workspace checkpoint before each turn's first write
         checkpoints.watch(self.agent.tools, lambda: self.crew.bots.path.parent)
+        try:                                           # the owner's tightened safety / web settings
+            from ..owner_settings import OwnerSettings, apply
+            apply(OwnerSettings(self.crew.bots.path.parent).all(), self.agent)
+        except Exception as exc:                       # an unreadable file leaves the config's rules in force
+            log.error("owner_settings_unreadable", extra={"error": str(exc)[:300]})
 
     def _delegation_plan(self, text: str, bot: dict) -> dict | None:
         plugin = self.plugins.builtin("advanced-delegation")

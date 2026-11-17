@@ -125,6 +125,8 @@ class ToolGate:
         # approved here like the built-in ones; offered only while `active()` says so; never grantable to
         # a crew bot (a bot's tool list only names the built-in tools).
         self._extra: dict[str, dict] = {}
+        # Tools the owner switched off in Settings (Hermes parity): not offered and not run. Only narrows.
+        self.switched_off: set[str] = set()
 
     def register(self, spec: ToolSpec, handler, *, allowed: set, required: set, action, active) -> None:
         """handler(gate, args, ctx, base, extra) -> (status, content); action(args) -> the exact action text."""
@@ -141,7 +143,8 @@ class ToolGate:
     def specs(self) -> list[ToolSpec]:
         if not self.enabled:
             return []
-        return list(SPECS) + [e["spec"] for n, e in self._extra.items() if self._extra_on(n)]
+        return [s for s in SPECS if s.name not in self.switched_off] + [
+            e["spec"] for n, e in self._extra.items() if self._extra_on(n) and n not in self.switched_off]
 
     # -- the single entry point -------------------------------------------
     def execute(self, call: ToolCall, ctx: ToolContext) -> ToolResult:
@@ -197,6 +200,10 @@ class ToolGate:
             return "refused", {"error": "Tools are switched off."}
         if not ctx.budget_left:
             return "refused", {"error": "The tool budget for this turn is used up. Answer now with what you have."}
+        if name in self.switched_off:
+            extra["decision"] = "refused"
+            return "refused", {"error": f"{name} is switched off in the owner's settings. Nothing ran. Do not try "
+                                        "another way; tell the owner what you would need it for."}
         added = self._extra_on(name) if name not in self._handlers else None
         if name not in self._handlers and added is None:
             return "refused", {"error": f"There is no tool called {name!r}."}

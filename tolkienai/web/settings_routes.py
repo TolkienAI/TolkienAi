@@ -112,3 +112,151 @@ SETTINGS_ROUTES = [
     route("POST", r"/api/v1/backup/upload", "approvals", _upload, "upload a backup file, in pieces"),
     route("POST", r"/api/v1/backup/import", "approvals", _import, "see, then restore, a backup"),
 ]
+
+
+# -- item 21: the settings the apps use ------------------------------------------------------------
+#   status     GET  /api/v1/settings                  every section, and what is the apps' own
+#   chat       GET  /api/v1/settings/notifications    · approvals  PUT  (mute, completion sound, alerts)
+#   status     GET  /api/v1/settings/safety           · approvals  PUT  (only ever tighter)
+#   status     GET  /api/v1/settings/workspace        (read-only: fixed in code)
+#   status     GET  /api/v1/settings/web              · approvals  PUT
+#   chat       GET  /api/v1/sessions                  · approvals  POST /api/v1/sessions/{id}/close
+
+CLIENT_HALF = ["appearance (theme, accent colour)", "keyboard shortcuts", "voice (wake word, speaking voice)",
+               "desktop alerts (how they look)", "playing the completion sound"]
+
+
+def _owner(app):
+    from ..owner_settings import OwnerSettings
+    return OwnerSettings(_home(app))
+
+
+def _save(app, req, node, section: str) -> dict:
+    from ..owner_settings import SettingsError
+    body = app._body(req)
+    try:
+        saved = _owner(app).save(section, body, agent=app.agent)
+    except SettingsError as exc:
+        raise PluginError(str(exc)) from None
+    app._record("settings_changed", node, section=section, keys=sorted(body))
+    return saved
+
+
+def _settings_all(app, req, node, match):
+    return {"settings": _owner(app).all(),
+            "sections": ["notifications", "safety", "workspace", "web", "sessions", "gateway", "backup"],
+            "client_half": CLIENT_HALF}
+
+
+def _notifications(app, req, node, match):
+    from ..owner_settings import ALERTS, SOUND_PRESETS
+    if req.method.upper() == "PUT":
+        return {"notifications": _save(app, req, node, "notifications")}
+    return {"notifications": _owner(app).all()["notifications"], "sound_presets": list(SOUND_PRESETS),
+            "alerts": list(ALERTS), "note": "The service stores the choice; each app plays the sound itself."}
+
+
+def _safety_view(app) -> dict:
+    from ..owner_settings import allowlist_rows
+    agent, gate = app.agent, app.agent.tools
+    policy = agent.cfg["policy"]
+    bots = {}
+    for bot in app.crew.bots.list():
+        if bot["is_chief"]:
+            continue
+        try:
+            asks = app.crew.files.settings(bot["id"])["permissions"]["ask_first"]
+        except Exception:
+            asks = []
+        bots[bot["id"]] = {"tools": bot["tools"], "ask_first": asks}
+    return {"policy": policy["command_policy"], "unknown_commands": "always ask you first",
+            "auto_approve": "never: every approval is your own tap; no answer in time is no",
+            "commands": {"enabled": gate.commands_enabled,
+                         "config_allows": bool(policy.get("command_execution_enabled"))},
+            "approval_timeout_s": int(gate.approval_timeout_s),
+            "approval_timeout_max_s": int(min(float(policy.get("command_approval_timeout_s", 600)), 600)),
+            "allowlist": {"version": gate.allowlist.version, "problem": gate.allowlist.problem,
+                          "forms": allowlist_rows(agent),
+                          "note": "Forms come only from docs/ALLOWLIST-APPROVED.md. Here they can be switched off "
+                                  "(they then ask first) and back on, never added."},
+            "bots": bots, "saved": _owner(app).all()["safety"]}
+
+
+def _safety(app, req, node, match):
+    if req.method.upper() == "PUT":
+        _save(app, req, node, "safety")
+    return {"safety": _safety_view(app)}
+
+
+def _workspace(app, req, node, match):
+    gate = app.agent.tools
+    files = (app.agent.cfg.get("tools") or {}).get("files") or {}
+    return {"workspace": {"root": str(gate.workspace.root), "fixed": True,
+                          "why": "The file jail's place is fixed in code on purpose: no setting can move or widen it.",
+                          "rules": ["the agent lists, reads and writes files only inside this folder",
+                                    "it cannot delete or move anything",
+                                    "links (symlinks) are never followed out of it",
+                                    f"reads up to {int(files.get('max_read_bytes', 262144)):,} bytes, writes up to "
+                                    f"{int(files.get('max_write_bytes', 1048576)):,} bytes per file",
+                                    "a checkpoint is taken before the first write of each turn (/rollback)"]}}
+
+
+def _web(app, req, node, match):
+    if req.method.upper() == "PUT":
+        _save(app, req, node, "web")
+    cfg = (app.agent.cfg.get("tools") or {}).get("web_fetch") or {}
+    return {"web": {"web_fetch": "web_fetch" not in app.agent.tools.switched_off, "owner_linked_only": True,
+                    "rule": "pages you linked in the conversation open without asking; any other address asks you",
+                    "methods": "GET only (the browser plugin's form submissions always ask you)",
+                    "private_addresses": "never (this machine, the home network, the tailnet)",
+                    "timeout_s": cfg.get("timeout_s"), "max_bytes": cfg.get("max_bytes"),
+                    "max_redirects": cfg.get("max_redirects"),
+                    "browser_plugin": app.plugins.enabled("browser")}}
+
+
+def _sessions_list(app, req, node, match):
+    items = app.agent.sessions.list(domain="private")
+    if req.query.get("include_closed") not in ("1", "true"):
+        items = [s for s in items if not s["closed"]]
+    if req.query.get("door"):
+        items = [s for s in items if s["door"] == req.query["door"]]
+    return {"sessions": [s for s in items if not s["id"].startswith("crew-")][:500]}
+
+
+def _session_close(app, req, node, match):
+    """End a conversation: closed (kept, never deleted), its waiting approvals abandoned, its queues emptied."""
+    from ..sessions import SessionError
+    from ..slash import SlashContext
+    from ..slash.prompt import PromptQueue
+    session_id = match.group(1)
+    try:
+        app.agent.sessions.get(session_id)
+    except SessionError as exc:
+        raise PluginError(str(exc), "not_found") from None
+    app.agent.sessions.set_flag(session_id, "closed", True)
+    queue = app.agent.tools.approvals
+    abandoned = 0
+    for pending in queue.list():
+        if pending.get("session") == session_id:
+            queue.abandon(pending["id"], "the owner closed the conversation")
+            abandoned += 1
+    app.agent.take_steer(session_id)
+    PromptQueue(SlashContext(agent=app.agent, session_id=session_id)).change(lambda items: items.clear())
+    app._record("session_closed", node, session=session_id, approvals_abandoned=abandoned)
+    return {"closed": session_id, "approvals_abandoned": abandoned,
+            "note": "Closed and kept: its history stays readable; it is no longer listed."}
+
+
+SETTINGS_ROUTES += [
+    route("GET", r"/api/v1/settings", "status", _settings_all, "every settings section"),
+    route("GET", r"/api/v1/settings/notifications", "chat", _notifications, "sounds and alerts"),
+    route("PUT", r"/api/v1/settings/notifications", "approvals", _notifications, "change sounds and alerts"),
+    route("GET", r"/api/v1/settings/safety", "status", _safety, "approval rules and the allowlist"),
+    route("PUT", r"/api/v1/settings/safety", "approvals", _safety, "tighten (never widen)"),
+    route("GET", r"/api/v1/settings/workspace", "status", _workspace, "the file jail (read-only)"),
+    route("GET", r"/api/v1/settings/web", "status", _web, "web access policy"),
+    route("PUT", r"/api/v1/settings/web", "approvals", _web, "switch web fetch off or on"),
+    route("GET", r"/api/v1/sessions", "chat", _sessions_list, "your conversations"),
+    route("POST", r"/api/v1/sessions/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})/close", "approvals", _session_close,
+          "close a conversation"),
+]

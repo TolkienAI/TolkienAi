@@ -858,3 +858,39 @@ Code: `tolkienai/web/settings_routes.py`, `tolkienai backup`; tests: `tests/test
   A file that is not a TolkienAI snapshot, or holds anything it must not, is refused. Restart the service
   afterwards.
 - Terminal: `tolkienai backup list | export FILE | import FILE [--yes]`.
+
+## 24. Settings the apps use, and sessions **(added)**
+
+Code: `tolkienai/owner_settings.py` (stored in `<home>/settings.json`), `tolkienai/web/settings_routes.py`;
+tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_changed`).
+
+- `GET /api/v1/settings` (`status`) → `{"ok", "settings": {"notifications", "safety", "web"}, "sections",
+  "client_half"}`. `client_half` names what the apps keep themselves: appearance and the accent colour,
+  keyboard shortcuts, voice, how desktop alerts look, playing the sound.
+- `GET /api/v1/settings/notifications` (`chat`) → `{"ok", "notifications": {"mute_interface_sounds",
+  "completion_sound", "alerts": {"approval_needed", "task_done", "task_failed", "turn_done", "job_done"}},
+  "sound_presets": ["none", "soft-chime", "three-note", "bell", "pop", "wood-block"], "alerts", "note"}`.
+  `PUT /api/v1/settings/notifications` (`approvals`) with any of those keys. The service stores the choice;
+  the apps play the sound.
+- `GET /api/v1/settings/safety` (`status`) → `{"ok", "safety": {"policy": "STRICT", "unknown_commands",
+  "auto_approve", "commands": {"enabled", "config_allows"}, "approval_timeout_s", "approval_timeout_max_s",
+  "allowlist": {"version", "problem", "forms": [{"id", "command", "purpose", "net", "usable", "on"}], "note"},
+  "bots": {"<id>": {"tools", "ask_first"}}, "saved"}}`.
+  `PUT /api/v1/settings/safety` (`approvals`) `{"commands_enabled"?, "approval_timeout_s"? (30 … the configured
+  deadline, or null), "forms_off"? ["L01", …]}` — **only ever tighter**: commands can be switched off (never on
+  past the configuration), the deadline only shortened, approved forms only switched off (a form that is off
+  asks first) and back on. Nothing can be added to the allowlist here (it changes only through
+  `docs/ALLOWLIST-APPROVED.md`), and nothing is ever approved automatically. Per-bot "ask first" rules are
+  shown here and edited in each bot's Permissions (section 10.2). In force at once and after a restart.
+- `GET /api/v1/settings/workspace` (`status`) → `{"ok", "workspace": {"root", "fixed": true, "why", "rules"}}`.
+  Read-only: the file jail's place and rules are fixed in code (`PUT` → 405).
+- `GET /api/v1/settings/web` (`status`) → `{"ok", "web": {"web_fetch", "owner_linked_only": true, "rule",
+  "methods", "private_addresses", "timeout_s", "max_bytes", "max_redirects", "browser_plugin"}}`.
+  `PUT /api/v1/settings/web` (`approvals`) `{"web_fetch": false|true}` — a switched-off tool is neither offered
+  nor run. The owner-linked rule is fixed on.
+- `GET /api/v1/sessions[?include_closed=1&door=<door>]` (`chat`) → `{"ok", "sessions": [{"id", "title", "door",
+  "domain", "created_at", "updated_at", "messages", "user_turns", "closed", "forked_from", "preview"}]}` — your
+  private conversations, newest first (crew threads are listed per bot instead).
+  `POST /api/v1/sessions/{id}/close` (`approvals`) → `{"ok", "closed", "approvals_abandoned", "note"}` — the
+  conversation is closed and kept (never deleted): its waiting approvals are abandoned, its /queue and /steer
+  emptied, and it is no longer listed.
