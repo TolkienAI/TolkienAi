@@ -204,7 +204,10 @@ class Agent:
         # the gate, which refuses it, writes it to the audit log and tells the bot to ask the owner.
         gated = not private and (bool(specs) or (narrowed and chosen.supports_tools and door_cfg.get("tools")
                                                  and door_cfg.get("domain") == "private"))
-        owner_texts = [m["text"] for m in session["messages"] if m.get("role") == "user" and m.get("text")]
+        # What the owner wrote — the source of "owner-linked" addresses. A /compress summary is stored on the
+        # user side but was written by the brain (from pages too), so it never counts as the owner's words.
+        owner_texts = [m["text"] for m in session["messages"]
+                       if m.get("role") == "user" and m.get("text") and m.get("kind") != "summary"]
         owner_texts.append(text)
         max_rounds = int((self.cfg.get("tools") or {}).get("max_rounds_per_turn", 6))
 

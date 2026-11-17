@@ -150,3 +150,30 @@ The service long-polls Telegram from the server. No webhook, no open port, nothi
     tests/                  python3 -m unittest discover -s tests
 
 No third-party Python packages: standard library only. See `docs/ATTRIBUTION.md`.
+
+## Hermes parity (branch `hermes-parity`)
+
+Plugins and skills, nine features as plugins, slash commands on every door, and the settings the apps
+use. Full API: `docs/API-CONTRACT.md` sections 11–24. What landed and what is left:
+`docs/HERMES-PARITY-REPORT.md`.
+
+    tolkienai/plugins/      the plugin registry, the skill library, and one module per plugin:
+                            importers, delegation, scheduler (+ tolkienai/cron.py), artifacts, projects,
+                            discord, music, browser, mcp
+    tolkienai/slash/        slash commands — one module per group (session, prompt, checkpoints, builder,
+                            background, handoff, context, learning, ui)
+    tolkienai/checkpoints.py  workspace checkpoints + state snapshots + restore_point() (Tech Support Mode)
+    tolkienai/gateway.py    connection modes: local, remote, SSH (`tolkienai connect`)
+    tolkienai/owner_settings.py  notifications, safety (only ever tighter), web
+    skills/                 the skill library shipped with TolkienAI
+
+| Command | What it does |
+|---|---|
+| `tolkienai test-chat` then `/commands` | Every slash command this door has (`/new`, `/history`, `/save md`, `/retry`, `/undo`, `/rewind`, `/queue`, `/steer`, `/btw`, `/rollback`, `/snapshot`, `/worktree`, `/bg`, `/agents`, `/handoff`, `/branch`, `/compress`, …). |
+| `tolkienai backup export FILE` / `import FILE [--yes]` | Backup & Transfer: settings and state as one file (never secrets, sign-ins, the audit log or approvals). |
+| `tolkienai connect local \| remote <address> \| ssh <user@host>` | Reach a backend; SSH is key-based only. |
+| `tolkienai mcp-stdio` | MCP over stdio for desktop MCP clients (token in `TOLKIENAI_MCP_TOKEN`). |
+
+Every plugin is off until switched on (`POST /api/v1/plugins/<id>/enable` from a device with the
+`approvals` capability). Keys go in `~/.tolkienai/secrets.env`: `DISCORD_BOT_TOKEN`, `ELEVENLABS_API_KEY`;
+without one, that plugin says "not configured" and does nothing.

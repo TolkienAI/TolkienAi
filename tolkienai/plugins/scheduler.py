@@ -183,6 +183,8 @@ class Scheduler(Plugin):
         crew = self.host.crew
         if bot is not None:
             bot = crew.bots.get(str(bot))["id"]
+        if kind == "act":                     # the bot's Access settings decide who may give it work, jobs too
+            crew.check_access(crew.bots.get(bot or "chief"), "job", by)
         brain = body.get("brain") or None
         if brain is not None:
             if kind == "act":
@@ -290,18 +292,34 @@ class Scheduler(Plugin):
                 status = queue.get(job["approval_id"])["status"]
             except ApprovalError:
                 status = "abandoned"
+            asked = job["approval_id"]
+
+            def settle(new_state: str):
+                """Only if the job still waits on THIS request: a prompt or schedule changed meanwhile has
+                asked again, and the old answer must not decide the new action."""
+                def change(d, j):
+                    if j["state"] != "awaiting_approval" or j.get("approval_id") != asked:
+                        return False
+                    j["state"] = new_state
+                    if new_state == "active":
+                        j["next_run_epoch"] = Cron(j["schedule"]).next_after(self.now())
+                    return True
+                try:
+                    return self.store.mutate(job["id"], change)
+                except PluginError:                  # deleted meanwhile
+                    return False
+
             if status == "approved":
                 try:
-                    queue.consume(job["approval_id"])
-                    queue.finish(job["approval_id"], "the scheduled job is now active")
+                    queue.consume(asked)
+                    queue.finish(asked, "the scheduled job is now active")
                 except ApprovalError:
                     continue
-                self.store.mutate(job["id"], lambda d, j: j.update(
-                    state="active", next_run_epoch=Cron(j["schedule"]).next_after(self.now())) or j)
-                self.host.audit.write("job_approved", job=job["id"], approval_id=job["approval_id"])
+                if settle("active"):
+                    self.host.audit.write("job_approved", job=job["id"], approval_id=asked)
             elif status in ("denied", "expired", "abandoned"):
-                self.store.mutate(job["id"], lambda d, j: j.update(state="refused") or j)
-                self.host.audit.write("job_refused", job=job["id"], approval_id=job["approval_id"], status=status)
+                if settle("refused"):
+                    self.host.audit.write("job_refused", job=job["id"], approval_id=asked, status=status)
 
     def tick(self) -> list[str]:
         """One pass: settle approvals, then start each due job. Returns the ids started."""
@@ -338,6 +356,7 @@ class Scheduler(Plugin):
             else:
                 crew = self.host.crew
                 bot = crew.bots.get(job["bot"] or "chief")
+                crew.check_access(bot, "job", job.get("created_by") or "")    # as the device that made the job
                 task, _ = crew.assign(job["prompt"], bot=bot, by=f"job:{job['id']}", door="job",
                                       origin_session=job["session_id"], how="job",
                                       why=f"scheduled job {job['id']} ({job['title']})")
@@ -434,11 +453,15 @@ def _run_now(app, req, node, match):
     plugin = _p(app)
     plugin.sync_approvals()
     job = plugin.store.get(match.group(1))
-    if job["state"] != "active":
-        raise PluginError("This job is waiting for your approval (or was refused); it cannot run yet.", "conflict")
-    if job.get("running"):
-        raise PluginError("This job is running now.", "conflict")
-    plugin.store.mutate(job["id"], lambda d, j: j.update(running=True, runs=int(j.get("runs") or 0) + 1,
-                                                          last_run_epoch=plugin.now()) or j)
+    def claim(d, j):                          # checked and claimed under the store's lock: never twice at once
+        if j["state"] != "active":
+            raise PluginError("This job is waiting for your approval (or was refused); it cannot run yet.",
+                              "conflict")
+        if j.get("running"):
+            raise PluginError("This job is running now.", "conflict")
+        j.update(running=True, runs=int(j.get("runs") or 0) + 1, last_run_epoch=plugin.now())
+        return j
+
+    plugin.store.mutate(job["id"], claim)
     plugin.host.audit.write("job_run_now", job=job["id"], decided_by=_by(node))
     return {"run": plugin.run(plugin.store.get(job["id"]))}

@@ -608,11 +608,11 @@ class TelegramBot:
         """A conversation handed to this door (/handoff, /branch — Hermes parity): switch the owner's chat to
         it and say so. Returns whether one arrived."""
         from ..handoff import HandoffInbox, arrival_text
+        readable, owner = self._owner()
+        if not readable or owner is None:            # nobody to give it to yet: the note waits
+            return False
         entry = HandoffInbox(self.state_path.parent / "handoffs.json").take(DOOR)
         if entry is None:
-            return False
-        readable, owner = self._owner()
-        if not readable or owner is None:
             return False
         self._save_state(session_override=entry["session_id"])
         self.say(owner, arrival_text(entry))

@@ -136,6 +136,6 @@ def apply(settings: dict, agent) -> None:
     gate.approval_timeout_s = min(ceiling, float(chosen)) if chosen else ceiling
     gate.allowlist.switched_off = set(safety.get("forms_off") or [])
     if settings["web"]["web_fetch"]:
-        gate.switched_off.discard("web_fetch")
+        gate.switched_off -= {"web_fetch", "browser"}          # the web switch covers every way out
     else:
-        gate.switched_off.add("web_fetch")
+        gate.switched_off |= {"web_fetch", "browser"}

@@ -52,10 +52,23 @@ STATE_DIRS = ("bots", "state", "skills", "plugins")
 NEVER = ("secrets.env", "codex-home", "audit", "checkpoints", "snapshots", "exports", "tools")
 # Inside state/: never carried — an old approval (a build merge's above all) must never come back to life,
 # and a build's job record belongs to the machine it ran on.
-NEVER_STATE = ("state/approvals.json", "state/builds/", "state/builder-usage.json")
+# Paired devices are never carried either: restoring an old snapshot must not bring back a revoked device,
+# and importing another machine's backup must not add its devices. Door state (polling offsets, the chat in
+# use) belongs to the running doors.
+NEVER_STATE = ("state/approvals.json", "state/builds/", "state/builder-usage.json", "state/nodes.json",
+               "state/telegram.json", "state/discord.json")
+
+
+def _clean_name(name: str) -> bool:
+    """A member name in canonical form: no empty, '.' or '..' parts, no backslashes, not absolute."""
+    parts = name.split("/")
+    return bool(name) and "\\" not in name and not name.startswith("/") and all(p not in ("", ".", "..")
+                                                                                  for p in parts)
 
 
 def _never(name: str) -> bool:
+    if not _clean_name(name):
+        return True                                   # anything not in canonical form is refused outright
     return name.split("/")[0] in NEVER or any(name == n or (n.endswith("/") and name.startswith(n))
                                               for n in NEVER_STATE)
 
@@ -283,7 +296,7 @@ class Snapshots:
         """What restoring this file would do — nothing is changed."""
         manifest = self.read_manifest(path)
         with zipfile.ZipFile(path) as zf:
-            names = [n[5:] for n in zf.namelist() if n.startswith("data/")]
+            names = [n[5:] for n in zf.namelist() if n.startswith("data/") and not n.endswith("/")]
         bad = [n for n in names if n.startswith("/") or ".." in n.split("/") or _never(n)
                or not (n in STATE_FILES or n.split("/")[0] in STATE_DIRS)]
         if bad:

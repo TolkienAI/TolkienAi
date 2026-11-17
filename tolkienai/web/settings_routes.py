@@ -211,7 +211,8 @@ def _web(app, req, node, match):
                     "private_addresses": "never (this machine, the home network, the tailnet)",
                     "timeout_s": cfg.get("timeout_s"), "max_bytes": cfg.get("max_bytes"),
                     "max_redirects": cfg.get("max_redirects"),
-                    "browser_plugin": app.plugins.enabled("browser")}}
+                    "browser_plugin": app.plugins.enabled("browser"),
+                    "covers": "switching web access off switches the browser tool off too"}}
 
 
 def _sessions_list(app, req, node, match):

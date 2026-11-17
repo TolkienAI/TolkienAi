@@ -613,7 +613,9 @@ tests: `tests/test_parity_jobs.py`. Routines (10.9) are unchanged and separate.
   `by: "job:<id>"`), so every tool call still goes through the allowlist and asks the owner when it is not on
   it. Creating one — or changing its prompt or schedule — files a request of kind `scheduled_job` in the normal
   approval queue (`GET /api/v1/approvals`; decide with the usual approve/deny). The job does not run until the
-  yes; no answer in 10 minutes is no (`state: "refused"`).
+  yes; no answer in 10 minutes is no (`state: "refused"`). An answer only settles the request the job is waiting
+  on now (an older yes never activates a changed job). The bot's Access settings apply: a device the bot does not
+  take work from cannot make an act job for it (`403`).
 - Schedules: five-field cron (`*`, numbers, lists, ranges, `*/n` steps, `jan`…, `sun`…), or `@hourly`,
   `@daily`, `@weekly`, `@monthly`, `@yearly`. Faster than every 5 minutes is refused. Service machine's local
   time. A job missed while the service was off runs once when it is back. A job never confirms an abliterated
@@ -716,7 +718,8 @@ when it asks, in `GET /api/v1/approvals` as requests of kind `browser`.
   conversation opens at once, any other asks the owner first (`browser: GET <url>`).
 - `fill` changes the form in memory; nothing is sent. Password and file fields are refused.
 - `submit` always asks the owner first; the approval card's action names the method, the address and every
-  field with its value (`browser: submit form POST https://… with q='leek', …`). A form sending from an https
+  field with its value (a submission too long to show whole — over 2,000 characters — is refused, never cut);
+  a 307/308 redirect that would resend the form's data to another site is refused (`browser: submit form POST https://… with q='leek', …`). A form sending from an https
   page to an http address is refused.
 - Offered to the chief only, and only while the plugin is on; a crew bot can never be given it. It identifies
   itself honestly (`User-Agent: TolkienAI/0 (personal text browser; no JavaScript)`); there are no
@@ -847,7 +850,8 @@ Code: `tolkienai/web/settings_routes.py`, `tolkienai backup`; tests: `tests/test
   `Content-Disposition: attachment`, header `X-Snapshot-Id`. It holds `config.json`, the bots and their files
   (memory, skills, pictures), commands, routines, plugins, jobs, projects, delegation, artifacts, the skill
   library and `state/` (conversations, counters, queues). Never: `secrets.env`, sign-ins, the audit log, pending
-  approvals, build jobs.
+  approvals, build jobs, paired devices (`state/nodes.json` — a restore never brings back a revoked device) and
+  the doors' own state. Member names must be in plain form (no `.`, empty or `..` parts, no backslashes).
 - `POST /api/v1/backup/upload` (`approvals`) `{"content_base64", "upload_id"?}` → `{"ok", "upload_id",
   "bytes"}` — the API takes at most 256 KB a request, so a file goes up in pieces (send the first piece without
   `upload_id`, the rest with the one it gave). At most 200 MB.
@@ -886,8 +890,8 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   Read-only: the file jail's place and rules are fixed in code (`PUT` → 405).
 - `GET /api/v1/settings/web` (`status`) → `{"ok", "web": {"web_fetch", "owner_linked_only": true, "rule",
   "methods", "private_addresses", "timeout_s", "max_bytes", "max_redirects", "browser_plugin"}}`.
-  `PUT /api/v1/settings/web` (`approvals`) `{"web_fetch": false|true}` — a switched-off tool is neither offered
-  nor run. The owner-linked rule is fixed on.
+  `PUT /api/v1/settings/web` (`approvals`) `{"web_fetch": false|true}` — switches web fetch AND the browser tool
+  off (or back on); a switched-off tool is neither offered nor run. The owner-linked rule is fixed on.
 - `GET /api/v1/sessions[?include_closed=1&door=<door>]` (`chat`) → `{"ok", "sessions": [{"id", "title", "door",
   "domain", "created_at", "updated_at", "messages", "user_turns", "closed", "forked_from", "preview"}]}` — your
   private conversations, newest first (crew threads are listed per bot instead).

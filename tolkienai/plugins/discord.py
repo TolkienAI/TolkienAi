@@ -276,9 +276,11 @@ class DiscordDoor:
     def take_handoff(self) -> bool:
         """A conversation handed to this door (/handoff, /branch): the owner's DM carries on with it."""
         from ..handoff import HandoffInbox, arrival_text
+        cid = self._state()["dm"].get(self.owner) if self.owner else None
+        if not cid:                                  # the owner's DM is not known yet: the note waits
+            return False
         entry = HandoffInbox(self.state_path.parent / "handoffs.json").take("discord")
-        cid = self._state()["dm"].get(self.owner) if (entry and self.owner) else None
-        if not cid:
+        if not entry:
             return False
         self._change(lambda d: d.setdefault("session", {}).__setitem__(cid, entry["session_id"]))
         self._say(cid, arrival_text(entry), None)

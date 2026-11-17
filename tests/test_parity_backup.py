@@ -43,13 +43,15 @@ class BackupTests(unittest.TestCase):
         (rig.dir / "state" / "builds").mkdir(exist_ok=True)
         (rig.dir / "state" / "builds" / "b.json").write_text("{}")
         (rig.dir / "state" / "telegram.json").write_text("{}")
+        (rig.dir / "state" / "nodes.json").write_text('{"nodes": []}')
+        (rig.dir / "state" / "usage.json").write_text("{}")
         answer = export(rig)
         self.assertEqual(answer.content_type, "application/zip")
         self.assertIn("attachment", answer.headers["Content-Disposition"])
         names = zipfile.ZipFile(io.BytesIO(answer.body)).namelist()
         self.assertIn("data/bots.json", names)
-        self.assertIn("data/state/telegram.json", names)
-        for never in ("secrets", "approvals.json", "builds/", "audit"):
+        self.assertIn("data/state/usage.json", names)
+        for never in ("secrets", "approvals.json", "builds/", "audit", "nodes.json", "telegram.json"):
             self.assertFalse([n for n in names if never in n], never)
         self.assertIn("backup_exported", [r["event"] for r in rig.events()])
 
