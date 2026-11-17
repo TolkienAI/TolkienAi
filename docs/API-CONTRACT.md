@@ -540,3 +540,21 @@ paired-device check.
   "bytes", "installed_in": [bot ids], "shadows": [origins]?}`. `available` is false for a skill from a
   switched-off plugin. Sources, highest first: `~/.tolkienai/skills/`, switched-on local plugins, the
   repo's `skills/`. A skill is text only; it never adds a tool or a permission.
+
+## 12. Agent Importers — plugin `agent-importers` **(added)**
+
+Move a bot here from another app. Code: `tolkienai/plugins/importers.py`; tests: `tests/test_parity_importers.py`.
+
+- `GET /api/v1/import/prompt` (`chat`) → `{"ok", "prompt", "steps": [...]}` — the message the owner sends
+  to the bot in the other app. It asks for sections `### NAME`, `### ROLE`, `### PERSONALITY`, `### MEMORY`,
+  `### SKILL: <name>` (one per skill) and `### TOOLS`, and for no secrets.
+- `POST /api/v1/import/preview` (`chat`) `{"text": "<the reply>" | "file": {"name", "content_base64"},
+  "from": "OtherApp", "name": "<rename>"?}` → `{"ok", "from", "preview": {"bot": {"name", "role",
+  "personality", "tools": []}, "memory_lines", "skills": [{"name", "bytes"}], "tools_asked", "tools_note",
+  "name_taken", "warnings"}}`. Creates nothing. A JSON object with the same keys is accepted too.
+- `POST /api/v1/import` (`approvals`) — the same body plus `"confirm": true` → `{"ok", "created": {"bot",
+  "skills", "memory"}, "plan", "problems", "warnings"}`. `409 conflict` if the name is taken (send `name`).
+  Audit-logged (`bot_imported`).
+- Tools never carry over: an imported bot starts chat-only; `tools_asked` lists what it used elsewhere so the
+  owner can grant them in its settings. Memory goes to its MEMORY.md, skills to its skills
+  (`source: "import:<from>"`). A reply that looks like it holds a key or password is flagged in `warnings`.

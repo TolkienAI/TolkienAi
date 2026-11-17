@@ -5,4 +5,5 @@ from __future__ import annotations
 
 
 def builtins() -> list:
-    return []
+    from .importers import Importers
+    return [Importers]
