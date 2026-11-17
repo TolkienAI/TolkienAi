@@ -243,6 +243,8 @@ class DiscordDoor:
             return 0
         if dm:
             if user == self.owner:
+                if text.startswith("/") and self._slash(cid, msg["id"], text):
+                    return 0
                 return self._turn(cid, msg["id"], text, owner=True, user=user)
             if user in self.guests:
                 return self._turn(cid, msg["id"], text, owner=False, user=user)
@@ -270,6 +272,29 @@ class DiscordDoor:
 
         return self._change(check)
 
+    def owner_session(self, cid: str) -> str:
+        return (self._state().get("session") or {}).get(cid) or f"discord-{cid}"
+
+    def _slash(self, cid: str, message_id: str, text: str) -> bool:
+        """The owner's session commands in their DM (Hermes parity). False: not a command we know."""
+        from ..slash import SlashContext, registry
+        reply = registry().run(text, SlashContext(agent=self.agent, session_id=self.owner_session(cid),
+                                                  door="discord"))
+        if reply is None:
+            return False
+        if reply.session_id:
+            self._change(lambda d: d.setdefault("session", {}).__setitem__(cid, reply.session_id))
+        out = reply.text
+        if reply.file is not None:
+            out += "\n\n" + reply.file[1].decode("utf-8", errors="replace")[:6000]
+        if reply.prefill:
+            out += f"\n\nTo edit and send again:\n{reply.prefill}"
+        if out.strip():
+            self._say(cid, out, message_id)
+        if reply.send:
+            self._turn(cid, message_id, reply.send, owner=True, user=self.owner or "")
+        return True
+
     def _say(self, cid: str, text: str, reply_to: str | None) -> None:
         for i, piece in enumerate(split_message(self._redact(text)) or ["(nothing to say)"]):
             self.api.send(cid, piece, reply_to if i == 0 else None)
@@ -283,7 +308,7 @@ class DiscordDoor:
                                    "Try again later.", message_id)
                 return 0
         door_name = OWNER_DOOR if owner else GUEST_DOOR
-        session = f"discord-{cid}" if owner else f"discord-guest-{user}"
+        session = self.owner_session(cid) if owner else f"discord-guest-{user}"
         try:
             self.api.typing(cid)
         except DiscordError:

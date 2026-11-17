@@ -151,10 +151,14 @@ def cmd_test_chat(args) -> int:
             ok = _one_turn(agent, door, args.session, brain, text, args.approval_timeout) and ok
         return 0 if ok else 1
 
-    print("Type a message. Commands: /brain <name> · /brains · /usage · /quit")
+    print("Type a message. Commands: /brain <name> · /brains · /usage · /quit · /commands for the rest")
+    from .slash import SlashContext, registry
+    slash = registry()
+    session = args.session
+    state: dict = {}
     while True:
         try:
-            text = input("\nyou> ").strip()
+            text = _ask_line("\nyou> ", state.pop("prefill", None)).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -162,6 +166,14 @@ def cmd_test_chat(args) -> int:
             continue
         if text in ("/quit", "/exit"):
             return 0
+        reply = None if text.startswith(("/brain", "/usage")) else slash.run(
+            text, SlashContext(agent=agent, session_id=session, door="cli", brain=brain, state=state))
+        if reply is not None:
+            session = _carry_out(reply, session, state)
+            if reply.send:
+                print(f"\nyou> {reply.send}", end="")
+                _one_turn(agent, door, session, brain, reply.send, args.approval_timeout)
+            continue
         if text == "/brains":
             _print_brains(agent)
         elif text == "/usage":
@@ -174,9 +186,49 @@ def cmd_test_chat(args) -> int:
             else:
                 print(f"Usage: /brain <{'|'.join(agent.brains)}>")
         elif text.startswith("/"):
-            print("Unknown command. Commands: /brain <name> · /brains · /usage · /quit")
+            print("Unknown command. /commands lists them all.")
         else:
-            _one_turn(agent, door, args.session, brain, text, args.approval_timeout)
+            _one_turn(agent, door, session, brain, text, args.approval_timeout)
+
+
+def _ask_line(prompt: str, prefill: str | None) -> str:
+    """input(), with `prefill` already typed in where the terminal can do that (readline)."""
+    if not prefill:
+        return input(prompt)
+    try:
+        import readline
+    except ImportError:                              # no readline here: show it, to copy
+        print(f"\n(to edit and send) {prefill}")
+        return input(prompt)
+    readline.set_startup_hook(lambda: readline.insert_text(prefill))
+    try:
+        return input(prompt)
+    finally:
+        readline.set_startup_hook()
+
+
+def _carry_out(reply, session: str, state: dict) -> str:
+    """What a slash command asked the terminal to do. Returns the conversation to carry on in."""
+    if reply.clear_screen or reply.redraw:
+        print("\033[2J\033[3J\033[H", end="", flush=True)   # clear, drop the scrollback, cursor home
+    if reply.file is not None:
+        import os
+        from pathlib import Path
+        name, body, _ = reply.file
+        target = Path(name) if ("/" in name or os.sep in name) else \
+            paths.ensure_private_dir(paths.home_dir() / "exports") / name
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(body)
+        print(f"[written to {target}]")
+    if reply.text:
+        print(reply.text)
+    if reply.prefill:
+        state["prefill"] = reply.prefill
+    if reply.session_id:
+        print(f"[session: {reply.session_id}]")
+        return reply.session_id
+    return session
 
 
 def _print_brains(agent: Agent) -> None:

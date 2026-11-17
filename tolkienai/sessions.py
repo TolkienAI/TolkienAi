@@ -87,3 +87,108 @@ class SessionStore:
             current["updated_at"] = at
             write_json(path, current)
             return current
+
+    # -- Hermes parity: the session commands (/new /history /title /undo /rewind /retry /save /fork) ----------
+    def exists(self, session_id: str) -> bool:
+        return self._path(session_id).exists()
+
+    def get(self, session_id: str) -> dict:
+        """A stored conversation, whatever its door. SessionError if there is none."""
+        path = self._path(session_id)
+        with locked(path):
+            data = read_json(path, None)
+        if data is None:
+            raise SessionError(f"There is no conversation {session_id!r}.")
+        return data
+
+    def list(self, *, domain: str | None = "private", door: str | None = None) -> list[dict]:
+        """Every stored conversation, newest first: id, title, door, counts, a preview."""
+        out = []
+        if not self.dir.is_dir():
+            return out
+        for path in self.dir.glob("*.json"):
+            if not _ID.match(path.stem):
+                continue
+            try:
+                data = read_json(path, None) or {}
+            except Exception:
+                continue
+            if (domain and data.get("domain") != domain) or (door and data.get("door") != door):
+                continue
+            msgs = data.get("messages") or []
+            firsts = [m.get("text", "") for m in msgs if m.get("role") == "user"]
+            out.append({"id": path.stem, "title": data.get("title") or "", "door": data.get("door"),
+                        "domain": data.get("domain"), "created_at": data.get("created_at"),
+                        "updated_at": data.get("updated_at"), "messages": len(msgs),
+                        "user_turns": len(firsts), "closed": bool(data.get("closed")),
+                        "forked_from": data.get("forked_from"),
+                        "preview": " ".join((firsts[0] if firsts else "").split())[:100]})
+        return sorted(out, key=lambda s: s["updated_at"] or "", reverse=True)
+
+    def _change(self, session_id: str, fn, *, create: dict | None = None):
+        path = self._path(session_id)
+        with locked(path):
+            data = read_json(path, None)
+            if data is None:
+                if create is None:
+                    raise SessionError(f"There is no conversation {session_id!r}.")
+                data = {"id": session_id, "created_at": _now(), "messages": [], **create}
+            result = fn(data)
+            data["updated_at"] = _now()
+            write_json(path, data)
+            return result
+
+    def set_title(self, session_id: str, title: str, *, door: str = "", domain: str = "private") -> str:
+        clean = " ".join(str(title or "").split())[:80]
+        return self._change(session_id, lambda d: d.__setitem__("title", clean) or clean,
+                            create={"door": door, "domain": domain})
+
+    def set_flag(self, session_id: str, key: str, value) -> None:
+        self._change(session_id, lambda d: d.__setitem__(key, value))
+
+    def user_turns(self, session_id: str) -> list[tuple[int, str]]:
+        """(message index, text) of each owner message, oldest first."""
+        data = self.get(session_id)
+        return [(i, m.get("text", "")) for i, m in enumerate(data["messages"]) if m.get("role") == "user"]
+
+    def truncate(self, session_id: str, before_index: int) -> list[dict]:
+        """Drop every message from `before_index` on. Returns what was dropped (kept nowhere else)."""
+        def cut(d):
+            gone = d["messages"][before_index:]
+            d["messages"] = d["messages"][:before_index]
+            # Kept in the file, not shown: a rewind can always be looked up (or put back by hand).
+            d.setdefault("rewinds", []).append({"at": _now(), "dropped": len(gone), "messages": gone[:200]})
+            d["rewinds"] = d["rewinds"][-20:]
+            return gone
+        return self._change(session_id, cut)
+
+    def replace_messages(self, session_id: str, messages: list[dict], note: dict) -> None:
+        def put(d):
+            d["messages"] = messages
+            d.setdefault("compressions", []).append(note)
+        self._change(session_id, put)
+
+    def fork(self, session_id: str, new_id: str, *, upto_index: int | None = None, title: str = "",
+             door: str | None = None) -> dict:
+        """A new conversation holding this one's messages up to (not including) `upto_index`."""
+        source = self.get(session_id)
+        if self.exists(new_id):
+            raise SessionError(f"There is already a conversation {new_id!r}.")
+        msgs = source["messages"][: upto_index if upto_index is not None else len(source["messages"])]
+        copy = {"id": new_id, "door": door or source.get("door"), "domain": source.get("domain", "private"),
+                "created_at": _now(), "updated_at": _now(), "messages": [dict(m) for m in msgs],
+                "title": title or (f"{source.get('title')} (branch)" if source.get("title") else ""),
+                "forked_from": {"session": session_id, "messages": len(msgs)}}
+        path = self._path(new_id)
+        with locked(path):
+            write_json(path, copy)
+        return copy
+
+
+def new_session_id(prefix: str, name: str = "", clock=time.time) -> str:
+    """A fresh, valid session id: <prefix>-<name or time>-<random>."""
+    import secrets as _random
+    stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip())[:24].strip("-.") if name else \
+        time.strftime("%Y%m%d-%H%M%S", time.localtime(clock()))
+    prefix = re.sub(r"[^A-Za-z0-9_.-]+", "-", prefix)[:16].strip("-.") or "s"
+    return f"{prefix}-{stem}-{_random.token_hex(2)}"[:64]

@@ -50,7 +50,45 @@ def _skill_install(app, req, node, match):
     return {"skill": skill, "bot": bot.strip(), "new": new}
 
 
+def _slash_palette(app, req, node, match):
+    from ..slash import registry
+    door = app.door_for(node)
+    rows = registry(app.plugins).palette(door)
+    return {"commands": rows, "count": len(rows), "door": door}
+
+
+def _slash_run(app, req, node, match):
+    """Run one slash command for a conversation. Effects come back for the app to carry out: a new
+    `session_id` to switch to, `send` (post it to /api/v1/chat), `prefill`, a `file` to save."""
+    from ..sessions import SessionError
+    from ..slash import SlashContext, registry
+    body = app._body(req)
+    text, session = body.get("text"), body.get("session_id")
+    if not isinstance(text, str) or not text.strip().startswith("/"):
+        raise PluginError("Send the command as `text`, starting with /.")
+    if not isinstance(session, str) or not session.strip():
+        raise PluginError("Say which conversation: `session_id`.")
+    if session.startswith("crew-"):
+        raise PluginError("That is a crew bot's thread; slash commands work on your own conversations.")
+    door = app.door_for(node)
+    try:
+        app.agent.sessions.load(session, door=door, domain="private")      # private conversations only
+    except SessionError as exc:
+        raise PluginError(str(exc)) from None
+    state = app.__dict__.setdefault("slash_state", {}).setdefault(session, {})
+    ctx = SlashContext(agent=app.agent, session_id=session, door=door, crew=app.crew, plugins=app.plugins,
+                       by=f"node:{node['id']}", capabilities=tuple(node.get("capabilities") or ()), state=state)
+    reply = registry(app.plugins).run(text, ctx)
+    if reply is None:
+        raise PluginError(f"There is no command {text.split()[0]!r} here. GET /api/v1/slash lists them.",
+                          "not_found")
+    app._record("slash_command", node, command=text.split()[0][:40], session=session)
+    return {"reply": reply.view(), "session_id": reply.session_id or session}
+
+
 CORE_ROUTES = [
+    route("GET", r"/api/v1/slash", "chat", _slash_palette, "the slash commands this device's door has"),
+    route("POST", r"/api/v1/slash", "chat", _slash_run, "run one slash command"),
     route("GET", r"/api/v1/plugins", "chat", _plugins_list, "every plugin with its state"),
     route("GET", r"/api/v1/plugins/([a-z0-9][a-z0-9-]{0,31})", "chat", _plugin_get, "one plugin"),
     route("POST", r"/api/v1/plugins/([a-z0-9][a-z0-9-]{0,31})/(enable|disable)", "approvals", _plugin_switch,

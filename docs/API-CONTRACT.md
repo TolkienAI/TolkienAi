@@ -745,3 +745,26 @@ TolkienAI's API over the Model Context Protocol. Code: `tolkienai/plugins/mcp.py
   token can never approve what it asked for; the owner decides on their own surfaces.
 - stdio for desktop MCP clients: `tolkienai mcp-stdio [--url …]`, with the device token in the environment
   variable `TOLKIENAI_MCP_TOKEN` (never on the command line). One JSON-RPC message per line each way.
+
+## 21. Slash commands — every door **(added)**
+
+One set of commands for the terminal, the apps, Telegram and Discord. Code: `tolkienai/slash/` (one module per
+command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exporting.py`; tests:
+`tests/test_parity_session_cmds.py` and one test file per later group.
+
+- `GET /api/v1/slash` (`chat`) → `{"ok", "commands": [{"name", "aliases", "usage", "summary", "group",
+  "capability", "doors"}], "count", "door"}` — the command palette for this device's door.
+- `POST /api/v1/slash` (`chat`) `{"session_id", "text": "/history 10"}` → `{"ok", "reply": {"text",
+  "session_id"?, "send"?, "prefill"?, "clear_screen"?, "redraw"?, "file"?: {"name", "content_type", "bytes",
+  "content_base64"}, "data"?}, "session_id"}`. The app carries out the effects: switch to `session_id`;
+  post `send` to `POST /api/v1/chat`; put `prefill` in the input box; offer `file` as a download. A command
+  needing `approvals` answers in plain words on a device without it. Unknown command: `404`. Crew threads:
+  `400`. Each use is audit-logged (`slash_command`, the command word only).
+- Session group (all doors): `/new [name]` · `/reset` (= /new) · `/clear` · `/history [N | all]` ·
+  `/save <json|md|html> [filename] [redact]` (bare `/save` shows usage) · `/retry` · `/title [name]` ·
+  `/undo [N]` · `/rewind [N | fork N]`. `/undo`, `/retry` and `/rewind` drop messages from what the brain sees;
+  the dropped ones stay in the conversation file under `rewinds`. `/save` always takes out the service's
+  secret values; `redact` also takes out e-mails, phone and card-like numbers, keys and bearer tokens.
+- Terminal group: `/redraw` (terminal only) · `/commands` (= `/palette`, every door).
+- Telegram: `/new`, `/clear`, `/history`, `/save` (sent as text), `/retry`, `/title`, `/undo`, `/rewind`.
+  Discord: the same, in the owner's DM only; a guest's `/history` is just a chat message.
