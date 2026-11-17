@@ -279,7 +279,7 @@ def render(info: dict, *, width: int | None = None, mode: str = "none") -> str:
 
     footer = (f"{len(tools)} tools · {live_doors} of {len(info['doors'])} doors live · "
               "type /help, or run `tolkienai --help`")
-    out.append(sage(footer))
+    out.extend(sage(line) for line in _wrap(footer, max(20, width - 1)))
     out.append("")
     out.append(gold("Welcome back. What shall we work on?", bold=True))
     out.append("")
