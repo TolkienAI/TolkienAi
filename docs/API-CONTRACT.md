@@ -558,3 +558,33 @@ Move a bot here from another app. Code: `tolkienai/plugins/importers.py`; tests:
 - Tools never carry over: an imported bot starts chat-only; `tools_asked` lists what it used elsewhere so the
   owner can grant them in its settings. Memory goes to its MEMORY.md, skills to its skills
   (`source: "import:<from>"`). A reply that looks like it holds a key or password is flagged in `warnings`.
+
+## 13. Advanced Delegation — plugin `advanced-delegation` **(added)**
+
+Model routes and profile routes on top of the chief's word-match routing, which stays the default and is
+unchanged. Code: `tolkienai/plugins/delegation.py` (+ hooks in `tolkienai/crew/chief.py`);
+tests: `tests/test_parity_delegation.py`.
+
+- `GET /api/v1/delegation` (`chat`) → `{"ok", "settings", "brains": [{"name", "label", "kind", "routable"}],
+  "tools": [...], "default_routing"}`.
+- `PUT /api/v1/delegation` (`approvals`) — the whole settings object → `{"ok", "settings"}`. Audit-logged.
+  ```
+  {"model_routes": {"enabled": true, "default": "fast", "routes": {
+       "fast": {"brain": "gemini", "label": "quick answers", "when": ["quick", "short"]},
+       "deep": {"brain": "chatgpt", "label": "careful work", "when": ["analyse"]}}},
+   "profile_routes": {"enabled": true, "profiles": {
+       "reviewer": {"instructions": "Point out problems only.", "tools": ["read_file"], "route": "deep",
+                    "when": ["proofread"]}}}}
+  ```
+  Refused (400): an abliterated brain as a route, an unknown brain, a tool name outside the five tools, a
+  profile `route` that is not a model route, names that are not lower-case-dash.
+- `POST /api/v1/delegation/preview` (`chat`) `{"text", "bot"?}` → `{"ok", "bot", "bot_why", "plan"}` — what the
+  chief would pick; nothing is queued.
+- How the chief picks, per task, for free (word matching, no brain call): a leading `#name` tag in the task
+  names a route or profile (and is taken off the task); else the entry whose `when` words the task mentions;
+  else the default route. A profile can bring its own route. A task carries `"delegation": {"route", "brain",
+  "route_why", "profile", "profile_why", "instructions", "tools"}`, and the chief's hand-over sentence says
+  "Model route: deep (the chatgpt brain) …" / "Profile: reviewer …".
+- Guarantees: a profile's tools are intersected with the bot's own (never widened); the chief is never given a
+  profile; a bot on an abliterated brain is never re-routed; if a route's brain is gone when the task starts,
+  the task runs on the bot's own brain and its progress says so.

@@ -117,7 +117,7 @@ class TaskStore:
     # -- making and reading ------------------------------------------------
     def add(self, *, bot: dict, text: str, by: str = "owner", how: str = "explicit", routing: str = "",
             door: str = "", origin_session: str | None = None, thread: str | None = None,
-            warning_confirmed: bool = False) -> dict:
+            warning_confirmed: bool = False, delegation: dict | None = None) -> dict:
         text = str(text or "").strip()
         if not text:
             raise TaskError("Nothing to do: the task is empty.")
@@ -144,6 +144,8 @@ class TaskStore:
             "report": None, "reported_at": None,
             "warning_confirmed": bool(warning_confirmed),
         }
+        if delegation:                        # Advanced Delegation: the model route / profile the chief chose
+            task["delegation"] = dict(delegation)
         with locked(self.path):
             data = self._load()
             waiting = sum(1 for t in data["tasks"] if t["bot"] == bot["id"] and t["status"] == QUEUED)

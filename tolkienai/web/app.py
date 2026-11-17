@@ -218,6 +218,11 @@ class WebApp:
         from .plugin_routes import PluginRouter
         self.router = PluginRouter(self, builtins=plugins)
         self.plugins = self.router.registry
+        self.agent.delegation = self._delegation_plan   # Advanced Delegation, asked by the crew per task
+
+    def _delegation_plan(self, text: str, bot: dict) -> dict | None:
+        plugin = self.plugins.builtin("advanced-delegation")
+        return plugin.planner(text, bot) if plugin is not None else None
 
     # -- entry point -------------------------------------------------------
     def handle(self, req: Request) -> Response:
