@@ -116,7 +116,8 @@ class PluginRouter:
         self.registry = PluginRegistry(host, builtins=builtins)
 
     def _table(self):
-        return [(None, r) for r in CORE_ROUTES] + self.registry.routes()
+        from .settings_routes import SETTINGS_ROUTES
+        return [(None, r) for r in CORE_ROUTES + SETTINGS_ROUTES] + self.registry.routes()
 
     def knows(self, path: str) -> bool:
         return any(r.pattern.match(path) for _, r in self._table())

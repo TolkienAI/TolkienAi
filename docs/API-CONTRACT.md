@@ -835,3 +835,26 @@ The service half of the client's connection picker. Code: `tolkienai/gateway.py`
   StrictHostKeyChecking=yes` — key-based, known hosts only — waits until TolkienAI answers through it, and with
   `--start` runs `systemctl --user start tolkienai.service` on the server first) · `tolkienai connect list`.
   Saved connections go to `<home>/connections.json`: addresses and ports only, never a token.
+
+## 23. Backup & Transfer **(added)**
+
+A portable file of TolkienAI's settings and state, made with the snapshot code (`tolkienai/checkpoints.py`).
+Code: `tolkienai/web/settings_routes.py`, `tolkienai backup`; tests: `tests/test_parity_backup.py`.
+
+- `GET /api/v1/backup` (`status`) → `{"ok", "snapshots": [{"id", "created_at", "reason", "files", "bytes"}],
+  "never_included"}`.
+- `POST /api/v1/backup/export` (`approvals`) `{"reason"?}` → the backup file itself: `application/zip`,
+  `Content-Disposition: attachment`, header `X-Snapshot-Id`. It holds `config.json`, the bots and their files
+  (memory, skills, pictures), commands, routines, plugins, jobs, projects, delegation, artifacts, the skill
+  library and `state/` (conversations, counters, queues). Never: `secrets.env`, sign-ins, the audit log, pending
+  approvals, build jobs.
+- `POST /api/v1/backup/upload` (`approvals`) `{"content_base64", "upload_id"?}` → `{"ok", "upload_id",
+  "bytes"}` — the API takes at most 256 KB a request, so a file goes up in pieces (send the first piece without
+  `upload_id`, the rest with the one it gave). At most 200 MB.
+- `POST /api/v1/backup/import` (`approvals`) `{"upload_id" | "snapshot", "confirm"?}` → `{"ok", "import":
+  {"snapshot", "created_at", "files", "would_overwrite", "would_add", "restored", "before"?, "note"}}`. Without
+  `"confirm": true` nothing changes — the answer says what would be overwritten. With it, a snapshot of the
+  current state is taken first (`before`; importing that one undoes the restore), then the file is restored.
+  A file that is not a TolkienAI snapshot, or holds anything it must not, is refused. Restart the service
+  afterwards.
+- Terminal: `tolkienai backup list | export FILE | import FILE [--yes]`.

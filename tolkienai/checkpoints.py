@@ -50,6 +50,14 @@ STATE_FILES = ("config.json", "bots.json", "commands.json", "routines.json", "pl
                "projects.json", "delegation.json", "artifacts.json")
 STATE_DIRS = ("bots", "state", "skills", "plugins")
 NEVER = ("secrets.env", "codex-home", "audit", "checkpoints", "snapshots", "exports", "tools")
+# Inside state/: never carried — an old approval (a build merge's above all) must never come back to life,
+# and a build's job record belongs to the machine it ran on.
+NEVER_STATE = ("state/approvals.json", "state/builds/", "state/builder-usage.json")
+
+
+def _never(name: str) -> bool:
+    return name.split("/")[0] in NEVER or any(name == n or (n.endswith("/") and name.startswith(n))
+                                              for n in NEVER_STATE)
 
 
 class CheckpointError(Exception):
@@ -219,7 +227,7 @@ class Snapshots:
             for rel, path in sorted(_walk(self.home / folder).items()):
                 if not rel.endswith((".lock", ".tmp")):
                     out.append((f"{folder}/{rel}", path))
-        return [(n, p) for n, p in out if n.split("/")[0] not in NEVER]
+        return [(n, p) for n, p in out if not _never(n)]
 
     def create(self, reason: str, *, target: Path | None = None) -> dict:
         now = self.clock()
@@ -233,7 +241,7 @@ class Snapshots:
         members = self._members()
         manifest = {"format": "tolkienai-snapshot", "version": 1, "id": sid, "created_at": _iso(now),
                     "reason": reason[:200], "files": [n for n, _ in members],
-                    "never_included": list(NEVER)}
+                    "never_included": list(NEVER) + list(NEVER_STATE)}
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as raw, zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("MANIFEST.json", json.dumps(manifest, indent=2))
@@ -276,7 +284,7 @@ class Snapshots:
         manifest = self.read_manifest(path)
         with zipfile.ZipFile(path) as zf:
             names = [n[5:] for n in zf.namelist() if n.startswith("data/")]
-        bad = [n for n in names if n.startswith("/") or ".." in n.split("/") or n.split("/")[0] in NEVER
+        bad = [n for n in names if n.startswith("/") or ".." in n.split("/") or _never(n)
                or not (n in STATE_FILES or n.split("/")[0] in STATE_DIRS)]
         if bad:
             raise CheckpointError(f"The snapshot holds files it must not ({bad[0]!r}); nothing was restored.")

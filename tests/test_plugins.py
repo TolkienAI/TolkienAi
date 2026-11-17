@@ -219,11 +219,12 @@ class ContractTests(unittest.TestCase):
         from tolkienai import paths
         from tolkienai.plugins import catalog
         from tolkienai.web.plugin_routes import CORE_ROUTES
+        from tolkienai.web.settings_routes import SETTINGS_ROUTES
         doc = (paths.REPO_ROOT / "docs" / "API-CONTRACT.md").read_text(encoding="utf-8")
         written = {re.sub(r"\{[^}]*\}", "{}", m) for m in re.findall(r"`((?:GET|POST|PUT|PATCH|DELETE) /api/[^`\s\[?]+)",
                                                                      doc)}
         rig = SettingsRig()
-        table = list(CORE_ROUTES)
+        table = list(CORE_ROUTES) + list(SETTINGS_ROUTES)
         for cls in catalog.builtins():
             table.extend(cls(rig.app.plugins.host).routes())
         for r in table:

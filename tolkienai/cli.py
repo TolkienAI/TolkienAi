@@ -534,6 +534,41 @@ def cmd_telegram(args) -> int:
     return 0
 
 
+def cmd_backup(args) -> int:
+    """Hermes parity: Backup & Transfer from the terminal (the same snapshot code as /snapshot)."""
+    from pathlib import Path
+    from .checkpoints import CheckpointError, Snapshots
+    store = Snapshots(paths.home_dir())
+    try:
+        if args.action == "list":
+            items = store.list()
+            if not items:
+                print("No snapshots yet. tolkienai backup export FILE makes a portable backup.")
+            for s in items:
+                print(f"- {s['id']} · {s['created_at']} · {s['files']} files · {s['reason']}")
+            return 0
+        if not args.file:
+            print(f"Give the file: tolkienai backup {args.action} FILE")
+            return 2
+        if args.action == "export":
+            made = store.create("export from the terminal", target=Path(args.file))
+            print(f"Wrote {args.file}: {made['files']} files (never secrets.env, sign-ins, the audit log, pending "
+                  "approvals or build jobs). Keep it somewhere private.")
+            return 0
+        done = store.restore(Path(args.file), confirmed=args.yes)
+        if not done["restored"]:
+            print(f"{args.file} is snapshot {done['snapshot']} from {done['created_at']}. Restoring it would overwrite "
+                  f"{len(done['would_overwrite'])} file(s) and add {len(done['would_add'])}. Nothing was changed. "
+                  "Add --yes to restore (a snapshot of now is taken first).")
+            return 0
+        print(f"Restored {done['files']} files. The state before it is snapshot {done['before']}. Restart the "
+              "service: systemctl --user restart tolkienai")
+        return 0
+    except CheckpointError as exc:
+        print(str(exc))
+        return 1
+
+
 def cmd_connect(args, *, opener=None, tunnel=None) -> int:
     """Hermes parity: the Gateways picker in the terminal — local, remote by address, or an SSH tunnel."""
     from . import gateway
@@ -678,6 +713,12 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("telegram", help="show the Telegram door's state, or forget the paired account")
     p.add_argument("action", nargs="?", choices=["status", "unpair"], default="status")
     p.set_defaults(func=cmd_telegram)
+
+    p = sub.add_parser("backup", help="Backup & Transfer: export or import TolkienAI's settings and state")
+    p.add_argument("action", choices=["list", "export", "import"])
+    p.add_argument("file", nargs="?", help="export: where to write it; import: the backup file")
+    p.add_argument("--yes", action="store_true", help="import: really restore (otherwise it only says what it would do)")
+    p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("connect", help="reach a TolkienAI backend: local, remote (by address) or via SSH")
     p.add_argument("mode", choices=["local", "remote", "ssh", "list"])
