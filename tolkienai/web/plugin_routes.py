@@ -86,7 +86,13 @@ def _slash_run(app, req, node, match):
     return {"reply": reply.view(), "session_id": reply.session_id or session}
 
 
+def _gateway(app, req, node, match):
+    from ..gateway import describe
+    return describe(app.agent.cfg)
+
+
 CORE_ROUTES = [
+    route("GET", r"/api/v1/gateway", "status", _gateway, "connection modes: local, remote, SSH"),
     route("GET", r"/api/v1/slash", "chat", _slash_palette, "the slash commands this device's door has"),
     route("POST", r"/api/v1/slash", "chat", _slash_run, "run one slash command"),
     route("GET", r"/api/v1/plugins", "chat", _plugins_list, "every plugin with its state"),

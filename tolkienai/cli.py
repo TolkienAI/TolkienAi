@@ -534,6 +534,52 @@ def cmd_telegram(args) -> int:
     return 0
 
 
+def cmd_connect(args, *, opener=None, tunnel=None) -> int:
+    """Hermes parity: the Gateways picker in the terminal — local, remote by address, or an SSH tunnel."""
+    from . import gateway
+    saved = gateway.Connections(paths.home_dir() / "connections.json")
+    check = (lambda url: gateway.check_health(url, opener)) if opener else gateway.check_health
+    try:
+        if args.mode == "list":
+            items = saved.list()
+            if not items:
+                print("No saved connections. tolkienai connect local | remote <address> | ssh <user@host> --name N")
+            for name, entry in items.items():
+                where = entry.get("url") or f"ssh {entry.get('ssh')} → 127.0.0.1:{entry.get('local_port')}"
+                print(f"- {name}: {entry['mode']} · {where}")
+            return 0
+        if args.mode in ("local", "remote"):
+            url = f"http://127.0.0.1:{args.remote_port}" if args.mode == "local" else (args.target or "")
+            if not url.startswith(("http://", "https://")):
+                print("Give the backend's address, e.g. https://inspiron.tail1234.ts.net or http://100.98.1.2:8787")
+                return 2
+            health = check(url)
+            print(f"TolkienAI {health.get('version')} answers at {url}.")
+            if args.name:
+                saved.save(args.name, {"mode": args.mode, "url": url})
+                print(f"Saved as {args.name!r}.")
+            return 0
+        if not args.target:
+            print("Give the server as user@host (key-based SSH only).")
+            return 2
+        opened = tunnel or gateway.open_tunnel
+        proc, health = opened(args.target, local_port=args.local_port, remote_port=args.remote_port, start=args.start)
+        url = f"http://127.0.0.1:{args.local_port}"
+        print(f"Tunnel open: TolkienAI {health.get('version')} on {args.target} answers at {url} (this machine "
+              "only). Point the app there. Ctrl-C closes the tunnel.")
+        if args.name:
+            saved.save(args.name, {"mode": "ssh", "ssh": args.target, "local_port": args.local_port,
+                                   "remote_port": args.remote_port})
+        try:
+            proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+        return 0
+    except gateway.GatewayError as exc:
+        print(str(exc))
+        return 1
+
+
 def cmd_mcp_stdio(args) -> int:
     """Hermes parity: a stdio bridge to the MCP server plugin (the plugin must be switched on)."""
     import os
@@ -632,6 +678,15 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("telegram", help="show the Telegram door's state, or forget the paired account")
     p.add_argument("action", nargs="?", choices=["status", "unpair"], default="status")
     p.set_defaults(func=cmd_telegram)
+
+    p = sub.add_parser("connect", help="reach a TolkienAI backend: local, remote (by address) or via SSH")
+    p.add_argument("mode", choices=["local", "remote", "ssh", "list"])
+    p.add_argument("target", nargs="?", help="remote: the address (http(s)://host:port); ssh: user@host")
+    p.add_argument("--name", default=None, help="save it under this name")
+    p.add_argument("--local-port", type=int, default=18787, help="ssh: the port on this machine")
+    p.add_argument("--remote-port", type=int, default=8787, help="ssh: the backend's port on the server")
+    p.add_argument("--start", action="store_true", help="ssh: start the backend on the server first")
+    p.set_defaults(func=cmd_connect)
 
     p = sub.add_parser("mcp-stdio", help="MCP over stdio for desktop MCP clients (token from TOLKIENAI_MCP_TOKEN)")
     p.add_argument("--url", default=None, help="the service's MCP endpoint (default: this machine's)")

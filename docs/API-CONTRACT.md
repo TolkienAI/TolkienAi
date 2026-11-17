@@ -816,3 +816,22 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
 - Learning group (item 17; all doors): `/journey [list | edit <id> | delete <id>]` · `/learning` ·
   `/memory-graph` — a stub until the memory slice (Slice 4): it answers that memory is not built yet
   (`data.memory_built: false`) and points to each bot's owner-written memory (section 10.4). It writes nothing.
+
+## 22. Connection modes (Gateways) **(added)**
+
+The service half of the client's connection picker. Code: `tolkienai/gateway.py`, `tolkienai connect`; tests:
+`tests/test_parity_gateway.py`. Extends the direct-connect slice; it does not replace it.
+
+- `GET /api/v1/gateway` (`status`) → `{"ok", "server": {"name", "version", "bind", "port"}, "default": "local",
+  "modes": [mode], "cloud": null}`. Modes, in order:
+  `local` (`url`: `http://127.0.0.1:8787`, `works_offline`), `remote` (`addresses` this server answers on — its
+  tailnet bind and `service.allowed_hosts`; empty when it is loopback-bound behind `tailscale serve`), `ssh`
+  (`tunnel` template, `ssh_options`, `start_backend`), and `lan` / `relay` with `available: false, planned:
+  "direct-connect slice"`. There is no cloud mode.
+- Terminal (a client machine): `tolkienai connect local [--name N]` · `tolkienai connect remote <address> [--name
+  N]` (checks `GET /api/health` answers as TolkienAI) · `tolkienai connect ssh <user@host> [--local-port 18787]
+  [--remote-port 8787] [--start] [--name N]` (opens `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote>` with
+  `BatchMode=yes, PasswordAuthentication=no, KbdInteractiveAuthentication=no, PreferredAuthentications=publickey,
+  StrictHostKeyChecking=yes` — key-based, known hosts only — waits until TolkienAI answers through it, and with
+  `--start` runs `systemctl --user start tolkienai.service` on the server first) · `tolkienai connect list`.
+  Saved connections go to `<home>/connections.json`: addresses and ports only, never a token.
