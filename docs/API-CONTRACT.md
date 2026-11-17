@@ -813,3 +813,6 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   the transcript; no system prompt, no tools; counted). `--preview` / `--dry-run` only say what would happen
   (`data.messages_replaced`, `chars_replaced`). The replaced messages stay in the file under `compressions`; if the
   conversation changed meanwhile, nothing is changed.
+- Learning group (item 17; all doors): `/journey [list | edit <id> | delete <id>]` · `/learning` ·
+  `/memory-graph` — a stub until the memory slice (Slice 4): it answers that memory is not built yet
+  (`data.memory_built: false`) and points to each bot's owner-written memory (section 10.4). It writes nothing.
