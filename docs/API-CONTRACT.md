@@ -701,3 +701,23 @@ Key-gated: `ELEVENLABS_API_KEY` in `~/.tolkienai/secrets.env`. Code: `tolkienai/
   is recorded as an `audio` artifact (`source: "music"`) — fetch it with `GET /api/v1/artifacts/{id}/content`.
 - It is the owner's action only: the agent has no music tool. Calls `POST https://api.elevenlabs.io/v1/music`
   (MP3 44.1 kHz/128 kbps); confirm the request shape against ElevenLabs' current docs when the key is installed.
+
+## 19. Browser — plugin `browser` (an agent tool, no routes) **(added)**
+
+A plain text browser the chief can drive. Code: `tolkienai/plugins/browser.py` (+ `ToolGate.register`, the one
+way a plugin adds a tool); tests: `tests/test_parity_browser.py`. It adds no HTTP route: it shows up in
+`GET /api/status` → `tools` (`"browser"`) while the plugin is on, and its steps appear in the audit log and,
+when it asks, in `GET /api/v1/approvals` as requests of kind `browser`.
+
+- Tool `browser`, `action`: `open` (`url`), `read`, `click` (`link`: number), `fill` (`form`: number, `fields`:
+  {name: value}), `submit` (`form`), `back`. Text only: no JavaScript, no cookies kept, no logins, no uploads.
+- `open` / `click` follow web_fetch's rule: public http(s) addresses only (never this machine, the home network
+  or the tailnet), redirects re-checked, https→http refused, size-capped; an address the owner linked in the
+  conversation opens at once, any other asks the owner first (`browser: GET <url>`).
+- `fill` changes the form in memory; nothing is sent. Password and file fields are refused.
+- `submit` always asks the owner first; the approval card's action names the method, the address and every
+  field with its value (`browser: submit form POST https://… with q='leek', …`). A form sending from an https
+  page to an http address is refused.
+- Offered to the chief only, and only while the plugin is on; a crew bot can never be given it. It identifies
+  itself honestly (`User-Agent: TolkienAI/0 (personal text browser; no JavaScript)`); there are no
+  stealth/anti-detection features (Camofox-style browsing is a separate owner decision).

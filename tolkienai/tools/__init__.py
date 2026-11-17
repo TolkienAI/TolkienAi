@@ -118,9 +118,27 @@ class ToolGate:
         # Told about every finished tool call (name, args, context, status, result) — e.g. the Artifacts
         # plugin noting which turn wrote which file. A listener can never change or stop a result.
         self.listeners: list = []
+        # Tools a plugin adds (Hermes parity: the browser). Same gate, same path: checked, audited and
+        # approved here like the built-in ones; offered only while `active()` says so; never grantable to
+        # a crew bot (a bot's tool list only names the built-in tools).
+        self._extra: dict[str, dict] = {}
+
+    def register(self, spec: ToolSpec, handler, *, allowed: set, required: set, action, active) -> None:
+        """handler(gate, args, ctx, base, extra) -> (status, content); action(args) -> the exact action text."""
+        self._extra[spec.name] = {"spec": spec, "handler": handler, "args": (set(allowed), set(required)),
+                                  "action": action, "active": active}
+
+    def _extra_on(self, name: str) -> dict | None:
+        entry = self._extra.get(name)
+        try:
+            return entry if entry is not None and entry["active"]() else None
+        except Exception:
+            return None
 
     def specs(self) -> list[ToolSpec]:
-        return list(SPECS) if self.enabled else []
+        if not self.enabled:
+            return []
+        return list(SPECS) + [e["spec"] for n, e in self._extra.items() if self._extra_on(n)]
 
     # -- the single entry point -------------------------------------------
     def execute(self, call: ToolCall, ctx: ToolContext) -> ToolResult:
@@ -171,7 +189,8 @@ class ToolGate:
             return "refused", {"error": "Tools are switched off."}
         if not ctx.budget_left:
             return "refused", {"error": "The tool budget for this turn is used up. Answer now with what you have."}
-        if name not in self._handlers:
+        added = self._extra_on(name) if name not in self._handlers else None
+        if name not in self._handlers and added is None:
             return "refused", {"error": f"There is no tool called {name!r}."}
         if ctx.allowed_tools is not None and name not in ctx.allowed_tools:
             # A bot's tool list is enforced here, not in its prompt: asking for a tool it
@@ -181,7 +200,7 @@ class ToolGate:
             return "refused", {"error": f"This bot is not allowed to use {name}. Nothing ran. Do not try another "
                                         "way: tell the owner exactly what you would need, and ask them to allow "
                                         "this tool for you or to hand the step to the chief."}
-        allowed, required = _ARGS[name]
+        allowed, required = _ARGS[name] if added is None else added["args"]
         unknown = sorted(set(args) - allowed)
         if unknown:
             hint = (" web_fetch is GET-only by design: it cannot post, send form data, headers, cookies or "
@@ -190,6 +209,8 @@ class ToolGate:
         for key in sorted(required):
             if not isinstance(args.get(key), str) or (key != "content" and not args[key].strip()):
                 return "refused", {"error": f"'{key}' is required and must be text."}
+        if added is not None:
+            return added["handler"](self, args, ctx, base, extra)
         if name in ctx.ask_first and not self._asks_anyway(name, args, ctx):
             return self._ask_first(name, args, ctx, base, extra)
         return self._handlers[name](args, ctx, base, extra)
@@ -244,6 +265,11 @@ class ToolGate:
             return f"run command: {args.get('command')}"
         if name == "web_fetch":
             return f"GET {_no_credentials(args.get('url'))}"
+        if name in self._extra:
+            try:
+                return str(self._extra[name]["action"](args))
+            except Exception:
+                return f"{name} (could not describe)"
         return f"{name} (unknown tool)"
 
     @staticmethod
