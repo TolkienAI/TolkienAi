@@ -469,6 +469,18 @@ def cmd_telegram(args) -> int:
     return 0
 
 
+def cmd_mcp_stdio(args) -> int:
+    """Hermes parity: a stdio bridge to the MCP server plugin (the plugin must be switched on)."""
+    import os
+    from .plugins.mcp import DEFAULT_URL, TOKEN_ENV, stdio_bridge
+    token = os.environ.get(TOKEN_ENV, "").strip()
+    if not token:
+        print(f"Set {TOKEN_ENV} to a paired device's token (pair one with: tolkienai pair --name 'MCP client').",
+              file=sys.stderr)
+        return 2
+    return stdio_bridge(args.url or DEFAULT_URL, token, sys.stdin, sys.stdout)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")
@@ -555,6 +567,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("telegram", help="show the Telegram door's state, or forget the paired account")
     p.add_argument("action", nargs="?", choices=["status", "unpair"], default="status")
     p.set_defaults(func=cmd_telegram)
+
+    p = sub.add_parser("mcp-stdio", help="MCP over stdio for desktop MCP clients (token from TOLKIENAI_MCP_TOKEN)")
+    p.add_argument("--url", default=None, help="the service's MCP endpoint (default: this machine's)")
+    p.set_defaults(func=cmd_mcp_stdio)
 
     args = parser.parse_args(argv)
     try:

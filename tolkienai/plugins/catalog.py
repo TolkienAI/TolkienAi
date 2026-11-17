@@ -10,7 +10,8 @@ def builtins() -> list:
     from .delegation import Delegation
     from .discord import DiscordPlugin
     from .importers import Importers
+    from .mcp import McpServer
     from .music import Music
     from .projects import Projects
     from .scheduler import Scheduler
-    return [Importers, Delegation, Scheduler, Artifacts, Projects, DiscordPlugin, Music, Browser]
+    return [Importers, Delegation, Scheduler, Artifacts, Projects, DiscordPlugin, Music, Browser, McpServer]

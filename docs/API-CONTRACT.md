@@ -721,3 +721,27 @@ when it asks, in `GET /api/v1/approvals` as requests of kind `browser`.
 - Offered to the chief only, and only while the plugin is on; a crew bot can never be given it. It identifies
   itself honestly (`User-Agent: TolkienAI/0 (personal text browser; no JavaScript)`); there are no
   stealth/anti-detection features (Camofox-style browsing is a separate owner decision).
+
+## 20. MCP server — plugin `mcp-server` **(added)**
+
+TolkienAI's API over the Model Context Protocol. Code: `tolkienai/plugins/mcp.py`; tests:
+`tests/test_parity_mcp.py`. Standard library only.
+
+- `POST /api/v1/mcp` (`chat`, plus whatever each tool's route needs) — one JSON-RPC 2.0 message per request,
+  answered with one JSON response (MCP Streamable HTTP without the optional SSE stream; `GET` → 405). A
+  notification gets `202` and no body. Batches are refused. A request carrying an `Origin` that is not this
+  service's own host is refused (`403`) — MCP's DNS-rebinding rule. Protocol versions accepted:
+  `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list`,
+  `resources/read`.
+- Tools (each one calls the matching API route with the caller's own token, so a device's capabilities apply
+  exactly as in the API; a refusal comes back as a result with `isError: true` and the API's error object):
+  `chat` (POST /api/v1/chat, default `session_id` "mcp"), `chat_history`, `list_bots`, `give_bot_task`, `usage`,
+  `list_plugins`, `list_skills`, and — only while their plugins are on — `list_artifacts`, `list_projects`,
+  `list_jobs`.
+- Resources (read-only JSON): `tolkienai://status`, `tolkienai://usage`, `tolkienai://bots`,
+  `tolkienai://plugins`, `tolkienai://skills`, and the template `tolkienai://sessions/{session_id}`.
+- **No approvals over MCP**, by design: there is no tool to list or decide approvals. An outside AI holding a
+  token can never approve what it asked for; the owner decides on their own surfaces.
+- stdio for desktop MCP clients: `tolkienai mcp-stdio [--url …]`, with the device token in the environment
+  variable `TOLKIENAI_MCP_TOKEN` (never on the command line). One JSON-RPC message per line each way.
