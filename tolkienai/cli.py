@@ -142,6 +142,8 @@ def cmd_test_chat(args) -> int:
         print(f"Unknown brain {brain!r}. Available: {', '.join(agent.brains)}")
         return 2
     door = TerminalDoor()
+    from . import checkpoints
+    checkpoints.watch(agent.tools, paths.home_dir)       # a workspace checkpoint before each turn's first write
     print(f"TolkienAI test chat · brain: {brain} · session: {args.session}")
     print(f"Token counter file: {agent.ledger.path}")
     if args.message:

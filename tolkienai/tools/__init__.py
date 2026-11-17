@@ -118,6 +118,9 @@ class ToolGate:
         # Told about every finished tool call (name, args, context, status, result) — e.g. the Artifacts
         # plugin noting which turn wrote which file. A listener can never change or stop a result.
         self.listeners: list = []
+        # Told just before a tool runs (name, args, context) — e.g. a workspace checkpoint before the
+        # first file write of a turn. Like listeners, they can never change or stop the call.
+        self.before_listeners: list = []
         # Tools a plugin adds (Hermes parity: the browser). Same gate, same path: checked, audited and
         # approved here like the built-in ones; offered only while `active()` says so; never grantable to
         # a crew bot (a bot's tool list only names the built-in tools).
@@ -158,6 +161,11 @@ class ToolGate:
 
         started = time.monotonic()
         extra: dict = {}
+        for listener in list(self.before_listeners):
+            try:
+                listener(call.name, args, ctx)
+            except Exception as exc:                  # a courtesy, never part of the call
+                log.warning("tool_before_listener_failed", extra={"tool": call.name, "error": str(exc)[:300]})
         try:
             status, content = self._checked(call.name, args, ctx, base, extra)
         except (JailError, FetchRefused) as exc:

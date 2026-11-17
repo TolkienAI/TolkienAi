@@ -219,6 +219,8 @@ class WebApp:
         self.router = PluginRouter(self, builtins=plugins)
         self.plugins = self.router.registry
         self.agent.delegation = self._delegation_plan   # Advanced Delegation, asked by the crew per task
+        from .. import checkpoints                     # a workspace checkpoint before each turn's first write
+        checkpoints.watch(self.agent.tools, lambda: self.crew.bots.path.parent)
 
     def _delegation_plan(self, text: str, bot: dict) -> dict | None:
         plugin = self.plugins.builtin("advanced-delegation")

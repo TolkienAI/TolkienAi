@@ -80,6 +80,18 @@ class SlashContext:
     def sessions(self):
         return self.agent.sessions
 
+    @property
+    def home(self):
+        """The owner's data folder (where checkpoints and snapshots live)."""
+        if self.crew is not None:
+            return self.crew.bots.path.parent
+        from .. import paths
+        return paths.home_dir()
+
+    @property
+    def workspace(self):
+        return self.agent.tools.workspace.root
+
 
 @dataclass
 class Command:

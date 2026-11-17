@@ -778,3 +778,13 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   logged in the turn's `tools_used` as `(steer)`; with nothing running it joins the next message; at most five
   wait. `/btw <question>` — answered from a copy of the conversation with no tools; the conversation itself
   is not changed (the copy is kept, marked `closed`).
+- Checkpoints group (item 12; terminal and apps; `approvals`): `/rollback [N] [--all]` — lists workspace
+  checkpoints (one is taken automatically just before the agent's first file write in each turn), or restores
+  one: files the agent left are restored, files the owner edited by hand since are kept (unless `--all`), files
+  made after the checkpoint are moved to `workspace/.rollback-kept/<id>/` (never deleted), and a "before
+  rollback" checkpoint is taken first (`data.before`). `/snapshot [create [reason] | restore <id|N> [--yes] |
+  prune [keep]]` · `/snap` — zip snapshots of config + state (`config.json`, bots and their files, commands,
+  routines, plugins, jobs, projects, delegation, artifacts, `state/`); never `secrets.env`, sign-ins or the audit
+  log. Restore without `--yes` only says what it would overwrite; with it, it snapshots the current state first.
+  Code: `tolkienai/checkpoints.py` — `restore_point(home, workspace, reason)` is the shared "restore point first"
+  for Tech Support Mode's fix half (not built yet).
