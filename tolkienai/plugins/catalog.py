@@ -7,4 +7,5 @@ from __future__ import annotations
 def builtins() -> list:
     from .delegation import Delegation
     from .importers import Importers
-    return [Importers, Delegation]
+    from .scheduler import Scheduler
+    return [Importers, Delegation, Scheduler]

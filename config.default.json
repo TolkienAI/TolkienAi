@@ -73,6 +73,7 @@
     "app": {"enabled": true, "domain": "private", "tools": true},
     "watch": {"enabled": false, "domain": "private"},
     "crew": {"enabled": true, "domain": "private", "tools": true},
+    "jobs": {"enabled": true, "domain": "private", "tools": false},
     "public_tryit": {"enabled": false, "domain": "public"}
   },
   "telegram": {

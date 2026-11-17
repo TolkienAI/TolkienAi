@@ -588,3 +588,33 @@ tests: `tests/test_parity_delegation.py`.
 - Guarantees: a profile's tools are intersected with the bot's own (never widened); the chief is never given a
   profile; a bot on an abliterated brain is never re-routed; if a route's brain is gone when the task starts,
   the task runs on the bot's own brain and its progress says so.
+
+## 14. Scheduled jobs — plugin `scheduled-jobs` **(added)**
+
+Cron-like jobs run by the service. Code: `tolkienai/plugins/scheduler.py`, `tolkienai/cron.py`;
+tests: `tests/test_parity_jobs.py`. Routines (10.9) are unchanged and separate.
+
+- `GET /api/v1/jobs` (`chat`) → `{"ok", "jobs": [job], "kinds": ["chat", "act"], "engine": {"running",
+  "poll_s", "min_gap_s"}}`.
+- `POST /api/v1/jobs` (`approvals`) `{"prompt", "schedule": "0 8 * * mon-fri", "kind": "chat"|"act",
+  "title"?, "bot"?, "brain"? (chat jobs only), "session_id"?, "enabled"?}` → `{"ok", "job"}`.
+- `GET /api/v1/jobs/{id}` (`chat`) · `PUT /api/v1/jobs/{id}` (`approvals`) `{"title"?, "prompt"?, "schedule"?,
+  "enabled"?}` · `DELETE /api/v1/jobs/{id}` (`approvals`) → `{"ok", "deleted"}`.
+- `POST /api/v1/jobs/{id}/enable` · `POST /api/v1/jobs/{id}/disable` (`approvals`) → `{"ok", "job"}`.
+- `POST /api/v1/jobs/{id}/ask-again` (`approvals`) — a refused / lapsed act job files a new approval request.
+- `POST /api/v1/jobs/{id}/run` (`approvals`) — run it now → `{"ok", "run": {"at", "status", ...}}`.
+- A job: `{"id": "j-1a2b3c4d", "title", "kind", "prompt", "schedule", "bot", "brain", "session_id",
+  "enabled", "state": "active"|"awaiting_approval"|"refused", "approval_id", "needs_approval", "created_at",
+  "updated_at", "next_run_at", "last_run_at", "runs", "running", "last_error", "last_result",
+  "history": [{"at", "status": "done"|"handed"|"failed", "turn_id"?, "task_id"?, "preview"?, "error"?}]}`.
+- **chat** jobs read and answer only: a turn on the `jobs` door, which has no tools. No approval needed. The
+  exchange goes into `session_id` (default `job-<id>`), readable with `GET /api/v1/chat/history`.
+- **act** jobs are handed to a bot (default the chief) as a crew task (`how: "job"`, `door: "job"`,
+  `by: "job:<id>"`), so every tool call still goes through the allowlist and asks the owner when it is not on
+  it. Creating one — or changing its prompt or schedule — files a request of kind `scheduled_job` in the normal
+  approval queue (`GET /api/v1/approvals`; decide with the usual approve/deny). The job does not run until the
+  yes; no answer in 10 minutes is no (`state: "refused"`).
+- Schedules: five-field cron (`*`, numbers, lists, ranges, `*/n` steps, `jan`…, `sun`…), or `@hourly`,
+  `@daily`, `@weekly`, `@monthly`, `@yearly`. Faster than every 5 minutes is refused. Service machine's local
+  time. A job missed while the service was off runs once when it is back. A job never confirms an abliterated
+  brain.
