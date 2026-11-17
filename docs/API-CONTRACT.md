@@ -788,3 +788,8 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   log. Restore without `--yes` only says what it would overwrite; with it, it snapshots the current state first.
   Code: `tolkienai/checkpoints.py` — `restore_point(home, workspace, reason)` is the shared "restore point first"
   for Tech Support Mode's fix half (not built yet).
+- Builder group (item 13; terminal and apps; `approvals`): `/worktree [new [name] | list | prune [--dry-run]]` —
+  isolated working trees of the repo under `<repo>/.build/wt-<name>`, made the way the builder-driver makes a
+  build's staging copy: a standalone `git clone --no-hardlinks` at the live commit with its remote removed.
+  Deliberately not `git worktree` (that would share the live repo's `.git`). `list` shows yours (`wt-…`) and the
+  builder's (`build-…`) with uncommitted changes and commits; `prune` removes only your unchanged trees.
