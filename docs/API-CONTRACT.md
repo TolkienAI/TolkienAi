@@ -684,3 +684,20 @@ Chat-only, to start. Code: `tolkienai/plugins/discord.py`; tests: `tests/test_pa
 - Core change that goes with it: `Agent.turn` adds the owner's standing context (soul, memory, skills) only on
   private-domain doors.
 - Slack and Teams doors: not built (follow-ups).
+
+## 18. ElevenLabs Music — plugin `elevenlabs-music` **(added)**
+
+Key-gated: `ELEVENLABS_API_KEY` in `~/.tolkienai/secrets.env`. Code: `tolkienai/plugins/music.py`; tests:
+`tests/test_parity_music.py`.
+
+- `GET /api/v1/music` (`chat`) → `{"ok", "state": "ready"|"not_configured", "detail", "made_today": [{"epoch",
+  "path", "seconds", "bytes", "by"}], "max_per_day", "seconds": {"min": 10, "max": 300}}`.
+- `POST /api/v1/music` (`approvals`) `{"prompt", "seconds": 10..300 (default 30), "instrumental"?: bool}` →
+  `{"ok", "music": {"path": "music/<time>-<slug>.mp3", "seconds", "bytes", "artifact": artifact | null,
+  "left_today"}}`. Without a key: `409 conflict` with what to set. ElevenLabs refusing or unreachable:
+  `502 brain_error` (the key is never in the message). More than `music.max_per_day` (default 10) in 24 hours:
+  `429 rate_limited`.
+- The audio goes into the workspace under `music/` (a new file every time) and, with the Artifacts plugin on,
+  is recorded as an `audio` artifact (`source: "music"`) — fetch it with `GET /api/v1/artifacts/{id}/content`.
+- It is the owner's action only: the agent has no music tool. Calls `POST https://api.elevenlabs.io/v1/music`
+  (MP3 44.1 kHz/128 kbps); confirm the request shape against ElevenLabs' current docs when the key is installed.
