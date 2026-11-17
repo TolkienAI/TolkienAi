@@ -800,3 +800,10 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   they wait on (so nothing runs and they stop waiting), drops their answers; crew tasks are not killed mid-step.
   `/agents` · `/tasks` (all doors) — the crew and what each bot is doing, open crew tasks, background turns,
   approvals waiting.
+- Handoff group (item 15; all doors): `/handoff <telegram|discord>` — carry on this conversation in that door:
+  a note goes into `<home>/state/handoffs.json`, the door picks it up within seconds (Telegram's watcher,
+  Discord's poll), switches the owner's chat to the conversation and says "Continuing … here". This
+  conversation is unchanged. A door that is not set up is refused in plain words. `/branch [--here] [name]` ·
+  `/fork` — a copy of this conversation (`forked_from`); `--here` switches to it in this door, otherwise it is
+  handed to the owner's messaging door (Telegram if set up, else Discord) and you stay in the original. Notes
+  older than an hour are dropped. Slack / Matrix doors do not exist.

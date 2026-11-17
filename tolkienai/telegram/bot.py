@@ -604,10 +604,25 @@ class TelegramBot:
             except Exception as exc:
                 log.error("telegram_turn_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
 
+    def watch_handoffs_once(self) -> bool:
+        """A conversation handed to this door (/handoff, /branch — Hermes parity): switch the owner's chat to
+        it and say so. Returns whether one arrived."""
+        from ..handoff import HandoffInbox, arrival_text
+        entry = HandoffInbox(self.state_path.parent / "handoffs.json").take(DOOR)
+        if entry is None:
+            return False
+        readable, owner = self._owner()
+        if not readable or owner is None:
+            return False
+        self._save_state(session_override=entry["session_id"])
+        self.say(owner, arrival_text(entry))
+        return True
+
     def run_watcher(self, stop: threading.Event, interval_s: float = 1.0) -> None:
         while not stop.wait(interval_s):
             try:
                 self.watch_approvals_once()
+                self.watch_handoffs_once()
             except Exception as exc:
                 log.error("telegram_watch_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
 

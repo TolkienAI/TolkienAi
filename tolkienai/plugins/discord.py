@@ -207,6 +207,7 @@ class DiscordDoor:
         """Read each watched channel once; answer what should be answered. Returns turns run."""
         if self.me is None:
             self.startup()
+        self.take_handoff()
         dms = set(self._state()["dm"].values())
         answered = 0
         for cid in list(self.watching):
@@ -271,6 +272,17 @@ class DiscordDoor:
             return True, False
 
         return self._change(check)
+
+    def take_handoff(self) -> bool:
+        """A conversation handed to this door (/handoff, /branch): the owner's DM carries on with it."""
+        from ..handoff import HandoffInbox, arrival_text
+        entry = HandoffInbox(self.state_path.parent / "handoffs.json").take("discord")
+        cid = self._state()["dm"].get(self.owner) if (entry and self.owner) else None
+        if not cid:
+            return False
+        self._change(lambda d: d.setdefault("session", {}).__setitem__(cid, entry["session_id"]))
+        self._say(cid, arrival_text(entry), None)
+        return True
 
     def owner_session(self, cid: str) -> str:
         return (self._state().get("session") or {}).get(cid) or f"discord-{cid}"
