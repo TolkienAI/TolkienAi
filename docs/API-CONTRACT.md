@@ -793,3 +793,10 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   build's staging copy: a standalone `git clone --no-hardlinks` at the live commit with its remote removed.
   Deliberately not `git worktree` (that would share the live repo's `.git`). `list` shows yours (`wt-…`) and the
   builder's (`build-…`) with uncommitted changes and commits; `prune` removes only your unchanged trees.
+- Background group (item 14): `/bg <prompt>` (terminal and apps) — runs the prompt as a turn in a new
+  conversation (`data.session_id`) on a background thread, at most three at once, under the same door rules
+  (tools, allowlist, approval queue); its answer is reported into the asking conversation as a message with
+  `kind: "background"`. `/stop` (`approvals`) — marks every background turn stopped, abandons the approvals
+  they wait on (so nothing runs and they stop waiting), drops their answers; crew tasks are not killed mid-step.
+  `/agents` · `/tasks` (all doors) — the crew and what each bot is doing, open crew tasks, background turns,
+  approvals waiting.
