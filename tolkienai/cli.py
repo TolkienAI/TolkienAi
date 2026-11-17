@@ -156,6 +156,17 @@ def cmd_test_chat(args) -> int:
     slash = registry()
     session = args.session
     state: dict = {}
+
+    def run_turns(text: str | None) -> None:
+        """One turn, then each queued prompt in order (/queue), until the queue is empty."""
+        while text:
+            _one_turn(agent, door, session, brain, text, args.approval_timeout)
+            follow = slash.run("/queue next", SlashContext(agent=agent, session_id=session, door="cli", brain=brain,
+                                                           state=state))
+            text = follow.send if follow is not None else None
+            if text:
+                print(f"\n[queued] you> {text}", end="")
+
     while True:
         try:
             text = _ask_line("\nyou> ", state.pop("prefill", None)).strip()
@@ -172,7 +183,7 @@ def cmd_test_chat(args) -> int:
             session = _carry_out(reply, session, state)
             if reply.send:
                 print(f"\nyou> {reply.send}", end="")
-                _one_turn(agent, door, session, brain, reply.send, args.approval_timeout)
+                run_turns(reply.send)
             continue
         if text == "/brains":
             _print_brains(agent)
@@ -188,7 +199,7 @@ def cmd_test_chat(args) -> int:
         elif text.startswith("/"):
             print("Unknown command. /commands lists them all.")
         else:
-            _one_turn(agent, door, session, brain, text, args.approval_timeout)
+            run_turns(text)
 
 
 def _ask_line(prompt: str, prefill: str | None) -> str:

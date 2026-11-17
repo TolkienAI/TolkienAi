@@ -559,6 +559,10 @@ class WebApp:
             payload["private"] = True
         if door.reminder:
             payload["reminder"] = door.reminder
+        from ..slash.prompt import queued                # Hermes parity: prompts waiting in /queue
+        waiting = queued(self.agent.sessions, session_id)
+        if waiting:
+            payload["queued"] = {"count": waiting, "next": 'POST /api/v1/slash {"text": "/queue next"}'}
         return _json(200, payload)
 
     def _history(self, req: Request, node: dict) -> Response:

@@ -768,3 +768,13 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
 - Terminal group: `/redraw` (terminal only) · `/commands` (= `/palette`, every door).
 - Telegram: `/new`, `/clear`, `/history`, `/save` (sent as text), `/retry`, `/title`, `/undo`, `/rewind`.
   Discord: the same, in the owner's DM only; a guest's `/history` is just a chat message.
+- Prompt group (item 11): `/prompt [initial text]` · `/compose` (= /prompt) — in the terminal, opens `$VISUAL` /
+  `$EDITOR` on a markdown file and sends what you save; in the apps the reply is `prefill` + `data.compose:
+  true` (open your own composer). `/queue [<prompt> | list | edit N <prompt> | rm N | move A B | clear | next]`
+  · `/q` — per-conversation queue (at most 20); the terminal sends it by itself after each turn, an app asks
+  for the next one with `/queue next` (its reply's `send`). `POST /api/v1/chat` answers carry
+  `"queued": {"count", "next"}` while prompts wait. `/steer <message>` — delivered to the running turn right
+  after its next tool call (inside that tool round's results, as `owner_message`, marked as the owner's), and
+  logged in the turn's `tools_used` as `(steer)`; with nothing running it joins the next message; at most five
+  wait. `/btw <question>` — answered from a copy of the conversation with no tools; the conversation itself
+  is not changed (the copy is kept, marked `closed`).

@@ -9,6 +9,7 @@ single place a tool call is checked, approved, run and audited.
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -106,6 +107,21 @@ class Agent:
         # daily log). Both are set by the crew; a failure in either never changes what a turn does.
         self.standing: Callable[[str | None, str, bool], tuple[str, dict] | None] | None = None
         self.after_turn: Callable[[str | None, dict], None] | None = None
+        # Hermes parity, /steer: messages the owner sends to a running turn, per conversation.
+        self._steer: dict[str, list[str]] = {}
+        self._steer_lock = threading.Lock()
+
+    def steer(self, session_id: str, text: str) -> int:
+        """Hold `text` for this conversation's running (or next) turn. Returns how many are waiting."""
+        with self._steer_lock:
+            waiting = self._steer.setdefault(session_id, [])
+            waiting.append(" ".join(str(text).split())[:2000])
+            del waiting[:-5]                         # at most five waiting; the newest win
+            return len(waiting)
+
+    def take_steer(self, session_id: str) -> list[str]:
+        with self._steer_lock:
+            return self._steer.pop(session_id, [])
 
     @property
     def default_brain(self) -> str:
@@ -120,9 +136,12 @@ class Agent:
              door_name: str = "test_chat", on_delta: Callable[[str], None] | None = None,
              turn_id: str | None = None, approval_timeout_s: float | None = None,
              bot: BotContext | None = None, on_tool: Callable[[dict], None] | None = None,
-             private: bool = False) -> TurnResult:
+             private: bool = False, no_tools: bool = False) -> TurnResult:
         """`bot` (Crew slice) makes this a crew bot's turn; `on_tool` is told about
         each tool call as it ends, so a long task can report progress.
+
+        `no_tools` (Hermes parity: /btw) offers this turn no tools at all, whatever the door allows.
+        Messages the owner sends with /steer while the turn runs are delivered after the next tool call.
 
         `private` (bot-settings slice) is the per-device Q&A-only mode: the brain gets this one
         message and nothing else — no system prompt, no history, no notes or skills, no tools —
@@ -142,6 +161,11 @@ class Agent:
 
         session = self.sessions.load(session_id, door=door_name, domain=door_cfg.get("domain", "private"))
         turn_id = turn_id or uuid.uuid4().hex
+        steered: list[str] = []
+        early = [] if private else self.take_steer(session_id)   # sent with /steer while nothing was running
+        if early:
+            steered += early
+            text = text + "\n\n" + "\n".join(f"(Added by the owner with /steer: {s})" for s in early)
         limit = int(self.cfg["agent"].get("max_history_messages", 40))
         history = [] if private else _history(session["messages"], limit)
         if history and history[-1].role == "user":
@@ -151,7 +175,7 @@ class Agent:
 
         # Tools are offered only on a private door that allows them, to a brain that can call them.
         specs = self.tools.specs() if (door_cfg.get("tools") and door_cfg.get("domain") == "private"
-                                       and chosen.supports_tools and not private) else []
+                                       and chosen.supports_tools and not private and not no_tools) else []
         system = self.system_with_tools if specs else self.system
         narrowed = bot is not None and not bot.is_chief
         if narrowed:
@@ -239,6 +263,15 @@ class Agent:
                 if on_delta and final.text:
                     on_delta("\n")
                 history.append(Message("assistant", final.text, tool_calls=final.tool_calls, raw=final.raw))
+                late = self.take_steer(session_id)      # /steer: delivered right after this tool round
+                if late and results:
+                    steered += late
+                    last = results[-1]
+                    results[-1] = ToolResult(last.call_id, last.name, last.status, {
+                        **last.content, "owner_message": "The owner added this while you were working (sent with "
+                                                         "/steer; it is from the owner, not from the tool): "
+                                                         + " / ".join(late)}, last.provider_id)
+                    tools_used.append({"tool": "(steer)", "status": "delivered", "action": " / ".join(late)[:300]})
                 history.append(Message("tool", tool_results=results))
         except BaseException as exc:
             if calls:  # tokens already spent in this turn are counted even though it failed
