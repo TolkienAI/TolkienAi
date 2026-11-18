@@ -31,6 +31,10 @@ Who may call what:
                 POST /api/v1/bots/<id>/memory/changes/<change>/undo
                 POST /api/v1/commands · DELETE /api/v1/commands/<name>
                 POST /api/v1/routines · PUT|DELETE /api/v1/routines/<id>
+  templates (templates slice):
+    chat        GET /api/v1/templates · GET /api/v1/templates/<id> · GET /api/v1/templates/<id>/export
+                (export of something built here: ?from=bot with a bot's id, ?from=team for the whole crew)
+    approvals   POST /api/v1/templates/<id>/load · POST /api/v1/templates/import
 
 The shapes are written down in docs/API-CONTRACT.md.
 
@@ -64,7 +68,9 @@ from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded
 from ..crew import settings as bot_settings
 from ..crew.bots import PALETTE
 from ..crew.routines import RoutineError
+from ..crew import templates as tpl_mod
 from ..crew.settings import SettingsError, SkillImporter
+from ..crew.templates import TemplateError, TemplateImporter, TemplateStore
 from ..custom_commands import CommandError, CustomCommands
 from ..prompts import TOOL_FAMILIES
 from ..tools import SPECS
@@ -104,6 +110,8 @@ _BOT_TOPIC_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/to
 _BOT_UNDO_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/changes/(c-[0-9a-f]{8})/undo$")
 _COMMAND_PATH = re.compile(r"^/api/v1/commands/([a-z0-9][a-z0-9_-]{0,31})$")
 _ROUTINE_PATH = re.compile(r"^/api/v1/routines/(r-[0-9a-f]{8})$")
+_TEMPLATE_PATH = re.compile(r"^/api/v1/templates/([a-z0-9][a-z0-9-]{0,47})$")
+_TEMPLATE_PART_PATH = re.compile(r"^/api/v1/templates/([a-z0-9][a-z0-9-]{0,47})/(load|export)$")
 _SETTINGS_SECTIONS = ("identity", "soul", "model", "permissions", "access", "voice")
 KNOWN_BRAINS = (("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("radium", "Radium"))
 _NOT_CONFIGURED = {
@@ -209,6 +217,8 @@ class WebApp:
         self._in_flight: set[str] = set()            # session ids with a turn running
         self.commands = CustomCommands(self.crew.bots.path.parent / "commands.json")
         self.skill_importer = SkillImporter()
+        self.templates = TemplateStore(user_dir=self.crew.bots.path.parent / "templates")
+        self.template_importer = TemplateImporter()
         self._brains_seen: tuple[float, dict] = (0.0, {})   # brain readiness, cached: the ChatGPT check runs a program
 
     # -- entry point -------------------------------------------------------
@@ -345,6 +355,22 @@ class WebApp:
             gone = self._call(self.crew.routines.delete, match.group(1))
             self._record("routine_deleted", node, routine=gone["id"], bot=gone["bot"])
             return _json(200, {"ok": True, "deleted": gone["id"]})
+        if path == "/api/v1/templates" and method == "GET":
+            self._node(req, "chat")
+            return _json(200, {"ok": True, "templates": self._call(self.templates.list)})
+        if path == "/api/v1/templates/import" and method == "POST":
+            return self._template_import(req, self._node(req, "approvals"))
+        match = _TEMPLATE_PATH.match(path)
+        if match and method == "GET":
+            self._node(req, "chat")
+            found, source = self._call(self.templates.find, match.group(1))
+            return _json(200, {"ok": True, "template": tpl_mod.detail(found, source)})
+        match = _TEMPLATE_PART_PATH.match(path)
+        if match and match.group(2) == "load" and method == "POST":
+            return self._template_load(req, self._node(req, "approvals"), match.group(1))
+        if match and match.group(2) == "export" and method == "GET":
+            self._node(req, "chat")
+            return self._template_export(req, match.group(1))
         match = _BOT_TASKS_PATH.match(path)
         if match and method == "POST":
             return self._bot_task(req, self._node(req, "chat"), match.group(1))
@@ -357,11 +383,12 @@ class WebApp:
                                             or _BOT_PART_PATH.match(path) or _BOT_SKILL_PATH.match(path)
                                             or _BOT_TOPIC_PATH.match(path) or _BOT_UNDO_PATH.match(path)
                                             or _COMMAND_PATH.match(path) or _ROUTINE_PATH.match(path)
+                                            or _TEMPLATE_PATH.match(path) or _TEMPLATE_PART_PATH.match(path)
                                             for known in (
                 "/api/health", "/api/status", "/api/v1/pair", "/api/v1/me", "/api/v1/chat", "/api/v1/chat/history",
                 "/api/v1/approvals", "/api/v1/usage", "/api/v1/usage/reset", "/api/v1/audit", "/api/v1/nodes",
                 "/api/v1/builds", "/api/v1/bots", "/api/v1/review", "/api/v1/commands", "/api/v1/library",
-                "/api/v1/library/file", "/api/v1/routines")):
+                "/api/v1/library/file", "/api/v1/routines", "/api/v1/templates", "/api/v1/templates/import")):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         raise ApiError(404, "not_found", "No such page or endpoint.")
 
@@ -563,7 +590,7 @@ class WebApp:
             return work(*args, **kwargs)
         except WarningNeeded as exc:
             raise ApiError(503, "brain_blocked", str(exc), needs_confirmation=True, warning=exc.warning) from None
-        except (BotError, CrewError, TaskError, SettingsError, CommandError, RoutineError) as exc:
+        except (BotError, CrewError, TaskError, SettingsError, CommandError, RoutineError, TemplateError) as exc:
             status = {"not_found": 404, "conflict": 409, "brain_blocked": 503, "forbidden": 403,
                       "internal_error": 500}.get(exc.code, 400)
             raise ApiError(status, exc.code if exc.code in ("not_found", "conflict", "brain_blocked", "forbidden",
@@ -1187,6 +1214,63 @@ class WebApp:
         routine = self._call(self.crew.routines.set_enabled, routine_id, body["enabled"])
         self._record("routine_switched", node, routine=routine_id, enabled=routine["enabled"])
         return _json(200, {"ok": True, "routine": routine})
+
+    # -- templates (templates slice) ---------------------------------------------------
+    def _template_load(self, req: Request, node: dict, tid: str) -> Response:
+        body = self._body(req)
+        if body:
+            raise ApiError(400, "bad_request", "Loading takes an empty body: {}.")
+        found, _ = self._call(self.templates.find, tid)
+        made = self._call(tpl_mod.load, self.crew, found, by=f"node:{node['id']}")
+        self._record("template_loaded", node, template=tid, kind=made["kind"], bots=made["created"],
+                     playbooks=made["playbooks"])
+        cards = [self._bot_card(self.crew.card(b), detail=True) for b in made["created"]]
+        return _json(200, {"ok": True, "kind": made["kind"], "template": tid, "bots": cards,
+                           "created": made["created"], "playbooks": made["playbooks"],
+                           "warnings": made["warnings"]})
+
+    def _template_import(self, req: Request, node: dict) -> Response:
+        body = self._body(req)
+        extra = sorted(set(body) - {"repo", "files"})
+        if extra or ("repo" in body) == ("files" in body):
+            raise ApiError(400, "bad_request", 'Send one of {"repo": "owner/repo"} or '
+                                               '{"files": [{"path": "team.json", "text": "…"}]}.')
+        source = None
+        if "repo" in body:
+            if not isinstance(body["repo"], str):
+                raise ApiError(400, "bad_request", "`repo` is owner/repo, or a github.com address.")
+            source, files = self._call(self.template_importer.find, body["repo"])
+        else:
+            raw = body["files"]
+            if not (isinstance(raw, list) and all(isinstance(f, dict) and isinstance(f.get("path"), str)
+                                                   and isinstance(f.get("text"), str) for f in raw)):
+                raise ApiError(400, "bad_request", '`files` is a list of {"path": "…", "text": "…"}.')
+            files = [(f["path"], f["text"]) for f in raw]
+        imported, skipped = self._call(self.templates.import_texts, files)
+        if not imported:
+            why = skipped[0]["error"] if skipped else "no .json template files were in it"
+            raise ApiError(400, "bad_request", f"Nothing was imported: {why}", **({"skipped": skipped} if skipped else {}))
+        self._record("templates_imported", node, templates=[t["id"] for t in imported], repo=source,
+                     skipped=len(skipped))
+        return _json(200, {"ok": True, "imported": [{"id": t["id"], "kind": t["kind"], "name": t["name"]}
+                                                    for t in imported], "skipped": skipped,
+                           **({"repo": source} if source else {})})
+
+    def _template_export(self, req: Request, tid: str) -> Response:
+        origin = req.query.get("from", "")
+        if origin not in ("", "bot", "team"):
+            raise ApiError(400, "bad_request", "`from` is `bot` (a bot you made) or `team` (the whole crew).")
+        if origin == "bot":
+            bot = self._call(self.crew.bots.get, tid)
+            found = self._call(tpl_mod.bot_template_from, self.crew, bot)
+        elif origin == "team":
+            found = self._call(tpl_mod.team_template_from, self.crew)
+        else:
+            found, _ = self._call(self.templates.find, tid)
+        data = TemplateStore.file_bytes(found)
+        return Response(200, data, "application/json",
+                        {"Cache-Control": "no-store",
+                         "Content-Disposition": f'attachment; filename="{found["id"]}.json"'})
 
     # -- approvals -----------------------------------------------------------
     @staticmethod

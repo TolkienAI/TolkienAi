@@ -501,3 +501,30 @@ only. `PATCH` (section 7) still works as before.
 prompt, no history, no soul, memory or skills, no tools — and no hand-over to a bot. The exchange is not
 written into the conversation, so it never becomes context later. The token counter still counts it, and
 the reply carries `"private": true`. It is per message: the app keeps the switch per device.
+
+### 10.11 Templates
+
+Ready-made bots and whole teams, as plain JSON files: the starters in the repo's `templates/` folder, and ones
+the owner imported (kept in `~/.tolkienai/templates/`). Format, loader rules and the file layout are written at
+the top of `tolkienai/crew/templates.py`. All answers carry `"ok": true`.
+
+- `GET /api/v1/templates` (chat) → `{"templates": [card]}`; a card is `{"id", "kind": "bot"|"team", "name",
+  "blurb", "category", "description", "try", "notes": [], "avatar": {"color", "glyph"}, "bots", "playbooks",
+  "connectors": [], "source": "builtin"|"imported"}`. Starters first (bots, then teams), then imported.
+- `GET /api/v1/templates/{id}` (chat) → `{"template": card + "members": [{"name", "blurb", "tools", "model",
+  "skills", "routines"}] + "playbooks": [{"title", "summary", "steps"}]}` — what a load will create.
+- `POST /api/v1/templates/{id}/load` (approvals) body `{}` → `{"kind", "template", "bots": [bot card as in GET
+  /bots/{id}], "created": ["id"], "playbooks": ["play-…"], "warnings": []}`. All or nothing. 409 if a bot with
+  a name in the template already exists (nothing is made) or the crew has no room. Routines arrive paused. A
+  `model` this install lacks falls back to the default brain (a warning says so). A team's playbooks become
+  the chief's skills named `play-<title>`.
+- `POST /api/v1/templates/import` (approvals) `{"repo": "owner/repo"}` (or a github.com address) or
+  `{"files": [{"path", "text"}]}` → `{"imported": [{"id", "kind", "name"}], "skipped": [{"path", "error"}],
+  "repo"?}`. 400 if nothing could be imported (`skipped` lists why, when there are files). JSON only: `.yaml`
+  and `.yml` files are skipped with a message. An imported id never replaces a starter or an earlier import
+  (it gets `-2`, `-3`…). Nothing in a template is ever run.
+- `GET /api/v1/templates/{id}/export` (chat) → the template file (`application/json`, `Content-Disposition:
+  attachment`). To share something built here: `GET /api/v1/templates/{bot id}/export?from=bot` (that bot's
+  card, soul, tools, permissions, access, skills and routines — never its memory, logs or picture) and
+  `GET /api/v1/templates/team/export?from=team` (every bot but the chief, plus the chief's playbooks).
+  The chief itself cannot be exported as a bot (400); a crew with no bots has no team (404).
