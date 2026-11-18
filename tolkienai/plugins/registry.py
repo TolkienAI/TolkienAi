@@ -73,7 +73,7 @@ def builtin_classes() -> list[type[Plugin]]:
 
 
 class PluginRegistry:
-    def __init__(self, host: PluginHost, builtins: list[type[Plugin]] | None = None):
+    def __init__(self, host: PluginHost, builtins: list[type[Plugin]] | None = None, load_git: bool = True):
         self.host = host
         host.plugins = self
         self._builtins: dict[str, Plugin] = {}
@@ -90,6 +90,27 @@ class PluginRegistry:
                 log.error("plugin_load_failed", extra={"plugin": getattr(cls, "id", "?"), "error": str(exc)[:300]})
         self._local_cache: tuple[float, dict[str, LocalPlugin], list[str]] = (0.0, {}, [])
         self._lock = threading.Lock()
+        # Code plugins the owner installed from Git (plugins/gitcode.py): tools only, through the tool gate.
+        from .gitcode import GitPlugins
+        self.git = GitPlugins(self)
+        self._git: dict[str, Plugin] = {}
+        self._load_git = load_git
+        self._git_seen = None
+        try:
+            installed = sorted(self.git.records()) if load_git else []
+        except Exception as exc:                     # an unreadable record never stops the service
+            installed = []
+            self.problems.append(f"code plugins: {exc}")
+        self._git_seen = self._git_stamp()
+        for plugin_id in installed:
+            if plugin_id in self._builtins:
+                self.problems.append(f"{plugin_id}: a Git code plugin with a built-in plugin's id is not loaded")
+                continue
+            try:
+                self.reload_git(plugin_id)
+            except Exception as exc:                 # one bad record never stops the others
+                self.problems.append(f"{plugin_id}: the code plugin record is unreadable ({exc.__class__.__name__})")
+                log.error("code_plugin_unreadable", extra={"plugin": plugin_id, "error": str(exc)[:300]})
 
     # -- where things are -------------------------------------------------------
     @property
@@ -112,7 +133,7 @@ class PluginRegistry:
                 if not sub.is_dir() or sub.name.startswith("."):
                     continue
                 try:
-                    manifest = read_manifest(sub, set(self._builtins))
+                    manifest = read_manifest(sub, set(self._builtins) | set(self._git))
                     found[manifest["id"]] = LocalPlugin(self.host, sub, manifest)
                 except PluginError as exc:
                     problems.append(str(exc))
@@ -121,16 +142,85 @@ class PluginRegistry:
 
     def all(self) -> list[Plugin]:
         found, _ = self._locals()
-        return list(self._builtins.values()) + list(found.values())
+        self.sync_git()
+        return list(self._builtins.values()) + list(found.values()) + list(self._git.values())
 
     def get(self, plugin_id: str) -> Plugin:
-        plugin = self._builtins.get(plugin_id) or self._locals()[0].get(plugin_id)
+        self.sync_git()
+        plugin = (self._builtins.get(plugin_id) or self._git.get(plugin_id)
+                  or self._locals()[0].get(plugin_id))
         if plugin is None:
             raise PluginError(f"There is no plugin {plugin_id!r}.", "not_found")
         return plugin
 
     def builtin(self, plugin_id: str) -> Plugin | None:
         return self._builtins.get(plugin_id)
+
+    # -- Git code plugins -------------------------------------------------------------
+    def _git_stamp(self):
+        try:
+            st = self.git.record_file.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def sync_git(self) -> None:
+        """Pick up installs and removals made by another process (the terminal) without a restart."""
+        if not self._load_git:
+            return
+        stamp = self._git_stamp()
+        if stamp == self._git_seen:
+            return
+        self._git_seen = stamp
+        try:
+            records = self.git.records()
+        except Exception:
+            return
+        for plugin_id in list(self._git):
+            if plugin_id not in records:
+                self.drop_git(plugin_id)
+        for plugin_id, rec in records.items():
+            loaded = self._git.get(plugin_id)
+            if plugin_id in self._builtins or (loaded is not None and loaded.record.get("commit") == rec.get("commit")):
+                continue
+            try:
+                self.reload_git(plugin_id)
+            except Exception as exc:
+                log.error("code_plugin_unreadable", extra={"plugin": plugin_id, "error": str(exc)[:300]})
+
+    def force_off(self, plugin_id: str, *, by: str, forget: bool = False) -> None:
+        """A Git plugin installs switched off (and a removed one leaves no switch behind), whatever
+        plugins.json said for that id before."""
+        with self._lock, locked(self.state_file):
+            data = self._state()
+            if forget:
+                data["plugins"].pop(plugin_id, None)
+            else:
+                data["plugins"][plugin_id] = {"enabled": False, "changed_at": _now(), "by": by}
+            paths.ensure_private_dir(self.state_file.parent)
+            write_json(self.state_file, data)
+
+    def taken_ids(self) -> set[str]:
+        self.sync_git()
+        return set(self._builtins) | set(self._git) | set(self.git.records()) | set(self._locals()[0])
+
+    def reload_git(self, plugin_id: str) -> Plugin:
+        from .gitcode import GitCodePlugin
+        self.drop_git(plugin_id)
+        record = self.git.records()[plugin_id]
+        plugin = GitCodePlugin(self.host, self.git, plugin_id, record)
+        self._git[plugin_id] = plugin
+        return plugin
+
+    def drop_git(self, plugin_id: str) -> None:
+        """Forget a Git plugin: its tools are no longer offered or run, and it is switched off."""
+        old = self._git.pop(plugin_id, None)
+        if old is None:
+            return
+        gate = getattr(self.host.agent, "tools", None) if self.host.agent is not None else None
+        for name in getattr(old, "registered", []):
+            if gate is not None and hasattr(gate, "unregister"):
+                gate.unregister(name)
 
     # -- on / off -------------------------------------------------------------------
     def _state(self) -> dict:
@@ -177,6 +267,8 @@ class PluginRegistry:
             out["routes"] = [f"{r.method} {r.pattern.pattern.strip('^$')}" for r in plugin.routes()]
             out["commands"] = [c.name for c in plugin.commands()]
             out["has_loop"] = plugin.has_loop
+        if plugin.tier == "git":
+            out.update(plugin.view_extra())
         return out
 
     def listing(self) -> dict:

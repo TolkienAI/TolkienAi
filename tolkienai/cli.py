@@ -674,6 +674,9 @@ def main(argv: list[str] | None = None) -> int:
     from .crew import commands as crew_commands
     crew_commands.register(sub)
 
+    from .plugins import commands as plugin_commands
+    plugin_commands.register(sub)
+
     p = sub.add_parser("usage", help="show the token counter")
     p.add_argument("--json", action="store_true", help="print the raw counter file")
     p.set_defaults(func=cmd_usage)

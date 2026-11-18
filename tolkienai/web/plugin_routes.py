@@ -3,6 +3,7 @@
   chat       GET /api/v1/plugins · GET /api/v1/plugins/<id>
              GET /api/v1/skills[?bot=<id>] · GET /api/v1/skills/<name>
   approvals  POST /api/v1/plugins/<id>/enable · POST /api/v1/plugins/<id>/disable
+             POST /api/v1/plugins/git/preview · /git/install · /git/<id>/remove  (Git code plugins)
              POST /api/v1/skills/<name>/install   {"bot": "<id>"}
 
 A plugin's own routes are answered only while the plugin is switched on; while
@@ -86,6 +87,22 @@ def _slash_run(app, req, node, match):
     return {"reply": reply.view(), "session_id": reply.session_id or session}
 
 
+def _git_preview(app, req, node, match):
+    body = app._body(req)
+    return {"preview": app.plugins.git.preview(body.get("url"), body.get("ref"))}
+
+
+def _git_install(app, req, node, match):
+    body = app._body(req)
+    return app.plugins.git.install(body.get("url"), body.get("ref"), body.get("commit"),
+                                   confirm=body.get("confirm") is True, by=f"node:{node['id']}")
+
+
+def _git_remove(app, req, node, match):
+    body = app._body(req)
+    return app.plugins.git.remove(match.group(1), confirm=body.get("confirm") is True, by=f"node:{node['id']}")
+
+
 def _gateway(app, req, node, match):
     from ..gateway import describe
     return describe(app.agent.cfg)
@@ -96,6 +113,12 @@ CORE_ROUTES = [
     route("GET", r"/api/v1/slash", "chat", _slash_palette, "the slash commands this device's door has"),
     route("POST", r"/api/v1/slash", "chat", _slash_run, "run one slash command"),
     route("GET", r"/api/v1/plugins", "chat", _plugins_list, "every plugin with its state"),
+    route("POST", r"/api/v1/plugins/git/preview", "approvals", _git_preview,
+          "what a Git code plugin would install (nothing is installed)"),
+    route("POST", r"/api/v1/plugins/git/install", "approvals", _git_install,
+          "install a Git code plugin: confirm + the previewed commit"),
+    route("POST", r"/api/v1/plugins/git/([a-z0-9][a-z0-9-]{0,31})/remove", "approvals", _git_remove,
+          "remove a Git code plugin"),
     route("GET", r"/api/v1/plugins/([a-z0-9][a-z0-9-]{0,31})", "chat", _plugin_get, "one plugin"),
     route("POST", r"/api/v1/plugins/([a-z0-9][a-z0-9-]{0,31})/(enable|disable)", "approvals", _plugin_switch,
           "switch a plugin on or off"),

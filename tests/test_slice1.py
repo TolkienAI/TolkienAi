@@ -577,7 +577,7 @@ class Turns(unittest.TestCase):
         cfg = config_mod.load_config(user_file=tmpdir() / "none.json")
         self.assertEqual(cfg["doors"]["telegram"], {"enabled": True, "domain": "private", "tools": True})
         self.assertEqual(cfg["doors"]["telegram"], cfg["doors"]["web"])
-        self.assertEqual(__version__, "0.5.0")
+        self.assertEqual(__version__, "0.6.0")
         rig = Rig([[("write_file", {"path": "note.txt", "content": "from telegram"})], "Saved."])
         rig.send("save a note")
         self.assertTrue(rig.brain.seen_tools)                          # the brain was offered the tools

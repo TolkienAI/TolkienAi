@@ -14,6 +14,10 @@ Two kinds:
   local      a folder the owner drops in ~/.tolkienai/plugins/<id>/ with a
              plugin.json and, optionally, skills/<name>/SKILL.md. DATA ONLY:
              a local plugin can never carry code, so loading one runs nothing.
+  git        code the owner installed from a Git URL, with an explicit
+             confirm (plugins/gitcode.py). It can only add tools, and its code
+             runs only through the tool gate: audited, asking the owner every
+             time, in the sandbox, pinned to the commit and file hashes.
 
 A plugin that needs a key reads it from ~/.tolkienai/secrets.env. Without the
 key it reports "not configured" — it never errors the service.
@@ -28,7 +32,7 @@ from typing import Any, Callable
 
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 CATEGORIES = ("crew", "automation", "workspace", "doors", "media", "tools", "integration", "skills")
-TIERS = ("built-in", "local")
+TIERS = ("built-in", "local", "git")
 STATES = ("ready", "not_configured", "error")
 
 

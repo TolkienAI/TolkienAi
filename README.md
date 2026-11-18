@@ -3,11 +3,12 @@
 A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md`.
 
 **Slice 0:** the service runs, two brains sit behind one interface, and the token counter is on.
-**Slice 1 (this build, 0.5.0):** the Telegram door — message it from your phone, `/brain`, `/usage`, and ✅/❌ approval buttons.
+**Slice 1:** the Telegram door — message it from your phone, `/brain`, `/usage`, and ✅/❌ approval buttons.
 **Slice 2:** hands — files, commands and web fetch, each on a leash, with ask-first approvals and an audit log.
 **Slice B:** the builder-driver — TolkienAI commissions Claude Code to build itself, behind a merge gate.
 **Slice 3:** the web face — chat, token counter, approval buttons and the audit log on a page, for paired devices on the tailnet.
 **Crew slice (backend):** the chief plus your own named bots — each with a role, an avatar, a personality, a preferred brain and only the tools you give it — and tasks you hand them, one at a time per bot.
+**Hermes parity (this build, 0.6.0):** plugins and skills, scheduled jobs, artifacts, projects, MCP, slash commands on every door — see below.
 
 ## Everyday commands (on the server)
 
@@ -151,7 +152,7 @@ The service long-polls Telegram from the server. No webhook, no open port, nothi
 
 No third-party Python packages: standard library only. See `docs/ATTRIBUTION.md`.
 
-## Hermes parity (branch `hermes-parity`)
+## Hermes parity (merged in 0.6.0)
 
 Plugins and skills, nine features as plugins, slash commands on every door, and the settings the apps
 use. Full API: `docs/API-CONTRACT.md` sections 11–24. What landed and what is left:
@@ -173,7 +174,16 @@ use. Full API: `docs/API-CONTRACT.md` sections 11–24. What landed and what is 
 | `tolkienai backup export FILE` / `import FILE [--yes]` | Backup & Transfer: settings and state as one file (never secrets, sign-ins, the audit log or approvals). |
 | `tolkienai connect local \| remote <address> \| ssh <user@host>` | Reach a backend; SSH is key-based only. |
 | `tolkienai mcp-stdio` | MCP over stdio for desktop MCP clients (token in `TOLKIENAI_MCP_TOKEN`). |
+| `tolkienai plugin list` / `enable ID` / `disable ID` | Plugins from the terminal. |
+| `tolkienai plugin install-git <https URL> [--ref TAG]` | Install a code plugin from Git: shows the commit, every file's sha256 and every tool, installs (switched off) only when you type its id. `remove-git ID` takes it out. |
+| `/journey` (`/learning`) | The memory log: every change you made to your bots' memory, newest first. |
 
 Every plugin is off until switched on (`POST /api/v1/plugins/<id>/enable` from a device with the
 `approvals` capability). Keys go in `~/.tolkienai/secrets.env`: `DISCORD_BOT_TOKEN`, `ELEVENLABS_API_KEY`;
 without one, that plugin says "not configured" and does nothing.
+
+Decided at the merge (0.6.0): **code plugins from Git are allowed** — tools only, and each run goes through
+the tool gate (audit-logged, you are asked every time, sandboxed with no network; files pinned to the
+commit and re-hashed before each run; see `tolkienai/plugins/gitcode.py`). `tolkienai task assign` now
+consults Advanced Delegation's routes, like tasks queued through the service. `/journey` shows the memory
+log until the memory slice lands. Discord and ElevenLabs stay off; stealth browsing is a later follow-up.

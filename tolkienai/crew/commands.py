@@ -7,6 +7,8 @@
   tolkienai task list [--bot NAME] [--all] | show ID | reassign ID BOT | cancel ID | run [ID]
 
 Without `--bot`, the chief picks the bot by role match and says which one.
+With the Advanced Delegation plugin switched on, `task assign` consults its
+model and profile routes too, the same as a task queued through the service.
 A queued task is worked by the running service; `--run` (or `task run`) works
 it in this terminal instead. Approvals are the usual queue: `tolkienai approvals`.
 """
@@ -26,8 +28,31 @@ from .tasks import TaskError
 
 
 def crew_for(agent) -> Crew:
-    """The crew behind an agent — the one place the terminal makes it."""
-    return Crew(agent)
+    """The crew behind an agent — the one place the terminal makes it. Tasks queued from the terminal
+    consult Advanced Delegation's routes too (owner decision, Nov 17 2026), exactly as tasks queued
+    through the service do; while that plugin is switched off it changes nothing."""
+    return wire_delegation(Crew(agent))
+
+
+def wire_delegation(crew: Crew) -> Crew:
+    """Give the crew's agent the Advanced Delegation planner, unless one is already there (the service's
+    WebApp installs its own)."""
+    if getattr(crew.agent, "delegation", None) is None:
+        crew.agent.delegation = terminal_delegation(crew)
+    return crew
+
+
+def terminal_delegation(crew: Crew):
+    """The planner the service's WebApp installs, made for the terminal: the same plugin, the same
+    owner files (delegation.json, plugins.json in the owner's data folder), read fresh for every task."""
+    def plan(text: str, bot: dict):
+        from ..plugins.delegation import Delegation
+        from ..plugins.registry import PluginHost, PluginRegistry
+        registry = PluginRegistry(PluginHost(agent=crew.agent, crew=crew, home=crew.bots.path.parent),
+                                  builtins=[Delegation], load_git=False)
+        plugin = registry.builtin(Delegation.id)
+        return plugin.planner(text, bot) if plugin is not None else None
+    return plan
 
 
 def _crew() -> Crew:

@@ -133,6 +133,10 @@ class ToolGate:
         self._extra[spec.name] = {"spec": spec, "handler": handler, "args": (set(allowed), set(required)),
                                   "action": action, "active": active}
 
+    def unregister(self, name: str) -> None:
+        """A removed plugin's tool: no longer offered or run."""
+        self._extra.pop(name, None)
+
     def _extra_on(self, name: str) -> dict | None:
         entry = self._extra.get(name)
         try:

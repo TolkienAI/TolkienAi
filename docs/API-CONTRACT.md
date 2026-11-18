@@ -546,7 +546,7 @@ paired-device check.
   "has_loop"}}`.
 - `POST /api/v1/plugins/{id}/enable` · `POST /api/v1/plugins/{id}/disable` (`approvals`) →
   `{"ok", "plugin"}`. Audit-logged (`plugin_enabled` / `plugin_disabled`). Takes effect at once; no restart.
-- A plugin: `{"id", "name", "version", "category", "tier": "built-in"|"local", "author", "summary",
+- A plugin: `{"id", "name", "version", "category", "tier": "built-in"|"local"|"git", "author", "summary",
   "enabled", "default_enabled", "state": "ready"|"not_configured"|"error", "detail", "needs_secrets": [names],
   "secrets_present": [names]}`. `not_configured` means a key named in `needs_secrets` is not in
   `~/.tolkienai/secrets.env`; `detail` says which. Key values never appear anywhere in the API.
@@ -554,7 +554,8 @@ paired-device check.
 - **Local plugins** are folders in `~/.tolkienai/plugins/<id>/` with a `plugin.json`
   (`{"id", "name", "category", "version", "summary", "description", "author"}`) and optionally
   `skills/<name>/SKILL.md`. Data only: a manifest naming code (`module`, `code`, `entry`, `main`, `script`,
-  `command`) is refused. There is no "install from Git" for code plugins — see the report.
+  `command`) is refused. Code comes only from a Git code plugin the owner installs with an explicit confirm
+  (section 11.3).
 
 ### 11.2 Skills (the library)
 
@@ -567,6 +568,40 @@ paired-device check.
   "bytes", "installed_in": [bot ids], "shadows": [origins]?}`. `available` is false for a skill from a
   switched-off plugin. Sources, highest first: `~/.tolkienai/skills/`, switched-on local plugins, the
   repo's `skills/`. A skill is text only; it never adds a tool or a permission.
+
+### 11.3 Code plugins from Git **(added at the merge, 0.6.0 — owner decision: allow)**
+
+Code: `tolkienai/plugins/gitcode.py` (the security model is its docstring), `tolkienai/plugins/commands.py`
+(`tolkienai plugin …`). Tests: `tests/test_git_plugins.py`.
+
+- `POST /api/v1/plugins/git/preview` (`approvals`) `{"url": "https://…", "ref"?}` → `{"ok", "preview"}` —
+  clones once, checks, deletes the clone; nothing is installed. `preview`: `{"url", "ref", "commit", "id",
+  "name", "version", "author", "summary", "tools": [{"name", "as", "description", "parameters", "required",
+  "run"}], "files": [{"path", "bytes", "sha256"}], "bytes", "security"}`. `as` is the tool name the brain
+  sees: `<plugin id>__<tool>`.
+- `POST /api/v1/plugins/git/install` (`approvals`) `{"url", "ref"?, "commit", "confirm": true}` → `{"ok",
+  "installed": true, …preview, "plugin", "next"}`. Without `"confirm": true` or `commit`: 400. If the
+  repository is no longer at the previewed `commit`: 409 and nothing is installed. An id already in use: 409.
+  The plugin installs **switched off** (switch it on with section 11.1). Audit: `code_plugin_installed`.
+- `POST /api/v1/plugins/git/{id}/remove` (`approvals`) `{"confirm": true}` → `{"ok", "removed"}`. Its tools stop
+  at once; its code folder is deleted. Audit: `code_plugin_removed`.
+- A Git plugin in the plugin list has `"tier": "git"` and, in detail, `"source": {"url", "ref", "commit",
+  "installed_at"}` and `"tools": [names]`. `"state": "error"` when its files no longer match the hashes pinned
+  at install (its tools are refused until it is reinstalled).
+- What it may be: `plugin.json` with `"kind": "code"` and `tools` (1–16), each `{"name", "description",
+  "parameters": {name: description}, "required", "run": ["python3"|"sh", "<script in the repo>"]}`. No
+  routes, slash commands, loops or imports into the service. https only, no credentials in the URL, no
+  symlinks, ≤ 300 files, ≤ 5 MB; control, escape or direction characters anywhere in the manifest or a file
+  name are refused (they could redraw a preview or an approval card).
+- How a tool runs: only when the chief asks for it, through the tool gate — audit-logged, refused while
+  command execution is off, files re-hashed, **the owner asked every time** (approval `kind: "plugin_tool"`,
+  showing plugin, commit, program line, every argument whole and their sha256; text arguments only, at most
+  2,000 characters of JSON, else refused), then from a freshly copied and re-checked copy of the code, once,
+  in the command sandbox (no network; `~/.tolkienai`, `~/.ssh`, `~/.gnupg`, `~/.hermes` hidden; 30 s). Never
+  grantable to a crew bot. The arguments arrive as one JSON object in the script's last argument; stdout is
+  the result (marked untrusted). Like an approved command, a run can reach other files the user can, and the
+  sandbox has no PID namespace (hardening both is a follow-up).
+- Installs and removals made from the terminal are picked up by the running service without a restart.
 
 ## 12. Agent Importers — plugin `agent-importers` **(added)**
 
@@ -612,6 +647,8 @@ tests: `tests/test_parity_delegation.py`.
   else the default route. A profile can bring its own route. A task carries `"delegation": {"route", "brain",
   "route_why", "profile", "profile_why", "instructions", "tools"}`, and the chief's hand-over sentence says
   "Model route: deep (the chatgpt brain) …" / "Profile: reviewer …".
+- The terminal too (owner decision at the merge, 0.6.0): `tolkienai task assign` consults the same routes
+  (`crew/commands.py` `crew_for` → `wire_delegation`), reading the same `delegation.json` and plugin switch.
 - Guarantees: a profile's tools are intersected with the bot's own (never widened); the chief is never given a
   profile; a bot on an abliterated brain is never re-routed; if a route's brain is gone when the task starts,
   the task runs on the bot's own brain and its progress says so.
@@ -843,9 +880,13 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   the transcript; no system prompt, no tools; counted). `--preview` / `--dry-run` only say what would happen
   (`data.messages_replaced`, `chars_replaced`). The replaced messages stay in the file under `compressions`; if the
   conversation changed meanwhile, nothing is changed.
-- Learning group (item 17; all doors): `/journey [list | edit <id> | delete <id>]` · `/learning` ·
-  `/memory-graph` — a stub until the memory slice (Slice 4): it answers that memory is not built yet
-  (`data.memory_built: false`) and points to each bot's owner-written memory (section 10.4). It writes nothing.
+- Learning group (item 17; all doors): `/journey [list [N] | bot <id> [N] | show <change id>]` · `/learning` ·
+  `/memory-graph` — **the memory log** (owner decision at the merge, 0.6.0): every change the owner made to
+  any bot's memory (section 10.4's `memory/changes`), newest first, across all bots, the chief included.
+  `data`: `{"view": "memory_log", "memory_built": false, "changes": [{"bot", "bot_name", "id", "at", "file",
+  "action", "by", "by_name", "added", "removed", "summary", "undo_of", "undone_by"}], "count", "source"}`;
+  `show` adds `data.change` with its `diff`. Default 20, at most 100. `edit` / `delete` are kept for learned
+  entries (Slice 4) and say how to change or undo memory today. It writes nothing.
 
 ## 22. Connection modes (Gateways) **(added)**
 

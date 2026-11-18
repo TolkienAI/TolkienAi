@@ -207,6 +207,11 @@ class CommandRunner:
         """An owner-approved command line, run exactly as written, still sandboxed."""
         return self._run(SHELL, ["sh", "-c", line], "none")
 
+    def run_argv(self, exe: str, argv: list[str]) -> Outcome:
+        """An owner-approved program run (a Git code plugin's tool): exact argv, no shell, no network,
+        still sandboxed."""
+        return self._run(exe, list(argv), "none")
+
     def _run(self, exe: str, argv: list[str], net: str) -> Outcome:
         out = Outcome(ran=False, argv=list(argv), started_utc=_utc())
         if not paths.SANDBOX_HELPER.is_file() or not self.cwd.is_dir():
