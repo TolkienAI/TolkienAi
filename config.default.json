@@ -73,12 +73,23 @@
     "app": {"enabled": true, "domain": "private", "tools": true},
     "watch": {"enabled": false, "domain": "private"},
     "crew": {"enabled": true, "domain": "private", "tools": true},
+    "jobs": {"enabled": true, "domain": "private", "tools": false},
+    "discord": {"enabled": true, "domain": "private", "tools": false},
+    "discord_guest": {"enabled": true, "domain": "public", "tools": false},
     "public_tryit": {"enabled": false, "domain": "public"}
   },
   "telegram": {
     "owner_id": null,
     "poll_timeout_s": 25,
     "edit_interval_s": 1.5
+  },
+  "discord": {
+    "owner_id": null,
+    "guild_ids": [],
+    "channel_ids": [],
+    "guest_user_ids": [],
+    "guest_turns_per_hour": 30,
+    "poll_s": 4
   },
   "crew": {
     "enabled": true,

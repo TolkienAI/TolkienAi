@@ -528,3 +528,400 @@ the top of `tolkienai/crew/templates.py`. All answers carry `"ok": true`.
   card, soul, tools, permissions, access, skills and routines — never its memory, logs or picture) and
   `GET /api/v1/templates/team/export?from=team` (every bot but the chief, plus the chief's playbooks).
   The chief itself cannot be exported as a bot (400); a crew with no bots has no team (404).
+
+## 11. Plugins and skills — branch `hermes-parity` **(all added)**
+
+Code: `tolkienai/plugins/` (registry, skill library, one module per built-in plugin),
+`tolkienai/web/plugin_routes.py`. Tests: `tests/test_plugins.py`. Every Hermes-parity feature is a
+plugin; its routes (sections 12 onward) answer only while it is switched on — while it is off they answer
+`409 conflict` naming the plugin and how to switch it on. A plugin can never add a route that skips the
+paired-device check.
+
+### 11.1 Plugins
+
+- `GET /api/v1/plugins` (`chat`) → `{"ok", "plugins": [plugin], "categories": [...], "problems": [...],
+  "counts": {"total", "enabled", "skills"}}`. `problems` lists local plugin folders that were not loaded
+  and why (never half-loaded).
+- `GET /api/v1/plugins/{id}` (`chat`) → `{"ok", "plugin": plugin + {"description", "routes", "commands",
+  "has_loop"}}`.
+- `POST /api/v1/plugins/{id}/enable` · `POST /api/v1/plugins/{id}/disable` (`approvals`) →
+  `{"ok", "plugin"}`. Audit-logged (`plugin_enabled` / `plugin_disabled`). Takes effect at once; no restart.
+- A plugin: `{"id", "name", "version", "category", "tier": "built-in"|"local", "author", "summary",
+  "enabled", "default_enabled", "state": "ready"|"not_configured"|"error", "detail", "needs_secrets": [names],
+  "secrets_present": [names]}`. `not_configured` means a key named in `needs_secrets` is not in
+  `~/.tolkienai/secrets.env`; `detail` says which. Key values never appear anywhere in the API.
+- Categories: `crew`, `automation`, `workspace`, `doors`, `media`, `tools`, `integration`, `skills`.
+- **Local plugins** are folders in `~/.tolkienai/plugins/<id>/` with a `plugin.json`
+  (`{"id", "name", "category", "version", "summary", "description", "author"}`) and optionally
+  `skills/<name>/SKILL.md`. Data only: a manifest naming code (`module`, `code`, `entry`, `main`, `script`,
+  `command`) is refused. There is no "install from Git" for code plugins — see the report.
+
+### 11.2 Skills (the library)
+
+- `GET /api/v1/skills[?bot=<id>]` (`chat`) → `{"ok", "skills": [skill], "count"}`. With `bot`, each skill
+  also carries `"installed": true|false` for that bot.
+- `GET /api/v1/skills/{name}` (`chat`) → `{"ok", "skill": skill + {"text"}}`.
+- `POST /api/v1/skills/{name}/install` (`approvals`) `{"bot": "wren"}` → `{"ok", "skill", "bot", "new"}` —
+  copies the skill into that bot's skills (section 10.5), `source: "library:<origin>"`. Audit-logged.
+- A skill: `{"name", "title", "description", "origin": "owner"|"plugin:<id>"|"library", "available",
+  "bytes", "installed_in": [bot ids], "shadows": [origins]?}`. `available` is false for a skill from a
+  switched-off plugin. Sources, highest first: `~/.tolkienai/skills/`, switched-on local plugins, the
+  repo's `skills/`. A skill is text only; it never adds a tool or a permission.
+
+## 12. Agent Importers — plugin `agent-importers` **(added)**
+
+Move a bot here from another app. Code: `tolkienai/plugins/importers.py`; tests: `tests/test_parity_importers.py`.
+
+- `GET /api/v1/import/prompt` (`chat`) → `{"ok", "prompt", "steps": [...]}` — the message the owner sends
+  to the bot in the other app. It asks for sections `### NAME`, `### ROLE`, `### PERSONALITY`, `### MEMORY`,
+  `### SKILL: <name>` (one per skill) and `### TOOLS`, and for no secrets.
+- `POST /api/v1/import/preview` (`chat`) `{"text": "<the reply>" | "file": {"name", "content_base64"},
+  "from": "OtherApp", "name": "<rename>"?}` → `{"ok", "from", "preview": {"bot": {"name", "role",
+  "personality", "tools": []}, "memory_lines", "skills": [{"name", "bytes"}], "tools_asked", "tools_note",
+  "name_taken", "warnings"}}`. Creates nothing. A JSON object with the same keys is accepted too.
+- `POST /api/v1/import` (`approvals`) — the same body plus `"confirm": true` → `{"ok", "created": {"bot",
+  "skills", "memory"}, "plan", "problems", "warnings"}`. `409 conflict` if the name is taken (send `name`).
+  Audit-logged (`bot_imported`).
+- Tools never carry over: an imported bot starts chat-only; `tools_asked` lists what it used elsewhere so the
+  owner can grant them in its settings. Memory goes to its MEMORY.md, skills to its skills
+  (`source: "import:<from>"`). A reply that looks like it holds a key or password is flagged in `warnings`.
+
+## 13. Advanced Delegation — plugin `advanced-delegation` **(added)**
+
+Model routes and profile routes on top of the chief's word-match routing, which stays the default and is
+unchanged. Code: `tolkienai/plugins/delegation.py` (+ hooks in `tolkienai/crew/chief.py`);
+tests: `tests/test_parity_delegation.py`.
+
+- `GET /api/v1/delegation` (`chat`) → `{"ok", "settings", "brains": [{"name", "label", "kind", "routable"}],
+  "tools": [...], "default_routing"}`.
+- `PUT /api/v1/delegation` (`approvals`) — the whole settings object → `{"ok", "settings"}`. Audit-logged.
+  ```
+  {"model_routes": {"enabled": true, "default": "fast", "routes": {
+       "fast": {"brain": "gemini", "label": "quick answers", "when": ["quick", "short"]},
+       "deep": {"brain": "chatgpt", "label": "careful work", "when": ["analyse"]}}},
+   "profile_routes": {"enabled": true, "profiles": {
+       "reviewer": {"instructions": "Point out problems only.", "tools": ["read_file"], "route": "deep",
+                    "when": ["proofread"]}}}}
+  ```
+  Refused (400): an abliterated brain as a route, an unknown brain, a tool name outside the five tools, a
+  profile `route` that is not a model route, names that are not lower-case-dash.
+- `POST /api/v1/delegation/preview` (`chat`) `{"text", "bot"?}` → `{"ok", "bot", "bot_why", "plan"}` — what the
+  chief would pick; nothing is queued.
+- How the chief picks, per task, for free (word matching, no brain call): a leading `#name` tag in the task
+  names a route or profile (and is taken off the task); else the entry whose `when` words the task mentions;
+  else the default route. A profile can bring its own route. A task carries `"delegation": {"route", "brain",
+  "route_why", "profile", "profile_why", "instructions", "tools"}`, and the chief's hand-over sentence says
+  "Model route: deep (the chatgpt brain) …" / "Profile: reviewer …".
+- Guarantees: a profile's tools are intersected with the bot's own (never widened); the chief is never given a
+  profile; a bot on an abliterated brain is never re-routed; if a route's brain is gone when the task starts,
+  the task runs on the bot's own brain and its progress says so.
+
+## 14. Scheduled jobs — plugin `scheduled-jobs` **(added)**
+
+Cron-like jobs run by the service. Code: `tolkienai/plugins/scheduler.py`, `tolkienai/cron.py`;
+tests: `tests/test_parity_jobs.py`. Routines (10.9) are unchanged and separate.
+
+- `GET /api/v1/jobs` (`chat`) → `{"ok", "jobs": [job], "kinds": ["chat", "act"], "engine": {"running",
+  "poll_s", "min_gap_s"}}`.
+- `POST /api/v1/jobs` (`approvals`) `{"prompt", "schedule": "0 8 * * mon-fri", "kind": "chat"|"act",
+  "title"?, "bot"?, "brain"? (chat jobs only), "session_id"?, "enabled"?}` → `{"ok", "job"}`.
+- `GET /api/v1/jobs/{id}` (`chat`) · `PUT /api/v1/jobs/{id}` (`approvals`) `{"title"?, "prompt"?, "schedule"?,
+  "enabled"?}` · `DELETE /api/v1/jobs/{id}` (`approvals`) → `{"ok", "deleted"}`.
+- `POST /api/v1/jobs/{id}/enable` · `POST /api/v1/jobs/{id}/disable` (`approvals`) → `{"ok", "job"}`.
+- `POST /api/v1/jobs/{id}/ask-again` (`approvals`) — a refused / lapsed act job files a new approval request.
+- `POST /api/v1/jobs/{id}/run` (`approvals`) — run it now → `{"ok", "run": {"at", "status", ...}}`.
+- A job: `{"id": "j-1a2b3c4d", "title", "kind", "prompt", "schedule", "bot", "brain", "session_id",
+  "enabled", "state": "active"|"awaiting_approval"|"refused", "approval_id", "needs_approval", "created_at",
+  "updated_at", "next_run_at", "last_run_at", "runs", "running", "last_error", "last_result",
+  "history": [{"at", "status": "done"|"handed"|"failed", "turn_id"?, "task_id"?, "preview"?, "error"?}]}`.
+- **chat** jobs read and answer only: a turn on the `jobs` door, which has no tools. No approval needed. The
+  exchange goes into `session_id` (default `job-<id>`), readable with `GET /api/v1/chat/history`.
+- **act** jobs are handed to a bot (default the chief) as a crew task (`how: "job"`, `door: "job"`,
+  `by: "job:<id>"`), so every tool call still goes through the allowlist and asks the owner when it is not on
+  it. Creating one — or changing its prompt or schedule — files a request of kind `scheduled_job` in the normal
+  approval queue (`GET /api/v1/approvals`; decide with the usual approve/deny). The job does not run until the
+  yes; no answer in 10 minutes is no (`state: "refused"`). An answer only settles the request the job is waiting
+  on now (an older yes never activates a changed job). The bot's Access settings apply: a device the bot does not
+  take work from cannot make an act job for it (`403`).
+- Schedules: five-field cron (`*`, numbers, lists, ranges, `*/n` steps, `jan`…, `sun`…), or `@hourly`,
+  `@daily`, `@weekly`, `@monthly`, `@yearly`. Faster than every 5 minutes is refused. Service machine's local
+  time. A job missed while the service was off runs once when it is back. A job never confirms an abliterated
+  brain.
+
+## 15. Artifacts — plugin `artifacts` **(added)**
+
+Files the agent makes, with the turn that made them. Code: `tolkienai/plugins/artifacts.py` (+ a listener
+hook on the tool gate, `ToolGate.listeners`); tests: `tests/test_parity_artifacts.py`.
+
+- `GET /api/v1/artifacts[?kind=code|document|image|audio|data|other&session=<id>&bot=<id>]` (`chat`) →
+  `{"ok", "artifacts": [artifact], "count", "kinds"}` — newest first.
+- `GET /api/v1/artifacts/{id}` (`chat`) → `{"ok", "artifact": artifact + {"history": [version],
+  "on_disk": {"present", "bytes", "changed_since"} | {"present": false, "why"}}}`. `changed_since` is true when
+  the file was edited after the agent last wrote it.
+- `GET /api/v1/artifacts/{id}/content` (`chat`) → the file's bytes, `Content-Disposition: attachment`.
+  Images, audio and PDF go out with their own type; other text as `text/plain`; anything else as
+  `application/octet-stream` — nothing is ever served as a page. Read from the workspace jail only (no links,
+  no `..`); at most 25 MB.
+- `DELETE /api/v1/artifacts/{id}` (`approvals`) → `{"ok", "forgotten", "note"}` — removes the record only; the
+  file stays in the workspace (nothing here can delete files).
+- An artifact: `{"id": "f-1a2b3c4d", "name", "path", "kind", "bytes", "sha256", "created_at", "updated_at",
+  "versions", "created_by": {"session", "turn_id", "door", "brain", "bot", "task_id", "source"}, "last_by": {…}}`.
+  A version: `{"at", "bytes", "sha256", "session", "turn_id", "door", "brain", "bot"?, "task_id"?, "source"}`.
+- Recorded while the plugin is on: each successful `write_file` (source `write_file`); other plugins record
+  what they make (source `music`, `browser`, …).
+
+## 16. Projects — plugin `projects` **(added)**
+
+Group conversations and work by project. Code: `tolkienai/plugins/projects.py`; tests:
+`tests/test_parity_projects.py`.
+
+- `GET /api/v1/projects[?archived=1]` (`chat`) → `{"ok", "projects": [project], "item_types"}`.
+  `GET /api/v1/projects?type=session&ref=web` → `{"ok", "project": project | null}` — which project holds it.
+- `POST /api/v1/projects` (`approvals`) `{"name", "description"?}` → `{"ok", "project"}` (`409` on a name taken).
+- `GET /api/v1/projects/{id}` (`chat`) → `{"ok", "project": project + {"items": [{"type", "ref", "added_at",
+  "by", "present", "title", …}]}}` — each item described (a conversation's title or first message, a task's
+  bot and status, an artifact's name and kind, a job's state); `present: false` if it is gone.
+- `PUT /api/v1/projects/{id}` (`approvals`) `{"name"?, "description"?, "archived"?}`.
+- `DELETE /api/v1/projects/{id}` (`approvals`) → removes the grouping only.
+- `POST /api/v1/projects/{id}/items` (`approvals`) `{"type": "session"|"thread"|"task"|"job"|"artifact",
+  "ref"}` → `{"ok", "project", "item", "moved_from": {"id", "name"} | null}`. The item must exist; an item is in
+  at most one project, so assigning moves it.
+- `POST /api/v1/projects/{id}/items/remove` (`approvals`) `{"type", "ref"}` → `{"ok", "project"}`.
+- A project: `{"id": "p-1a2b3c4d", "name", "description", "archived", "created_at", "updated_at",
+  "counts": {"session", "thread", "task", "job", "artifact"}, "items_total"}`. All changes are audit-logged.
+
+## 17. The Discord door — plugin `discord-door` **(added)**
+
+Chat-only, to start. Code: `tolkienai/plugins/discord.py`; tests: `tests/test_parity_discord.py`.
+
+- `GET /api/v1/doors/discord` (`status`) → `{"ok", "door": {"state", "detail", "token_present", "owner_set",
+  "servers", "channels", "guests", "guest_turns_per_hour", "watching", "refused_channels", "how", "tools":
+  false}}`. Never the token.
+- Setup (owner, on the server): `DISCORD_BOT_TOKEN=…` in `~/.tolkienai/secrets.env`; in
+  `~/.tolkienai/config.json`: `"discord": {"owner_id": "<your user id>", "guild_ids": [...], "channel_ids":
+  [...], "guest_user_ids": [...], "guest_turns_per_hour": 30}`; switch the plugin on. Without the token the
+  plugin is `not_configured` and does nothing.
+- Transport: polling Discord's REST API (no gateway socket, no webhook, no open port). The first look at a
+  channel starts from "now": old messages are never answered.
+- Who is answered: DMs from the owner and listed guests; in a server, only allowlisted channels of allowlisted
+  servers, and only messages that mention the bot or reply to it. Everyone else: silence.
+- Shapes: the owner's DM is the private `discord` door (the owner's history and standing context; no tools,
+  so no approvals). Everyone else — and the owner inside a server channel, where everyone reads the answer —
+  is on the public `discord_guest` door: own history per person, never the owner's data, no tools, at most
+  `guest_turns_per_hour` (≤ 30, enforced by config validation) per person, with one notice when the limit is
+  reached. Replies are scrubbed of secret values, split at 2000 characters, and never ping anyone.
+- Core change that goes with it: `Agent.turn` adds the owner's standing context (soul, memory, skills) only on
+  private-domain doors.
+- Slack and Teams doors: not built (follow-ups).
+
+## 18. ElevenLabs Music — plugin `elevenlabs-music` **(added)**
+
+Key-gated: `ELEVENLABS_API_KEY` in `~/.tolkienai/secrets.env`. Code: `tolkienai/plugins/music.py`; tests:
+`tests/test_parity_music.py`.
+
+- `GET /api/v1/music` (`chat`) → `{"ok", "state": "ready"|"not_configured", "detail", "made_today": [{"epoch",
+  "path", "seconds", "bytes", "by"}], "max_per_day", "seconds": {"min": 10, "max": 300}}`.
+- `POST /api/v1/music` (`approvals`) `{"prompt", "seconds": 10..300 (default 30), "instrumental"?: bool}` →
+  `{"ok", "music": {"path": "music/<time>-<slug>.mp3", "seconds", "bytes", "artifact": artifact | null,
+  "left_today"}}`. Without a key: `409 conflict` with what to set. ElevenLabs refusing or unreachable:
+  `502 brain_error` (the key is never in the message). More than `music.max_per_day` (default 10) in 24 hours:
+  `429 rate_limited`.
+- The audio goes into the workspace under `music/` (a new file every time) and, with the Artifacts plugin on,
+  is recorded as an `audio` artifact (`source: "music"`) — fetch it with `GET /api/v1/artifacts/{id}/content`.
+- It is the owner's action only: the agent has no music tool. Calls `POST https://api.elevenlabs.io/v1/music`
+  (MP3 44.1 kHz/128 kbps); confirm the request shape against ElevenLabs' current docs when the key is installed.
+
+## 19. Browser — plugin `browser` (an agent tool, no routes) **(added)**
+
+A plain text browser the chief can drive. Code: `tolkienai/plugins/browser.py` (+ `ToolGate.register`, the one
+way a plugin adds a tool); tests: `tests/test_parity_browser.py`. It adds no HTTP route: it shows up in
+`GET /api/status` → `tools` (`"browser"`) while the plugin is on, and its steps appear in the audit log and,
+when it asks, in `GET /api/v1/approvals` as requests of kind `browser`.
+
+- Tool `browser`, `action`: `open` (`url`), `read`, `click` (`link`: number), `fill` (`form`: number, `fields`:
+  {name: value}), `submit` (`form`), `back`. Text only: no JavaScript, no cookies kept, no logins, no uploads.
+- `open` / `click` follow web_fetch's rule: public http(s) addresses only (never this machine, the home network
+  or the tailnet), redirects re-checked, https→http refused, size-capped; an address the owner linked in the
+  conversation opens at once, any other asks the owner first (`browser: GET <url>`).
+- `fill` changes the form in memory; nothing is sent. Password and file fields are refused.
+- `submit` always asks the owner first; the approval card's action names the method, the address and every
+  field with its value (a submission too long to show whole — over 2,000 characters — is refused, never cut);
+  a 307/308 redirect that would resend the form's data to another site is refused (`browser: submit form POST https://… with q='leek', …`). A form sending from an https
+  page to an http address is refused.
+- Offered to the chief only, and only while the plugin is on; a crew bot can never be given it. It identifies
+  itself honestly (`User-Agent: TolkienAI/0 (personal text browser; no JavaScript)`); there are no
+  stealth/anti-detection features (Camofox-style browsing is a separate owner decision).
+
+## 20. MCP server — plugin `mcp-server` **(added)**
+
+TolkienAI's API over the Model Context Protocol. Code: `tolkienai/plugins/mcp.py`; tests:
+`tests/test_parity_mcp.py`. Standard library only.
+
+- `POST /api/v1/mcp` (`chat`, plus whatever each tool's route needs) — one JSON-RPC 2.0 message per request,
+  answered with one JSON response (MCP Streamable HTTP without the optional SSE stream; `GET` → 405). A
+  notification gets `202` and no body. Batches are refused. A request carrying an `Origin` that is not this
+  service's own host is refused (`403`) — MCP's DNS-rebinding rule. Protocol versions accepted:
+  `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list`,
+  `resources/read`.
+- Tools (each one calls the matching API route with the caller's own token, so a device's capabilities apply
+  exactly as in the API; a refusal comes back as a result with `isError: true` and the API's error object):
+  `chat` (POST /api/v1/chat, default `session_id` "mcp"), `chat_history`, `list_bots`, `give_bot_task`, `usage`,
+  `list_plugins`, `list_skills`, and — only while their plugins are on — `list_artifacts`, `list_projects`,
+  `list_jobs`.
+- Resources (read-only JSON): `tolkienai://status`, `tolkienai://usage`, `tolkienai://bots`,
+  `tolkienai://plugins`, `tolkienai://skills`, and the template `tolkienai://sessions/{session_id}`.
+- **No approvals over MCP**, by design: there is no tool to list or decide approvals. An outside AI holding a
+  token can never approve what it asked for; the owner decides on their own surfaces.
+- stdio for desktop MCP clients: `tolkienai mcp-stdio [--url …]`, with the device token in the environment
+  variable `TOLKIENAI_MCP_TOKEN` (never on the command line). One JSON-RPC message per line each way.
+
+## 21. Slash commands — every door **(added)**
+
+One set of commands for the terminal, the apps, Telegram and Discord. Code: `tolkienai/slash/` (one module per
+command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exporting.py`; tests:
+`tests/test_parity_session_cmds.py` and one test file per later group.
+
+- `GET /api/v1/slash` (`chat`) → `{"ok", "commands": [{"name", "aliases", "usage", "summary", "group",
+  "capability", "doors"}], "count", "door"}` — the command palette for this device's door.
+- `POST /api/v1/slash` (`chat`) `{"session_id", "text": "/history 10"}` → `{"ok", "reply": {"text",
+  "session_id"?, "send"?, "prefill"?, "clear_screen"?, "redraw"?, "file"?: {"name", "content_type", "bytes",
+  "content_base64"}, "data"?}, "session_id"}`. The app carries out the effects: switch to `session_id`;
+  post `send` to `POST /api/v1/chat`; put `prefill` in the input box; offer `file` as a download. A command
+  needing `approvals` answers in plain words on a device without it. Unknown command: `404`. Crew threads:
+  `400`. Each use is audit-logged (`slash_command`, the command word only).
+- Session group (all doors): `/new [name]` · `/reset` (= /new) · `/clear` · `/history [N | all]` ·
+  `/save <json|md|html> [filename] [redact]` (bare `/save` shows usage) · `/retry` · `/title [name]` ·
+  `/undo [N]` · `/rewind [N | fork N]`. `/undo`, `/retry` and `/rewind` drop messages from what the brain sees;
+  the dropped ones stay in the conversation file under `rewinds`. `/save` always takes out the service's
+  secret values; `redact` also takes out e-mails, phone and card-like numbers, keys and bearer tokens.
+- Terminal group: `/redraw` (terminal only) · `/commands` (= `/palette`, every door).
+- Telegram: `/new`, `/clear`, `/history`, `/save` (sent as text), `/retry`, `/title`, `/undo`, `/rewind`.
+  Discord: the same, in the owner's DM only; a guest's `/history` is just a chat message.
+- Prompt group (item 11): `/prompt [initial text]` · `/compose` (= /prompt) — in the terminal, opens `$VISUAL` /
+  `$EDITOR` on a markdown file and sends what you save; in the apps the reply is `prefill` + `data.compose:
+  true` (open your own composer). `/queue [<prompt> | list | edit N <prompt> | rm N | move A B | clear | next]`
+  · `/q` — per-conversation queue (at most 20); the terminal sends it by itself after each turn, an app asks
+  for the next one with `/queue next` (its reply's `send`). `POST /api/v1/chat` answers carry
+  `"queued": {"count", "next"}` while prompts wait. `/steer <message>` — delivered to the running turn right
+  after its next tool call (inside that tool round's results, as `owner_message`, marked as the owner's), and
+  logged in the turn's `tools_used` as `(steer)`; with nothing running it joins the next message; at most five
+  wait. `/btw <question>` — answered from a copy of the conversation with no tools; the conversation itself
+  is not changed (the copy is kept, marked `closed`).
+- Checkpoints group (item 12; terminal and apps; `approvals`): `/rollback [N] [--all]` — lists workspace
+  checkpoints (one is taken automatically just before the agent's first file write in each turn), or restores
+  one: files the agent left are restored, files the owner edited by hand since are kept (unless `--all`), files
+  made after the checkpoint are moved to `workspace/.rollback-kept/<id>/` (never deleted), and a "before
+  rollback" checkpoint is taken first (`data.before`). `/snapshot [create [reason] | restore <id|N> [--yes] |
+  prune [keep]]` · `/snap` — zip snapshots of config + state (`config.json`, bots and their files, commands,
+  routines, plugins, jobs, projects, delegation, artifacts, `state/`); never `secrets.env`, sign-ins or the audit
+  log. Restore without `--yes` only says what it would overwrite; with it, it snapshots the current state first.
+  Code: `tolkienai/checkpoints.py` — `restore_point(home, workspace, reason)` is the shared "restore point first"
+  for Tech Support Mode's fix half (not built yet).
+- Builder group (item 13; terminal and apps; `approvals`): `/worktree [new [name] | list | prune [--dry-run]]` —
+  isolated working trees of the repo under `<repo>/.build/wt-<name>`, made the way the builder-driver makes a
+  build's staging copy: a standalone `git clone --no-hardlinks` at the live commit with its remote removed.
+  Deliberately not `git worktree` (that would share the live repo's `.git`). `list` shows yours (`wt-…`) and the
+  builder's (`build-…`) with uncommitted changes and commits; `prune` removes only your unchanged trees.
+- Background group (item 14): `/bg <prompt>` (terminal and apps) — runs the prompt as a turn in a new
+  conversation (`data.session_id`) on a background thread, at most three at once, under the same door rules
+  (tools, allowlist, approval queue); its answer is reported into the asking conversation as a message with
+  `kind: "background"`. `/stop` (`approvals`) — marks every background turn stopped, abandons the approvals
+  they wait on (so nothing runs and they stop waiting), drops their answers; crew tasks are not killed mid-step.
+  `/agents` · `/tasks` (all doors) — the crew and what each bot is doing, open crew tasks, background turns,
+  approvals waiting.
+- Handoff group (item 15; all doors): `/handoff <telegram|discord>` — carry on this conversation in that door:
+  a note goes into `<home>/state/handoffs.json`, the door picks it up within seconds (Telegram's watcher,
+  Discord's poll), switches the owner's chat to the conversation and says "Continuing … here". This
+  conversation is unchanged. A door that is not set up is refused in plain words. `/branch [--here] [name]` ·
+  `/fork` — a copy of this conversation (`forked_from`); `--here` switches to it in this door, otherwise it is
+  handed to the owner's messaging door (Telegram if set up, else Discord) and you stay in the original. Notes
+  older than an hour are dropped. Slack / Matrix doors do not exist.
+- Context group (item 16; all doors): `/compress [here [N] | focus <topic> | --preview | --dry-run]` ·
+  `/compact` — the messages before your last N turns (default 4) become one summary message (`kind:
+  "summary"`); `focus` keeps what matters for a topic. The summary is written in private mode (the brain sees only
+  the transcript; no system prompt, no tools; counted). `--preview` / `--dry-run` only say what would happen
+  (`data.messages_replaced`, `chars_replaced`). The replaced messages stay in the file under `compressions`; if the
+  conversation changed meanwhile, nothing is changed.
+- Learning group (item 17; all doors): `/journey [list | edit <id> | delete <id>]` · `/learning` ·
+  `/memory-graph` — a stub until the memory slice (Slice 4): it answers that memory is not built yet
+  (`data.memory_built: false`) and points to each bot's owner-written memory (section 10.4). It writes nothing.
+
+## 22. Connection modes (Gateways) **(added)**
+
+The service half of the client's connection picker. Code: `tolkienai/gateway.py`, `tolkienai connect`; tests:
+`tests/test_parity_gateway.py`. Extends the direct-connect slice; it does not replace it.
+
+- `GET /api/v1/gateway` (`status`) → `{"ok", "server": {"name", "version", "bind", "port"}, "default": "local",
+  "modes": [mode], "cloud": null}`. Modes, in order:
+  `local` (`url`: `http://127.0.0.1:8787`, `works_offline`), `remote` (`addresses` this server answers on — its
+  tailnet bind and `service.allowed_hosts`; empty when it is loopback-bound behind `tailscale serve`), `ssh`
+  (`tunnel` template, `ssh_options`, `start_backend`), and `lan` / `relay` with `available: false, planned:
+  "direct-connect slice"`. There is no cloud mode.
+- Terminal (a client machine): `tolkienai connect local [--name N]` · `tolkienai connect remote <address> [--name
+  N]` (checks `GET /api/health` answers as TolkienAI) · `tolkienai connect ssh <user@host> [--local-port 18787]
+  [--remote-port 8787] [--start] [--name N]` (opens `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote>` with
+  `BatchMode=yes, PasswordAuthentication=no, KbdInteractiveAuthentication=no, PreferredAuthentications=publickey,
+  StrictHostKeyChecking=yes` — key-based, known hosts only — waits until TolkienAI answers through it, and with
+  `--start` runs `systemctl --user start tolkienai.service` on the server first) · `tolkienai connect list`.
+  Saved connections go to `<home>/connections.json`: addresses and ports only, never a token.
+
+## 23. Backup & Transfer **(added)**
+
+A portable file of TolkienAI's settings and state, made with the snapshot code (`tolkienai/checkpoints.py`).
+Code: `tolkienai/web/settings_routes.py`, `tolkienai backup`; tests: `tests/test_parity_backup.py`.
+
+- `GET /api/v1/backup` (`status`) → `{"ok", "snapshots": [{"id", "created_at", "reason", "files", "bytes"}],
+  "never_included"}`.
+- `POST /api/v1/backup/export` (`approvals`) `{"reason"?}` → the backup file itself: `application/zip`,
+  `Content-Disposition: attachment`, header `X-Snapshot-Id`. It holds `config.json`, the bots and their files
+  (memory, skills, pictures), commands, routines, plugins, jobs, projects, delegation, artifacts, the skill
+  library and `state/` (conversations, counters, queues). Never: `secrets.env`, sign-ins, the audit log, pending
+  approvals, build jobs, paired devices (`state/nodes.json` — a restore never brings back a revoked device) and
+  the doors' own state. Member names must be in plain form (no `.`, empty or `..` parts, no backslashes).
+- `POST /api/v1/backup/upload` (`approvals`) `{"content_base64", "upload_id"?}` → `{"ok", "upload_id",
+  "bytes"}` — the API takes at most 256 KB a request, so a file goes up in pieces (send the first piece without
+  `upload_id`, the rest with the one it gave). At most 200 MB.
+- `POST /api/v1/backup/import` (`approvals`) `{"upload_id" | "snapshot", "confirm"?}` → `{"ok", "import":
+  {"snapshot", "created_at", "files", "would_overwrite", "would_add", "restored", "before"?, "note"}}`. Without
+  `"confirm": true` nothing changes — the answer says what would be overwritten. With it, a snapshot of the
+  current state is taken first (`before`; importing that one undoes the restore), then the file is restored.
+  A file that is not a TolkienAI snapshot, or holds anything it must not, is refused. Restart the service
+  afterwards.
+- Terminal: `tolkienai backup list | export FILE | import FILE [--yes]`.
+
+## 24. Settings the apps use, and sessions **(added)**
+
+Code: `tolkienai/owner_settings.py` (stored in `<home>/settings.json`), `tolkienai/web/settings_routes.py`;
+tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_changed`).
+
+- `GET /api/v1/settings` (`status`) → `{"ok", "settings": {"notifications", "safety", "web"}, "sections",
+  "client_half"}`. `client_half` names what the apps keep themselves: appearance and the accent colour,
+  keyboard shortcuts, voice, how desktop alerts look, playing the sound.
+- `GET /api/v1/settings/notifications` (`chat`) → `{"ok", "notifications": {"mute_interface_sounds",
+  "completion_sound", "alerts": {"approval_needed", "task_done", "task_failed", "turn_done", "job_done"}},
+  "sound_presets": ["none", "soft-chime", "three-note", "bell", "pop", "wood-block"], "alerts", "note"}`.
+  `PUT /api/v1/settings/notifications` (`approvals`) with any of those keys. The service stores the choice;
+  the apps play the sound.
+- `GET /api/v1/settings/safety` (`status`) → `{"ok", "safety": {"policy": "STRICT", "unknown_commands",
+  "auto_approve", "commands": {"enabled", "config_allows"}, "approval_timeout_s", "approval_timeout_max_s",
+  "allowlist": {"version", "problem", "forms": [{"id", "command", "purpose", "net", "usable", "on"}], "note"},
+  "bots": {"<id>": {"tools", "ask_first"}}, "saved"}}`.
+  `PUT /api/v1/settings/safety` (`approvals`) `{"commands_enabled"?, "approval_timeout_s"? (30 … the configured
+  deadline, or null), "forms_off"? ["L01", …]}` — **only ever tighter**: commands can be switched off (never on
+  past the configuration), the deadline only shortened, approved forms only switched off (a form that is off
+  asks first) and back on. Nothing can be added to the allowlist here (it changes only through
+  `docs/ALLOWLIST-APPROVED.md`), and nothing is ever approved automatically. Per-bot "ask first" rules are
+  shown here and edited in each bot's Permissions (section 10.2). In force at once and after a restart.
+- `GET /api/v1/settings/workspace` (`status`) → `{"ok", "workspace": {"root", "fixed": true, "why", "rules"}}`.
+  Read-only: the file jail's place and rules are fixed in code (`PUT` → 405).
+- `GET /api/v1/settings/web` (`status`) → `{"ok", "web": {"web_fetch", "owner_linked_only": true, "rule",
+  "methods", "private_addresses", "timeout_s", "max_bytes", "max_redirects", "browser_plugin"}}`.
+  `PUT /api/v1/settings/web` (`approvals`) `{"web_fetch": false|true}` — switches web fetch AND the browser tool
+  off (or back on); a switched-off tool is neither offered nor run. The owner-linked rule is fixed on.
+- `GET /api/v1/sessions[?include_closed=1&door=<door>]` (`chat`) → `{"ok", "sessions": [{"id", "title", "door",
+  "domain", "created_at", "updated_at", "messages", "user_turns", "closed", "forked_from", "preview"}]}` — your
+  private conversations, newest first (crew threads are listed per bot instead).
+  `POST /api/v1/sessions/{id}/close` (`approvals`) → `{"ok", "closed", "approvals_abandoned", "note"}` — the
+  conversation is closed and kept (never deleted): its waiting approvals are abandoned, its /queue and /steer
+  emptied, and it is no longer listed.

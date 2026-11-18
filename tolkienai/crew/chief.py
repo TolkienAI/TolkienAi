@@ -350,6 +350,9 @@ class Crew:
             how, why = how or "explicit", why or "you named it"
         self.check_access(record, door, by)
         brain = self.brain_for(record)
+        delegation = self._delegation(text, record, brain)
+        if delegation and delegation.get("text"):
+            text = delegation.pop("text")         # an explicit "#route" tag is not part of the task
         if brain.kind == "abliterated" and not confirm_warning:
             warning = self.agent.cfg["abliterated_warning"]["full_text"]
             raise WarningNeeded(f"{record['name']} runs on an abliterated brain ({brain.name}) — not confirmed, "
@@ -360,7 +363,8 @@ class Crew:
                 raise CrewError(f"{record['name']} has no thread {thread!r}.", "not_found")
         task = self.tasks.add(bot=record, text=text, by=by, how=how, routing=why, door=door,
                               origin_session=origin_session, thread=thread,
-                              warning_confirmed=brain.kind == "abliterated" and bool(confirm_warning))
+                              warning_confirmed=brain.kind == "abliterated" and bool(confirm_warning),
+                              delegation=delegation)
         try:
             self.audit.write("task_assigned", task_id=task["id"], bot=record["id"], title=task["title"],
                              how=how, why=why, decided_by=by, door=door, session=task["thread"],
@@ -385,6 +389,19 @@ class Crew:
                                         user_text=original, reply_text=said, status="complete")
         return task, said
 
+    def _delegation(self, text: str, bot: dict, brain) -> dict | None:
+        """Advanced Delegation (a plugin): the model route and/or profile the chief picks for this task.
+        None when the plugin is off or nothing applies — then routing is the plain word-match above.
+        A bot on an abliterated brain is never re-routed: its warning stays the owner's to confirm."""
+        planner = getattr(self.agent, "delegation", None)
+        if planner is None or brain.kind == "abliterated":
+            return None
+        try:
+            return planner(text, bot)
+        except Exception as exc:                  # a bad routing table never stops a task being queued
+            log.error("delegation_failed", extra={"bot": bot["id"], "error": str(exc)[:300]})
+            return None
+
     def _statement(self, task: dict, bot: dict, brain) -> str:
         """What the chief says when it hands a task over. It always names the bot."""
         role = f" ({bot['role']})" if bot["role"] and not bot["is_chief"] else ""
@@ -395,6 +412,12 @@ class Crew:
             said = f"I picked {bot['name']}{role} for this: {task['routing']}."
         else:
             said = f"Handing this to {bot['name']}{role}."
+        plan = task.get("delegation") or {}
+        if plan.get("route"):
+            said += f" Model route: {plan['route']} (the {plan['brain']} brain) — {plan.get('route_why', '')}.".replace(
+                " — .", ".")
+        if plan.get("profile"):
+            said += f" Profile: {plan['profile']} — {plan.get('profile_why', '')}.".replace(" — .", ".")
         said += f" Task {task['id']}."
         ahead = [t for t in self.tasks.list(bot=bot["id"], statuses=T.OPEN) if t["id"] != task["id"]]
         if ahead:
@@ -448,14 +471,32 @@ class Crew:
             if bot is None:
                 raise CrewError(f"The bot {task['bot_name']} was removed before this task started.")
             brain = self.brain_for(bot)
+            plan = task.get("delegation") or {}
+            if plan.get("brain") and plan["brain"] != brain.name:
+                routed = self.agent.brains.get(plan["brain"])
+                if routed is not None and routed.kind != "abliterated":
+                    brain = routed
+                else:                             # never a silent switch: say so, and stay on the bot's brain
+                    self._progress(task_id, f"the {plan.get('route')} route's brain ({plan['brain']}) is not "
+                                            f"available, so this runs on {bot['name']}'s own brain ({brain.name})")
             self.audit.write("task_started", task_id=task_id, bot=bot["id"], title=task["title"],
-                             brain=brain.name, session=task["thread"])
+                             brain=brain.name, session=task["thread"], route=plan.get("route"),
+                             profile=plan.get("profile"))
             self._emit("started", task, f"{bot['name']} started on the {brain.name} brain")
             ask_first = frozenset() if bot["is_chief"] else \
                 frozenset(self.files.settings(bot["id"])["permissions"]["ask_first"]) & frozenset(bot["tools"])
-            context = BotContext(id=bot["id"], name=bot["name"], role=bot["role"], personality=bot["personality"],
-                                 tools=frozenset(bot["tools"]), task_id=task_id, is_chief=bot["is_chief"],
-                                 ask_first=ask_first)
+            tools, personality = frozenset(bot["tools"]), bot["personality"]
+            if plan.get("profile") and not bot["is_chief"]:
+                # A profile only ever narrows: its tools are the ones the bot has AND the profile allows.
+                if plan.get("tools") is not None:
+                    tools = tools & frozenset(plan["tools"])
+                if plan.get("instructions"):
+                    lead = personality + "\n\n" if personality else ""
+                    personality = lead + (f"For this task you work as the {plan['profile']} profile: "
+                                          f"{plan['instructions']}")
+            context = BotContext(id=bot["id"], name=bot["name"], role=bot["role"], personality=personality,
+                                 tools=tools, task_id=task_id, is_chief=bot["is_chief"],
+                                 ask_first=ask_first & tools)
             result = self.agent.turn(
                 session_id=task["thread"], text=task["text"], brain=brain.name, door=CrewDoor(self, task),
                 door_name=DOOR, turn_id=f"task-{task_id}", bot=context,

@@ -137,6 +137,10 @@ def serve() -> int:
     crew = httpd.RequestHandlerClass.app.crew
     crew_stop = threading.Event()
     threading.Thread(target=crew.serve, args=(crew_stop,), daemon=True, name="crew").start()
+    # Plugins with a background loop (scheduled jobs, the Discord door): each checks on every pass
+    # whether the owner has it switched on, so switching one on or off needs no restart.
+    loops = httpd.RequestHandlerClass.app.plugins.start_loops(stop)
+    log.info("plugin_loops_started", extra={"plugins": loops})
     heartbeat = float(svc.get("heartbeat_s", 900))
     while not stop.wait(heartbeat):
         log.info("heartbeat", extra={"uptime_s": round(time.time() - started, 1)})

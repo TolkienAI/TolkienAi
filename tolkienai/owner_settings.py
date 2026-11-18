@@ -1,0 +1,141 @@
+"""The owner's settings the apps edit (Hermes-parity Phase 3, item 21): <home>/settings.json.
+
+  notifications   mute interface sounds; the completion-sound preset; which alerts. The service only
+                  stores the choice — each app plays (or does not play) the sound itself.
+  safety          ONLY EVER TIGHTER than the configuration: switch commands off; shorten the approval
+                  deadline (never past the configured one, at most 10 minutes); switch allowlisted forms
+                  off (those commands then ask first). Nothing here can add a form, widen a rule, or
+                  approve anything by itself — the allowlist only changes through
+                  docs/ALLOWLIST-APPROVED.md, and every approval is the owner's own tap.
+  web             switch the web-fetch tool off (and back on, to what the configuration allows). The
+                  "only pages you linked open without asking" rule is fixed on.
+
+Workspace (the file jail) is read-only here: its place and rules are fixed in code, on purpose.
+Appearance, keyboard shortcuts, voice and the accent colour are the apps' own (client half).
+"""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+from .storage import locked, read_json, write_json
+
+SOUND_PRESETS = ("none", "soft-chime", "three-note", "bell", "pop", "wood-block")
+ALERTS = ("approval_needed", "task_done", "task_failed", "turn_done", "job_done")
+DEFAULTS = {
+    "notifications": {"mute_interface_sounds": False, "completion_sound": "soft-chime",
+                      "alerts": {"approval_needed": True, "task_done": True, "task_failed": True, "turn_done": False,
+                                 "job_done": True}},
+    "safety": {"commands_enabled": True, "approval_timeout_s": None, "forms_off": []},
+    "web": {"web_fetch": True},
+}
+
+
+class SettingsError(Exception):
+    pass
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for key, value in (over or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        elif key in out:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+class OwnerSettings:
+    def __init__(self, home: Path):
+        self.path = Path(home) / "settings.json"
+
+    def all(self) -> dict:
+        return _merge(DEFAULTS, read_json(self.path, None) or {})
+
+    def save(self, section: str, changes: dict, *, agent) -> dict:
+        if section not in DEFAULTS:
+            raise SettingsError(f"There is no {section!r} settings section.")
+        if not isinstance(changes, dict) or not changes:
+            raise SettingsError("Send the settings to change, as an object.")
+        unknown = set(changes) - set(DEFAULTS[section])
+        if unknown:
+            raise SettingsError(f"Not a {section} setting: {', '.join(sorted(unknown))}. "
+                                f"Settings: {', '.join(DEFAULTS[section])}.")
+        clean = getattr(self, f"_check_{section}")(changes, agent)
+        with locked(self.path):
+            data = read_json(self.path, None) or {}
+            data[section] = _merge(_merge(DEFAULTS[section], data.get(section) or {}), clean)
+            write_json(self.path, data)
+        apply(self.all(), agent)
+        return self.all()[section]
+
+    # -- checks: what each section accepts ------------------------------------------
+    @staticmethod
+    def _check_notifications(changes: dict, agent) -> dict:
+        if "mute_interface_sounds" in changes and not isinstance(changes["mute_interface_sounds"], bool):
+            raise SettingsError("`mute_interface_sounds` is true or false.")
+        if "completion_sound" in changes and changes["completion_sound"] not in SOUND_PRESETS:
+            raise SettingsError(f"`completion_sound` is one of: {', '.join(SOUND_PRESETS)}.")
+        alerts = changes.get("alerts")
+        if alerts is not None and not (isinstance(alerts, dict) and set(alerts) <= set(ALERTS)
+                                       and all(isinstance(v, bool) for v in alerts.values())):
+            raise SettingsError(f"`alerts` is an object of true/false for: {', '.join(ALERTS)}.")
+        return changes
+
+    @staticmethod
+    def _check_safety(changes: dict, agent) -> dict:
+        policy = agent.cfg["policy"]
+        if "commands_enabled" in changes:
+            if not isinstance(changes["commands_enabled"], bool):
+                raise SettingsError("`commands_enabled` is true or false.")
+            if changes["commands_enabled"] and not policy.get("command_execution_enabled"):
+                raise SettingsError("Commands are switched off in the configuration itself; this page can only "
+                                    "switch them off, not on past it.")
+        if "approval_timeout_s" in changes and changes["approval_timeout_s"] is not None:
+            value, ceiling = changes["approval_timeout_s"], int(policy.get("command_approval_timeout_s", 600))
+            if not isinstance(value, int) or isinstance(value, bool) or not 30 <= value <= ceiling:
+                raise SettingsError(f"`approval_timeout_s` is from 30 to {ceiling} seconds (it can only be made "
+                                    "shorter than the configured deadline), or null for the configured one.")
+        if "forms_off" in changes:
+            known = {f["id"] for f in allowlist_rows(agent)}
+            off = changes["forms_off"]
+            if not (isinstance(off, list) and all(isinstance(i, str) for i in off)):
+                raise SettingsError("`forms_off` is a list of allowlisted form ids (e.g. \"L01\").")
+            if set(off) - known:
+                raise SettingsError(f"Not an allowlisted form: {', '.join(sorted(set(off) - known))}. Forms can only "
+                                    "be switched off here — new ones come only from docs/ALLOWLIST-APPROVED.md.")
+        return changes
+
+    @staticmethod
+    def _check_web(changes: dict, agent) -> dict:
+        if "web_fetch" in changes and not isinstance(changes["web_fetch"], bool):
+            raise SettingsError("`web_fetch` is true or false.")
+        return changes
+
+
+def allowlist_rows(agent) -> list[dict]:
+    allowlist = agent.tools.allowlist
+    usable = {f.id: f for f in allowlist.forms}
+    rows = [{"id": f.id, "command": f.command, "purpose": f.purpose, "net": f.net, "usable": True,
+             "on": f.id not in allowlist.switched_off} for f in allowlist.forms]
+    rows += [{"id": fid, "command": None, "purpose": "", "net": None, "usable": False, "on": False, "why": why}
+             for fid, why in allowlist.unusable.items() if fid not in usable]
+    return rows
+
+
+def apply(settings: dict, agent) -> None:
+    """Put the owner's settings into the running gate. Always the narrower of the config and the choice."""
+    gate, policy = agent.tools, agent.cfg["policy"]
+    safety = settings["safety"]
+    on = bool(policy.get("command_execution_enabled")) and bool(safety["commands_enabled"])
+    gate.commands_enabled = on
+    agent.policy.enabled = on
+    ceiling = min(float(policy.get("command_approval_timeout_s", 600)), 600.0)
+    chosen = safety.get("approval_timeout_s")
+    gate.approval_timeout_s = min(ceiling, float(chosen)) if chosen else ceiling
+    gate.allowlist.switched_off = set(safety.get("forms_off") or [])
+    if settings["web"]["web_fetch"]:
+        gate.switched_off -= {"web_fetch", "browser"}          # the web switch covers every way out
+    else:
+        gate.switched_off |= {"web_fetch", "browser"}

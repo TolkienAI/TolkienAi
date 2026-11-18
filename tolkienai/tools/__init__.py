@@ -115,9 +115,36 @@ class ToolGate:
         self._handlers = {"list_files": self._list_files, "read_file": self._read_file,
                           "write_file": self._write_file, "run_command": self._run_command,
                           "web_fetch": self._web_fetch}
+        # Told about every finished tool call (name, args, context, status, result) — e.g. the Artifacts
+        # plugin noting which turn wrote which file. A listener can never change or stop a result.
+        self.listeners: list = []
+        # Told just before a tool runs (name, args, context) — e.g. a workspace checkpoint before the
+        # first file write of a turn. Like listeners, they can never change or stop the call.
+        self.before_listeners: list = []
+        # Tools a plugin adds (Hermes parity: the browser). Same gate, same path: checked, audited and
+        # approved here like the built-in ones; offered only while `active()` says so; never grantable to
+        # a crew bot (a bot's tool list only names the built-in tools).
+        self._extra: dict[str, dict] = {}
+        # Tools the owner switched off in Settings (Hermes parity): not offered and not run. Only narrows.
+        self.switched_off: set[str] = set()
+
+    def register(self, spec: ToolSpec, handler, *, allowed: set, required: set, action, active) -> None:
+        """handler(gate, args, ctx, base, extra) -> (status, content); action(args) -> the exact action text."""
+        self._extra[spec.name] = {"spec": spec, "handler": handler, "args": (set(allowed), set(required)),
+                                  "action": action, "active": active}
+
+    def _extra_on(self, name: str) -> dict | None:
+        entry = self._extra.get(name)
+        try:
+            return entry if entry is not None and entry["active"]() else None
+        except Exception:
+            return None
 
     def specs(self) -> list[ToolSpec]:
-        return list(SPECS) if self.enabled else []
+        if not self.enabled:
+            return []
+        return [s for s in SPECS if s.name not in self.switched_off] + [
+            e["spec"] for n, e in self._extra.items() if self._extra_on(n) and n not in self.switched_off]
 
     # -- the single entry point -------------------------------------------
     def execute(self, call: ToolCall, ctx: ToolContext) -> ToolResult:
@@ -137,6 +164,11 @@ class ToolGate:
 
         started = time.monotonic()
         extra: dict = {}
+        for listener in list(self.before_listeners):
+            try:
+                listener(call.name, args, ctx)
+            except Exception as exc:                  # a courtesy, never part of the call
+                log.warning("tool_before_listener_failed", extra={"tool": call.name, "error": str(exc)[:300]})
         try:
             status, content = self._checked(call.name, args, ctx, base, extra)
         except (JailError, FetchRefused) as exc:
@@ -156,6 +188,11 @@ class ToolGate:
             log.error("audit_unavailable", extra={"tool": call.name, "error": str(exc)[:300]})
             status, content = "blocked", {"error": "The audit log could not be written; the result is withheld."}
         log.info("tool_call", extra={**base, "status": status, "seconds": round(time.monotonic() - started, 2)})
+        for listener in list(self.listeners):
+            try:
+                listener(call.name, args, ctx, status, content)
+            except Exception as exc:                  # a listener is a courtesy, never part of the result
+                log.warning("tool_listener_failed", extra={"tool": call.name, "error": str(exc)[:300]})
         return ToolResult(call.id, call.name, status, content, call.provider_id)
 
     def _checked(self, name: str, args: dict, ctx: ToolContext, base: dict, extra: dict) -> tuple[str, dict]:
@@ -163,7 +200,12 @@ class ToolGate:
             return "refused", {"error": "Tools are switched off."}
         if not ctx.budget_left:
             return "refused", {"error": "The tool budget for this turn is used up. Answer now with what you have."}
-        if name not in self._handlers:
+        if name in self.switched_off:
+            extra["decision"] = "refused"
+            return "refused", {"error": f"{name} is switched off in the owner's settings. Nothing ran. Do not try "
+                                        "another way; tell the owner what you would need it for."}
+        added = self._extra_on(name) if name not in self._handlers else None
+        if name not in self._handlers and added is None:
             return "refused", {"error": f"There is no tool called {name!r}."}
         if ctx.allowed_tools is not None and name not in ctx.allowed_tools:
             # A bot's tool list is enforced here, not in its prompt: asking for a tool it
@@ -173,7 +215,7 @@ class ToolGate:
             return "refused", {"error": f"This bot is not allowed to use {name}. Nothing ran. Do not try another "
                                         "way: tell the owner exactly what you would need, and ask them to allow "
                                         "this tool for you or to hand the step to the chief."}
-        allowed, required = _ARGS[name]
+        allowed, required = _ARGS[name] if added is None else added["args"]
         unknown = sorted(set(args) - allowed)
         if unknown:
             hint = (" web_fetch is GET-only by design: it cannot post, send form data, headers, cookies or "
@@ -182,6 +224,8 @@ class ToolGate:
         for key in sorted(required):
             if not isinstance(args.get(key), str) or (key != "content" and not args[key].strip()):
                 return "refused", {"error": f"'{key}' is required and must be text."}
+        if added is not None:
+            return added["handler"](self, args, ctx, base, extra)
         if name in ctx.ask_first and not self._asks_anyway(name, args, ctx):
             return self._ask_first(name, args, ctx, base, extra)
         return self._handlers[name](args, ctx, base, extra)
@@ -236,6 +280,11 @@ class ToolGate:
             return f"run command: {args.get('command')}"
         if name == "web_fetch":
             return f"GET {_no_credentials(args.get('url'))}"
+        if name in self._extra:
+            try:
+                return str(self._extra[name]["action"](args))
+            except Exception:
+                return f"{name} (could not describe)"
         return f"{name} (unknown tool)"
 
     @staticmethod

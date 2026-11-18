@@ -58,11 +58,18 @@ _BR = re.compile(r"^br:([A-Za-z0-9_.\-]{1,40})$")
 HELP = ("Send me a message and the selected brain answers.\n"
         "/brain — show or switch the brain (/brain gemini)\n"
         "/usage — the token counter\n"
-        "/new — start a fresh conversation\n"
+        "/new — start a fresh conversation (/clear does the same)\n"
+        "/history — this conversation so far · /title [name] — name it\n"
+        "/retry — send your last message again · /undo — take back your last turn\n"
+        "/save md|json|html [redact] — this conversation as text\n"
         "When something needs your yes, it arrives here with ✅ / ❌ buttons. No tap = no.")
 COMMANDS = [{"command": "brain", "description": "Show or switch the brain"},
             {"command": "usage", "description": "Token counter"},
             {"command": "new", "description": "Start a fresh conversation"},
+            {"command": "history", "description": "This conversation so far"},
+            {"command": "retry", "description": "Send your last message again"},
+            {"command": "title", "description": "Name this conversation"},
+            {"command": "save", "description": "Export this conversation (md, json, html)"},
             {"command": "help", "description": "What I can do here"}]
 PAIR_TEXT = ("TolkienAI is not paired with anyone yet.\n\n"
              "A one-time pairing code has been written to the service log on the server "
@@ -207,8 +214,31 @@ class TelegramBot:
         return chosen if chosen in self.agent.brains else self.agent.default_brain
 
     def session_id(self, owner: int) -> str:
+        override = self._state.get("session_override")      # a slash command switched conversations
+        if isinstance(override, str) and override:
+            return override
         seq = int(self._state.get("session_seq") or 0)
         return f"telegram-{owner}" + (f"-{seq}" if seq else "")
+
+    def _slash(self, owner: int, text: str) -> bool:
+        """The shared session commands (Hermes parity): /clear /history /save /retry /title /undo /rewind.
+        Returns False when `text` is not one of them."""
+        from ..slash import SlashContext, registry
+        reply = registry().run(text, SlashContext(agent=self.agent, session_id=self.session_id(owner),
+                                                  door="telegram", brain=self.brain))
+        if reply is None:
+            return False
+        if reply.session_id:
+            self._save_state(session_override=reply.session_id)
+        if reply.text:
+            self.say(owner, reply.text)
+        if reply.file is not None:                   # Telegram gets the export as text, in pieces
+            self.say(owner, reply.file[1].decode("utf-8", errors="replace")[:12000])
+        if reply.prefill:
+            self.say(owner, f"To edit and send again:\n\n{reply.prefill}")
+        if reply.send:
+            self._enqueue(owner, reply.send)
+        return True
 
     # -- talking ---------------------------------------------------------------
     def say(self, chat_id: int, text: str, markup: dict | None = None) -> int:
@@ -305,8 +335,10 @@ class TelegramBot:
         elif word == "/usage":
             self.say(owner, usage_text(self.agent.ledger, self.session_id(owner)))
         elif word == "/new":
-            self._save_state(session_seq=int(self._state.get("session_seq") or 0) + 1)
+            self._save_state(session_seq=int(self._state.get("session_seq") or 0) + 1, session_override=None)
             self.say(owner, "New conversation started. The earlier one is kept; the token counter carries on.")
+        elif self._slash(owner, f"{word} {arg}".strip()):
+            pass
         else:
             self.say(owner, f"I don't know that command.\n\n{HELP}")
 
@@ -572,10 +604,25 @@ class TelegramBot:
             except Exception as exc:
                 log.error("telegram_turn_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
 
+    def watch_handoffs_once(self) -> bool:
+        """A conversation handed to this door (/handoff, /branch — Hermes parity): switch the owner's chat to
+        it and say so. Returns whether one arrived."""
+        from ..handoff import HandoffInbox, arrival_text
+        readable, owner = self._owner()
+        if not readable or owner is None:            # nobody to give it to yet: the note waits
+            return False
+        entry = HandoffInbox(self.state_path.parent / "handoffs.json").take(DOOR)
+        if entry is None:
+            return False
+        self._save_state(session_override=entry["session_id"])
+        self.say(owner, arrival_text(entry))
+        return True
+
     def run_watcher(self, stop: threading.Event, interval_s: float = 1.0) -> None:
         while not stop.wait(interval_s):
             try:
                 self.watch_approvals_once()
+                self.watch_handoffs_once()
             except Exception as exc:
                 log.error("telegram_watch_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
 

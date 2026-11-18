@@ -142,6 +142,8 @@ def cmd_test_chat(args) -> int:
         print(f"Unknown brain {brain!r}. Available: {', '.join(agent.brains)}")
         return 2
     door = TerminalDoor()
+    from . import checkpoints
+    checkpoints.watch(agent.tools, paths.home_dir)       # a workspace checkpoint before each turn's first write
     print(f"TolkienAI test chat · brain: {brain} · session: {args.session}")
     print(f"Token counter file: {agent.ledger.path}")
     if args.message:
@@ -151,10 +153,25 @@ def cmd_test_chat(args) -> int:
             ok = _one_turn(agent, door, args.session, brain, text, args.approval_timeout) and ok
         return 0 if ok else 1
 
-    print("Type a message. Commands: /brain <name> · /brains · /usage · /quit")
+    print("Type a message. Commands: /brain <name> · /brains · /usage · /quit · /commands for the rest")
+    from .slash import SlashContext, registry
+    slash = registry()
+    session = args.session
+    state: dict = {}
+
+    def run_turns(text: str | None) -> None:
+        """One turn, then each queued prompt in order (/queue), until the queue is empty."""
+        while text:
+            _one_turn(agent, door, session, brain, text, args.approval_timeout)
+            follow = slash.run("/queue next", SlashContext(agent=agent, session_id=session, door="cli", brain=brain,
+                                                           state=state))
+            text = follow.send if follow is not None else None
+            if text:
+                print(f"\n[queued] you> {text}", end="")
+
     while True:
         try:
-            text = input("\nyou> ").strip()
+            text = _ask_line("\nyou> ", state.pop("prefill", None)).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -162,6 +179,14 @@ def cmd_test_chat(args) -> int:
             continue
         if text in ("/quit", "/exit"):
             return 0
+        reply = None if text.startswith(("/brain", "/usage")) else slash.run(
+            text, SlashContext(agent=agent, session_id=session, door="cli", brain=brain, state=state))
+        if reply is not None:
+            session = _carry_out(reply, session, state)
+            if reply.send:
+                print(f"\nyou> {reply.send}", end="")
+                run_turns(reply.send)
+            continue
         if text == "/brains":
             _print_brains(agent)
         elif text == "/usage":
@@ -174,9 +199,49 @@ def cmd_test_chat(args) -> int:
             else:
                 print(f"Usage: /brain <{'|'.join(agent.brains)}>")
         elif text.startswith("/"):
-            print("Unknown command. Commands: /brain <name> · /brains · /usage · /quit")
+            print("Unknown command. /commands lists them all.")
         else:
-            _one_turn(agent, door, args.session, brain, text, args.approval_timeout)
+            run_turns(text)
+
+
+def _ask_line(prompt: str, prefill: str | None) -> str:
+    """input(), with `prefill` already typed in where the terminal can do that (readline)."""
+    if not prefill:
+        return input(prompt)
+    try:
+        import readline
+    except ImportError:                              # no readline here: show it, to copy
+        print(f"\n(to edit and send) {prefill}")
+        return input(prompt)
+    readline.set_startup_hook(lambda: readline.insert_text(prefill))
+    try:
+        return input(prompt)
+    finally:
+        readline.set_startup_hook()
+
+
+def _carry_out(reply, session: str, state: dict) -> str:
+    """What a slash command asked the terminal to do. Returns the conversation to carry on in."""
+    if reply.clear_screen or reply.redraw:
+        print("\033[2J\033[3J\033[H", end="", flush=True)   # clear, drop the scrollback, cursor home
+    if reply.file is not None:
+        import os
+        from pathlib import Path
+        name, body, _ = reply.file
+        target = Path(name) if ("/" in name or os.sep in name) else \
+            paths.ensure_private_dir(paths.home_dir() / "exports") / name
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(body)
+        print(f"[written to {target}]")
+    if reply.text:
+        print(reply.text)
+    if reply.prefill:
+        state["prefill"] = reply.prefill
+    if reply.session_id:
+        print(f"[session: {reply.session_id}]")
+        return reply.session_id
+    return session
 
 
 def _print_brains(agent: Agent) -> None:
@@ -469,6 +534,99 @@ def cmd_telegram(args) -> int:
     return 0
 
 
+def cmd_backup(args) -> int:
+    """Hermes parity: Backup & Transfer from the terminal (the same snapshot code as /snapshot)."""
+    from pathlib import Path
+    from .checkpoints import CheckpointError, Snapshots
+    store = Snapshots(paths.home_dir())
+    try:
+        if args.action == "list":
+            items = store.list()
+            if not items:
+                print("No snapshots yet. tolkienai backup export FILE makes a portable backup.")
+            for s in items:
+                print(f"- {s['id']} · {s['created_at']} · {s['files']} files · {s['reason']}")
+            return 0
+        if not args.file:
+            print(f"Give the file: tolkienai backup {args.action} FILE")
+            return 2
+        if args.action == "export":
+            made = store.create("export from the terminal", target=Path(args.file))
+            print(f"Wrote {args.file}: {made['files']} files (never secrets.env, sign-ins, the audit log, pending "
+                  "approvals or build jobs). Keep it somewhere private.")
+            return 0
+        done = store.restore(Path(args.file), confirmed=args.yes)
+        if not done["restored"]:
+            print(f"{args.file} is snapshot {done['snapshot']} from {done['created_at']}. Restoring it would overwrite "
+                  f"{len(done['would_overwrite'])} file(s) and add {len(done['would_add'])}. Nothing was changed. "
+                  "Add --yes to restore (a snapshot of now is taken first).")
+            return 0
+        print(f"Restored {done['files']} files. The state before it is snapshot {done['before']}. Restart the "
+              "service: systemctl --user restart tolkienai")
+        return 0
+    except CheckpointError as exc:
+        print(str(exc))
+        return 1
+
+
+def cmd_connect(args, *, opener=None, tunnel=None) -> int:
+    """Hermes parity: the Gateways picker in the terminal — local, remote by address, or an SSH tunnel."""
+    from . import gateway
+    saved = gateway.Connections(paths.home_dir() / "connections.json")
+    check = (lambda url: gateway.check_health(url, opener)) if opener else gateway.check_health
+    try:
+        if args.mode == "list":
+            items = saved.list()
+            if not items:
+                print("No saved connections. tolkienai connect local | remote <address> | ssh <user@host> --name N")
+            for name, entry in items.items():
+                where = entry.get("url") or f"ssh {entry.get('ssh')} → 127.0.0.1:{entry.get('local_port')}"
+                print(f"- {name}: {entry['mode']} · {where}")
+            return 0
+        if args.mode in ("local", "remote"):
+            url = f"http://127.0.0.1:{args.remote_port}" if args.mode == "local" else (args.target or "")
+            if not url.startswith(("http://", "https://")):
+                print("Give the backend's address, e.g. https://inspiron.tail1234.ts.net or http://100.98.1.2:8787")
+                return 2
+            health = check(url)
+            print(f"TolkienAI {health.get('version')} answers at {url}.")
+            if args.name:
+                saved.save(args.name, {"mode": args.mode, "url": url})
+                print(f"Saved as {args.name!r}.")
+            return 0
+        if not args.target:
+            print("Give the server as user@host (key-based SSH only).")
+            return 2
+        opened = tunnel or gateway.open_tunnel
+        proc, health = opened(args.target, local_port=args.local_port, remote_port=args.remote_port, start=args.start)
+        url = f"http://127.0.0.1:{args.local_port}"
+        print(f"Tunnel open: TolkienAI {health.get('version')} on {args.target} answers at {url} (this machine "
+              "only). Point the app there. Ctrl-C closes the tunnel.")
+        if args.name:
+            saved.save(args.name, {"mode": "ssh", "ssh": args.target, "local_port": args.local_port,
+                                   "remote_port": args.remote_port})
+        try:
+            proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+        return 0
+    except gateway.GatewayError as exc:
+        print(str(exc))
+        return 1
+
+
+def cmd_mcp_stdio(args) -> int:
+    """Hermes parity: a stdio bridge to the MCP server plugin (the plugin must be switched on)."""
+    import os
+    from .plugins.mcp import DEFAULT_URL, TOKEN_ENV, stdio_bridge
+    token = os.environ.get(TOKEN_ENV, "").strip()
+    if not token:
+        print(f"Set {TOKEN_ENV} to a paired device's token (pair one with: tolkienai pair --name 'MCP client').",
+              file=sys.stderr)
+        return 2
+    return stdio_bridge(args.url or DEFAULT_URL, token, sys.stdin, sys.stdout)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")
@@ -555,6 +713,25 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("telegram", help="show the Telegram door's state, or forget the paired account")
     p.add_argument("action", nargs="?", choices=["status", "unpair"], default="status")
     p.set_defaults(func=cmd_telegram)
+
+    p = sub.add_parser("backup", help="Backup & Transfer: export or import TolkienAI's settings and state")
+    p.add_argument("action", choices=["list", "export", "import"])
+    p.add_argument("file", nargs="?", help="export: where to write it; import: the backup file")
+    p.add_argument("--yes", action="store_true", help="import: really restore (otherwise it only says what it would do)")
+    p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("connect", help="reach a TolkienAI backend: local, remote (by address) or via SSH")
+    p.add_argument("mode", choices=["local", "remote", "ssh", "list"])
+    p.add_argument("target", nargs="?", help="remote: the address (http(s)://host:port); ssh: user@host")
+    p.add_argument("--name", default=None, help="save it under this name")
+    p.add_argument("--local-port", type=int, default=18787, help="ssh: the port on this machine")
+    p.add_argument("--remote-port", type=int, default=8787, help="ssh: the backend's port on the server")
+    p.add_argument("--start", action="store_true", help="ssh: start the backend on the server first")
+    p.set_defaults(func=cmd_connect)
+
+    p = sub.add_parser("mcp-stdio", help="MCP over stdio for desktop MCP clients (token from TOLKIENAI_MCP_TOKEN)")
+    p.add_argument("--url", default=None, help="the service's MCP endpoint (default: this machine's)")
+    p.set_defaults(func=cmd_mcp_stdio)
 
     args = parser.parse_args(argv)
     try:
