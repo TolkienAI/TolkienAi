@@ -1,4 +1,4 @@
-"""The Telegram door (Slice 1). Dreamed by Tolkien · Coded by Muse.
+"""The Telegram door (Slice 1). Dreamed by Tolkien · Coded by Muse & Claude.
 
   api.py      the Bot API over urllib — no Telegram library
   pairing.py  the one allowed account, and how it is locked in

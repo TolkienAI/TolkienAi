@@ -645,7 +645,7 @@ def cmd_mcp_stdio(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse")
+    parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse & Claude")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")
     parser.add_argument("--quiet", "-q", action="store_true", help="no startup banner")
     sub = parser.add_subparsers(dest="command")

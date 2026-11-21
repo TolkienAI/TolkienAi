@@ -23,7 +23,7 @@ Welcome back. What shall we work on?
 usage: tolkienai [-h] [--version] [--quiet]
                  {test-chat,approvals,approve,deny,audit,allowlist,brains,build,builds,bot,task,usage,usage-reset,login,status,serve,pair,nodes,unpair,telegram} ...
 
-TolkienAI — Dreamed by Tolkien · Coded by Muse
+TolkienAI — Dreamed by Tolkien · Coded by Muse & Claude
 
 positional arguments:
   {test-chat,approvals,approve,deny,audit,allowlist,brains,build,builds,bot,task,usage,usage-reset,login,status,serve,pair,nodes,unpair,telegram}

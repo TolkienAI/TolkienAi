@@ -1,6 +1,6 @@
 # Standing rules for every TolkienAI build
 
-*Owner: Errin Tolkien ("Dreamed by Tolkien · Coded by Muse"). The builder-driver adds this file, unchanged, to every builder prompt. The plan (SPEC.md) outranks any prompt.*
+*Owner: Errin Tolkien ("Dreamed by Tolkien · Coded by Muse & Claude"). The builder-driver adds this file, unchanged, to every builder prompt. The plan (SPEC.md) outranks any prompt.*
 
 - Python 3, systemd USER service, tailnet-only. No port is ever exposed to the open internet.
 - $0 budget: no paid APIs, no new subscriptions, no purchases, ever. The builder is the owner's existing Claude subscription, driven through Anthropic's own Claude Code CLI on the server — that is the only Claude route in this project. Never call the Anthropic API directly with a key, and never ask the owner to paste a token.

@@ -1,6 +1,6 @@
 """Paired devices ("nodes"): who may talk to the service over HTTP.
 
-Dreamed by Tolkien · Coded by Muse.
+Dreamed by Tolkien · Coded by Muse & Claude.
 
 The web page and the phone / desktop apps are all the same thing to the
 service: a device the owner paired, holding one opaque token. Rules:

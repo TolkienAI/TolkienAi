@@ -1,6 +1,6 @@
 """Handing an approved build merge to a process that is not the service.
 
-Dreamed by Tolkien · Coded by Muse.
+Dreamed by Tolkien · Coded by Muse & Claude.
 
 A merge ends by restarting `tolkienai.service`. systemd stops everything in a
 unit's control group on restart, so neither the service nor a child of it can

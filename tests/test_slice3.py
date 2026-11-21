@@ -651,7 +651,7 @@ class PageAndSocket(unittest.TestCase):
             self.assertIn(rule, csp)
         self.assertNotIn("unsafe", csp)
         self.assertEqual(page.headers["X-Content-Type-Options"], "nosniff")
-        self.assertIn("Dreamed by Tolkien · Coded by Muse.", html)
+        self.assertIn("Dreamed by Tolkien · Coded by Muse & Claude.", html)
         for panel in ('id="tab-chat"', 'id="tab-approvals"', 'id="tab-usage"', 'id="tab-audit"', 'id="counter"',
                       'id="pair-form"'):
             self.assertIn(panel, html)
@@ -722,7 +722,7 @@ class PageAndSocket(unittest.TestCase):
 
     def test_static_files_exist_and_carry_the_credit_line(self):
         for name in ("index.html", "app.js", "app.css"):
-            self.assertIn("Dreamed by Tolkien · Coded by Muse", (paths.WEB_STATIC_DIR / name).read_text(encoding="utf-8"))
+            self.assertIn("Dreamed by Tolkien · Coded by Muse & Claude", (paths.WEB_STATIC_DIR / name).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

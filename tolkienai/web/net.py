@@ -1,4 +1,4 @@
-"""Who may connect at all. Dreamed by Tolkien · Coded by Muse.
+"""Who may connect at all. Dreamed by Tolkien · Coded by Muse & Claude.
 
 The plan's first safety rail: tailnet-only, nothing reachable from the open
 internet. Three checks hold that line, each on its own:
