@@ -810,16 +810,17 @@ class WebApp:
                             "features": list(bot_settings.FEATURES), "colors": list(PALETTE),
                             "image_types": list(bot_settings.IMAGE_TYPES), "image_max_bytes": bot_settings.IMAGE_MAX},
                 "generate": self._image_provider(),
-                "editable": ["avatar"] if chief else ["name", "blurb", "avatar"]},
+                "editable": ["name", "blurb", "avatar"]},
             "soul": {"text": card.get("personality") or "", "max_chars": 20_000,
                      "where": "added to every turn the chief takes, through every door" if chief
                               else "added to this bot's prompt on every task"},
             "model": {"brain": card["brain"], "effective": card["brain_effective"], "kind": card["brain_kind"],
-                      "editable": not chief, "choices": self._brain_choices(),
-                      "note": "The chief runs on the default brain in the service's settings; every bot set to the "
-                              "default follows it." if chief else ""},
-            "permissions": {"tools": card["tools"], "ask_first": [] if chief else st["permissions"]["ask_first"],
-                            "available": self._tool_rows(), "editable": not chief,
+                      "editable": True, "choices": self._brain_choices(),
+                      "note": "The chief answers on the brain chosen here, through every door; \"default\" follows "
+                              "the service's default brain (agent.default_brain), like every bot set to the default."
+                              if chief else ""},
+            "permissions": {"tools": card["tools"], "ask_first": st["permissions"]["ask_first"],
+                            "available": self._tool_rows(), "editable": True,
                             "policy": {"command_policy": self.agent.policy.name,
                                        "command_execution_enabled": self.agent.policy.enabled,
                                        "allowlisted_forms": len(self.agent.tools.allowlist.forms)}},
@@ -854,9 +855,6 @@ class WebApp:
             extra = sorted(set(ident) - {"name", "blurb", "avatar"})
             if extra:
                 raise ApiError(400, "bad_request", f"Not part of identity: {', '.join(extra)}. Parts: name, blurb, avatar.")
-            if chief and ("name" in ident or "blurb" in ident):
-                raise ApiError(400, "bad_request", "The chief's name and blurb are TolkienAI's own and cannot be "
-                                                   "changed. Its avatar can.")
             for key, field in (("name", "name"), ("blurb", "role")):
                 if key in ident:
                     if not isinstance(ident[key], str):
@@ -884,9 +882,6 @@ class WebApp:
             if not isinstance(fields["personality"], str):
                 raise ApiError(400, "bad_request", "`soul.text` must be text.")
         if "model" in body:
-            if chief:
-                raise ApiError(400, "bad_request", "The chief runs on the default brain set in the service's settings "
-                                                   "(agent.default_brain); it is not changed from here.")
             if set(body["model"]) != {"brain"}:
                 raise ApiError(400, "bad_request", 'The model is {"brain": "<name>"} — or null for the default.')
             brain = body["model"]["brain"]
@@ -896,9 +891,6 @@ class WebApp:
         tools_on = bot["tools"]
         if "permissions" in body:
             perms = body["permissions"]
-            if chief:
-                raise ApiError(400, "bad_request", "The chief's tools are the ones every bot's are cut from, and the "
-                                                   "command policy decides what it asks you about. Nothing to change here.")
             extra = sorted(set(perms) - {"tools", "ask_first"})
             if extra:
                 raise ApiError(400, "bad_request", f"Not a permission: {', '.join(extra)}. Permissions: tools, ask_first.")

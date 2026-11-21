@@ -107,6 +107,10 @@ class Agent:
         # daily log). Both are set by the crew; a failure in either never changes what a turn does.
         self.standing: Callable[[str | None, str, bool], tuple[str, dict] | None] | None = None
         self.after_turn: Callable[[str | None, dict], None] | None = None
+        # Chief-edit slice. `chief_prefs()` gives what the owner set for the chief: {"brain": name | None,
+        # "tools": frozenset | None (None = every tool), "ask_first": frozenset}. Set by the crew; it only
+        # applies to the chief's own turns (any door), and an unreadable answer means "as shipped".
+        self.chief_prefs: Callable[[], dict] | None = None
         # Hermes parity, /steer: messages the owner sends to a running turn, per conversation.
         self._steer: dict[str, list[str]] = {}
         self._steer_lock = threading.Lock()
@@ -150,7 +154,20 @@ class Agent:
         door_cfg = (self.cfg.get("doors") or {}).get(door_name) or {}
         if not door_cfg.get("enabled"):
             raise BrainBlocked(f"The {door_name!r} door is not enabled.")
-        chosen = self.brain(brain or self.default_brain)
+        prefs: dict = {}                    # the owner's choices for the chief; a crew bot's turn never reads them
+        if bot is None or bot.is_chief:
+            try:
+                prefs = (self.chief_prefs() if self.chief_prefs is not None else {}) or {}
+            except Exception as exc:         # unreadable choices mean "as shipped", never a stopped turn
+                log.warning("chief_prefs_unreadable", extra={"error": str(exc)[:300]})
+        chief_brain = prefs.get("brain")
+        brain_note = ""
+        if chief_brain and not brain and chief_brain not in self.brains:
+            brain_note = (f"the chief's chosen brain ({chief_brain}) is not available, so this answered on "
+                          f"the default brain ({self.default_brain})")
+        if chief_brain not in self.brains:
+            chief_brain = None
+        chosen = self.brain(brain or chief_brain or self.default_brain)
 
         switched_to = None
         switch = self.gate.before_turn(session_id=session_id, brain=chosen.name, kind=chosen.kind, door=door)
@@ -178,6 +195,11 @@ class Agent:
                                        and chosen.supports_tools and not private and not no_tools) else []
         system = self.system_with_tools if specs else self.system
         narrowed = bot is not None and not bot.is_chief
+        chief_tools = prefs.get("tools")      # frozenset of the tools the owner left on for the chief; None = all
+        if chief_tools is not None:
+            specs = [spec for spec in specs if spec.name in chief_tools]
+            if not specs:
+                system = self.system           # nothing offered: the plain chat prompt, not the tool rails
         if narrowed:
             # A bot is offered only the tools it was given (the gate refuses the rest
             # whatever it asks for), and its prompt describes exactly those.
@@ -202,7 +224,8 @@ class Agent:
                     system = system + "\n\n" + extra
         # A bot that asks for a tool it was never offered is not just ignored: the ask goes to
         # the gate, which refuses it, writes it to the audit log and tells the bot to ask the owner.
-        gated = not private and (bool(specs) or (narrowed and chosen.supports_tools and door_cfg.get("tools")
+        restricted = narrowed or chief_tools is not None
+        gated = not private and (bool(specs) or (restricted and chosen.supports_tools and door_cfg.get("tools")
                                                  and door_cfg.get("domain") == "private"))
         # What the owner wrote — the source of "owner-linked" addresses. A /compress summary is stored on the
         # user side but was written by the brain (from pages too), so it never counts as the owner's words.
@@ -214,7 +237,7 @@ class Agent:
         started = time.monotonic()
         usage, calls, model = Usage(), 0, chosen.model
         said: list[str] = []
-        notes: list[str] = []
+        notes: list[str] = [brain_note] if brain_note else []
         tools_used: list[dict] = []
         status = "complete"
         rounds = 0
@@ -250,8 +273,9 @@ class Agent:
                                   door=door, owner_texts=owner_texts, approval_timeout_s=approval_timeout_s,
                                   budget_left=rounds <= max_rounds, bot=bot_id,
                                   task_id=bot.task_id if bot is not None else None,
-                                  allowed_tools=frozenset(bot.tools) if narrowed else None,
-                                  ask_first=frozenset(bot.ask_first) if narrowed else frozenset())
+                                  allowed_tools=frozenset(bot.tools) if narrowed else chief_tools,
+                                  ask_first=frozenset(bot.ask_first) if narrowed
+                                  else frozenset(prefs.get("ask_first") or ()))
                 results: list[ToolResult] = []
                 for call in final.tool_calls:
                     result = self.tools.execute(call, ctx)  # the only path to a tool

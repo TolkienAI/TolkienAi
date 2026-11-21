@@ -27,6 +27,9 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
 SECTIONS = {"identity", "soul", "model", "permissions", "access", "voice"}
 
 
+from tolkienai.crew.bots import TOOL_NAMES  # noqa: E402
+
+
 class SettingsRig(CrewRig):
     """A crew rig whose commands file and GitHub are its own."""
 
@@ -157,18 +160,18 @@ class BotSettingsApiTests(unittest.TestCase):
         back = rig.ok("PUT", "/api/v1/bots/wren", {"model": {"brain": None}})
         self.assertIsNone(back["model"]["brain"])
 
-    def test_the_chief_takes_a_soul_and_a_look_and_nothing_it_cannot_have(self):
+    def test_the_chief_takes_a_soul_a_look_and_the_owners_own_name_blurb_brain_and_tools(self):
         rig = self.rig
         done = rig.ok("PUT", "/api/v1/bots/chief", {"soul": {"text": "Call me Errin."},
                                                     "identity": {"avatar": {"style": "mascot", "body": "star"}},
                                                     "voice": {"alerts": {"task_failed": False}}})
         self.assertEqual(sorted(done["changed"]), ["avatar", "soul", "voice"])
         self.assertEqual((done["soul"]["text"], done["identity"]["avatar"]["body"], done["identity"]["editable"]),
-                         ("Call me Errin.", "star", ["avatar"]))
-        self.assertFalse(done["model"]["editable"] or done["permissions"]["editable"] or done["access"]["editable"])
-        for body in ({"identity": {"name": "Boss"}}, {"identity": {"blurb": "x"}}, {"model": {"brain": "gemini"}},
-                     {"permissions": {"tools": []}}, {"access": {"doors": {"app": False}}}):
-            self.assertEqual(rig.err("PUT", "/api/v1/bots/chief", body), (400, "bad_request"), body)
+                         ("Call me Errin.", "star", ["name", "blurb", "avatar"]))
+        self.assertTrue(done["model"]["editable"] and done["permissions"]["editable"])
+        self.assertFalse(done["access"]["editable"])                     # the doors are the service's settings
+        self.assertEqual(rig.err("PUT", "/api/v1/bots/chief", {"access": {"doors": {"app": False}}}),
+                         (400, "bad_request"))
 
     def test_bad_settings_are_refused_in_plain_words_and_change_nothing(self):
         rig = self.rig
@@ -919,3 +922,102 @@ class BotFilesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ------------------------------------------------------------------ the owner edits the chief
+
+class ChiefOwnerEditTests(unittest.TestCase):
+    """Chief-edit slice: name, blurb, default brain and permissions are the owner's to change, and the
+    chief really answers by them, through every door."""
+
+    def setUp(self):
+        from tests.test_crew import RecordingBrain
+        self.alt = RecordingBrain(["on alt"] * 6, name="alt")
+        self.main = RecordingBrain(["on main"] * 6)
+        self.rig = SettingsRig(brains={"gemini": self.main, "alt": self.alt})
+
+    def chat(self, text="hi", **extra):
+        return self.rig.ok("POST", "/api/v1/chat", {"session_id": "windows-d", "text": text, **extra})
+
+    def test_name_and_blurb_change_show_everywhere_and_are_audited(self):
+        rig = self.rig
+        done = rig.ok("PUT", "/api/v1/bots/chief", {"identity": {"name": "Boss", "blurb": "runs the crew"}})
+        self.assertEqual(sorted(done["changed"]), ["blurb", "name"])
+        self.assertEqual((done["identity"]["name"], done["identity"]["blurb"], done["bot"]["is_chief"]),
+                         ("Boss", "runs the crew", True))
+        roster = rig.ok("GET", "/api/v1/bots")["bots"]
+        self.assertEqual((roster[0]["id"], roster[0]["name"], roster[0]["role"]), ("chief", "Boss", "runs the crew"))
+        audit = (rig.dir / "audit" / "audit.jsonl").read_text(encoding="utf-8")
+        self.assertIn("bot_edited", audit)
+        # nobody else may take the name; the chief may not take a bot's
+        rig.bot("Wren", "drafts")
+        self.assertEqual(rig.err("POST", "/api/v1/bots", {"name": "Boss"})[1], "bad_request")
+        self.assertEqual(rig.err("PUT", "/api/v1/bots/chief", {"identity": {"name": "Wren"}})[0], 409)
+        for bad in ({"name": ""}, {"name": "everyone"}, {"name": 5}, {"blurb": 5}):
+            self.assertEqual(rig.err("PUT", "/api/v1/bots/chief", {"identity": bad})[0], 400, bad)
+        # the chief answers to its new name
+        self.chat()
+        self.assertIn("The owner calls you Boss.", self.main.seen[-1]["system"])
+        # and back to what ships
+        back = rig.ok("PUT", "/api/v1/bots/chief", {"identity": {"name": "TolkienAI"}})
+        self.assertEqual(back["identity"]["name"], "TolkienAI")
+
+    def test_the_chiefs_default_brain_is_the_one_it_answers_on_through_the_door(self):
+        rig = self.rig
+        done = rig.ok("PUT", "/api/v1/bots/chief", {"model": {"brain": "alt"}})
+        self.assertEqual((done["changed"], done["model"]["brain"], done["model"]["effective"]),
+                         (["brain"], "alt", "alt"))
+        self.assertEqual(self.chat()["brain"], "alt")                       # no brain asked for: the chief's own
+        self.assertEqual(self.chat(brain="gemini")["brain"], "gemini")      # a chat that picks one still wins
+        back = rig.ok("PUT", "/api/v1/bots/chief", {"model": {"brain": None}})
+        self.assertEqual((back["model"]["brain"], self.chat()["brain"]), (None, "gemini"))
+        self.assertEqual(rig.err("PUT", "/api/v1/bots/chief", {"model": {"brain": "radium"}}), (400, "bad_request"))
+
+    def test_a_chosen_brain_that_went_away_is_said_not_silent(self):
+        rig = self.rig
+        rig.ok("PUT", "/api/v1/bots/chief", {"model": {"brain": "alt"}})
+        del rig.agent.brains["alt"]
+        answered = self.chat()
+        self.assertEqual(answered["brain"], "gemini")
+        self.assertIn("chief's chosen brain (alt) is not available", answered["note"])
+
+    def test_the_tools_the_owner_leaves_on_are_the_only_ones_offered_and_the_gate_refuses_the_rest(self):
+        rig = self.rig
+        self.main.steps = [[("write_file", {"path": "x.txt", "content": "no"})], "I could not."]
+        done = rig.ok("PUT", "/api/v1/bots/chief", {"permissions": {"tools": ["read_file"]}})
+        self.assertEqual((done["changed"], done["permissions"]["tools"]), (["tools"], ["read_file"]))
+        answered = self.chat("write x")
+        self.assertEqual(self.main.seen[0]["tools"], ["read_file"])
+        self.assertEqual([u["status"] for u in answered["tools_used"]], ["refused"])
+        self.assertFalse((rig.ws / "x.txt").exists())
+        # chat-only: no tools offered at all
+        rig.ok("PUT", "/api/v1/bots/chief", {"permissions": {"tools": []}})
+        self.main.steps = ["just words"]
+        self.chat("again")
+        self.assertEqual(self.main.seen[-1]["tools"], [])
+        # every tool back: nothing is stored, so the chief follows the full set again
+        rig.ok("PUT", "/api/v1/bots/chief", {"permissions": {"tools": list(TOOL_NAMES)}})
+        raw = json.loads(rig.crew.bots.path.read_text(encoding="utf-8"))["chief"]
+        self.assertNotIn("tools", raw)
+        self.assertIsNone(rig.crew.chief_prefs()["tools"])
+        self.assertEqual(rig.err("PUT", "/api/v1/bots/chief", {"permissions": {"tools": ["teleport"]}}),
+                         (400, "bad_request"))
+
+    def test_ask_first_for_the_chief_is_kept_and_only_covers_tools_that_are_on(self):
+        rig = self.rig
+        done = rig.ok("PUT", "/api/v1/bots/chief", {"permissions": {"ask_first": ["write_file"]}})
+        self.assertEqual(done["permissions"]["ask_first"], ["write_file"])
+        self.assertEqual(rig.crew.chief_prefs()["ask_first"], frozenset({"write_file"}))
+        rig.ok("PUT", "/api/v1/bots/chief", {"permissions": {"tools": ["read_file"]}})     # write_file off: dropped
+        self.assertEqual(rig.crew.chief_prefs()["ask_first"], frozenset())
+        self.assertEqual(rig.ok("GET", "/api/v1/bots/chief")["permissions"]["ask_first"], [])
+
+    def test_a_crew_bots_turn_never_reads_the_chiefs_choices(self):
+        rig = self.rig
+        rig.bot("Wren", "drafts", tools="files")
+        rig.ok("PUT", "/api/v1/bots/chief", {"model": {"brain": "alt"}, "permissions": {"tools": []}})
+        self.main.steps = ["draft done"]
+        task, _ = rig.crew.assign("write something", bot=rig.crew.bots.get("wren"), by="test-owner", door="test")
+        rig.crew.run(task["id"])
+        self.assertEqual(self.alt.seen, [])                       # the bot's own default (gemini) answered
+        self.assertEqual(sorted(self.main.seen[-1]["tools"]), ["list_files", "read_file", "write_file"])

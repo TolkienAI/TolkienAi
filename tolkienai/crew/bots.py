@@ -134,10 +134,15 @@ def _avatar(value: object, name: str, fallback_color: str) -> dict:
 
 
 def chief_bot(overrides: dict | None = None) -> dict:
+    """The chief, as the owner has set it up. With nothing set it is exactly TolkienAI as shipped: its own
+    name and blurb, the service's default brain, every tool. The owner may override the name, blurb, brain
+    and tools (Chief-edit slice); a key that is absent means "as shipped"."""
     over = overrides or {}
-    return {"id": CHIEF_ID, "name": CHIEF_NAME, "role": CHIEF_ROLE, "is_chief": True,
+    return {"id": CHIEF_ID, "name": over.get("name") or CHIEF_NAME, "role": over.get("role") or CHIEF_ROLE,
+            "is_chief": True,
             "avatar": dict(over.get("avatar") or {"color": PALETTE[0], "glyph": "T"}),
-            "personality": over.get("personality", ""), "brain": None, "tools": list(TOOL_NAMES),
+            "personality": over.get("personality", ""), "brain": over.get("brain"),
+            "tools": list(over["tools"]) if over.get("tools") is not None else list(TOOL_NAMES),
             "group": over.get("group", ""),
             "created_at": None, "updated_at": over.get("updated_at")}
 
@@ -197,12 +202,13 @@ class BotStore:
         return name
 
     @staticmethod
-    def _name(value: object, others: list[dict]) -> tuple[str, str]:
+    def _name(value: object, others: list[dict], chief_name: str = CHIEF_NAME) -> tuple[str, str]:
         name = _line(value, "name")
         ident = slug(name)
         if not name or not ident:
             raise BotError("A bot needs a name with at least one letter or digit.")
-        if ident in _RESERVED or name.casefold() == CHIEF_NAME.casefold():
+        if (ident in _RESERVED or name.casefold() == CHIEF_NAME.casefold()
+                or name.casefold() == chief_name.casefold() or ident == slug(chief_name)):
             raise BotError(f"{name!r} is taken: that name belongs to the chief or to the crew itself.")
         for other in others:
             if ident == other["id"] or name.casefold() == other["name"].casefold():
@@ -216,7 +222,7 @@ class BotStore:
             data = self._load()
             if len(data["bots"]) >= MAX_BOTS:
                 raise BotError(f"The crew is full ({MAX_BOTS} bots). Remove one first.", "conflict")
-            clean, ident = self._name(name, data["bots"])
+            clean, ident = self._name(name, data["bots"], chief_bot(data["chief"])["name"])
             used = {b["avatar"]["color"] for b in data["bots"]} | {PALETTE[0]}
             fallback = next((c for c in PALETTE if c not in used), PALETTE[len(data["bots"]) % len(PALETTE)])
             now = _now()
@@ -247,7 +253,7 @@ class BotStore:
         with locked(self.path):
             data = self._load()
             key = str(ref or "").strip().lstrip("@").casefold()
-            if key in (CHIEF_ID, CHIEF_NAME.casefold()):
+            if key in (CHIEF_ID, CHIEF_NAME.casefold(), chief_bot(data["chief"])["name"].casefold()):
                 return self._edit_chief(data, changes)
             bot = next((b for b in data["bots"] if key in (b["id"], b["name"].casefold())), None)
             if bot is None:
@@ -256,7 +262,7 @@ class BotStore:
             if "name" in changes:
                 # The id is the bot's handle in tasks, threads and the counter: it never changes.
                 others = [b for b in data["bots"] if b is not bot]
-                bot["name"], _ = self._name(changes["name"], others)
+                bot["name"], _ = self._name(changes["name"], others, chief_bot(data["chief"])["name"])
             if "role" in changes:
                 bot["role"] = _line(changes["role"], "role")
             if "avatar" in changes:
@@ -280,11 +286,9 @@ class BotStore:
         return dict(bot, is_chief=False), changed
 
     def _edit_chief(self, data: dict, changes: dict) -> tuple[dict, list[str]]:
-        fixed = sorted(set(changes) - {"avatar", "group", "personality"})
-        if fixed:
-            raise BotError(f"The chief's {', '.join(fixed)} cannot be changed here: it is TolkienAI itself. "
-                           "Its brain is the default brain in the settings, and its tools are the ones every "
-                           "bot's are cut from. Only its avatar, group and soul can be changed.")
+        """The owner's changes to the chief. Name, blurb, brain and tools are overrides stored beside the
+        avatar, group and soul; setting one back to what ships removes the override, so the chief follows the
+        service's default again (a new brain or tool added later reaches it)."""
         before = chief_bot(data["chief"])
         over = dict(data["chief"])
         if "avatar" in changes:
@@ -292,13 +296,46 @@ class BotStore:
                 raise BotError('The avatar is an object: {"color": "#rrggbb", "glyph": "T"}.')
             merged = dict(before["avatar"])
             merged.update({k: v for k, v in changes["avatar"].items() if v is not None})
-            over["avatar"] = _avatar(merged, CHIEF_NAME, before["avatar"]["color"])
+            over["avatar"] = _avatar(merged, before["name"], before["avatar"]["color"])
         if "group" in changes:
             over["group"] = _line(changes["group"], "group")
         if "personality" in changes:
             over["personality"] = self._personality(changes["personality"])
+        if "name" in changes:
+            name = _line(changes["name"], "name")
+            ident = slug(name)
+            if not name or not ident:
+                raise BotError("The chief needs a name with at least one letter or digit.")
+            if ident in _RESERVED and ident not in (CHIEF_ID, slug(CHIEF_NAME)):
+                raise BotError(f"{name!r} is taken: that name belongs to the crew itself.")
+            for other in data["bots"]:
+                if ident == other["id"] or name.casefold() == other["name"].casefold():
+                    raise BotError(f"There is already a bot called {other['name']!r}.", "conflict")
+            if name == CHIEF_NAME:
+                over.pop("name", None)
+            else:
+                over["name"] = name
+        if "role" in changes:
+            role = _line(changes["role"], "role")
+            if not role or role == CHIEF_ROLE:
+                over.pop("role", None)
+            else:
+                over["role"] = role
+        if "brain" in changes:
+            brain = self._brain(changes["brain"])
+            if brain is None:
+                over.pop("brain", None)
+            else:
+                over["brain"] = brain
+        if "tools" in changes:
+            tools = parse_tools(changes["tools"])
+            if set(tools) == set(TOOL_NAMES):
+                over.pop("tools", None)
+            else:
+                over["tools"] = list(tools)
         after = chief_bot(over)
-        changed = [k for k in ("avatar", "group", "personality") if after[k] != before[k]]
+        changed = [k for k in ("name", "role", "avatar", "personality", "brain", "tools", "group")
+                   if after[k] != before[k]]
         if changed:
             over["updated_at"] = _now()
             data["chief"] = over
@@ -309,7 +346,7 @@ class BotStore:
         with locked(self.path):
             data = self._load()
             key = str(ref or "").strip().lstrip("@").casefold()
-            if key in (CHIEF_ID, CHIEF_NAME.casefold()):
+            if key in (CHIEF_ID, CHIEF_NAME.casefold(), chief_bot(data["chief"])["name"].casefold()):
                 raise BotError("The chief cannot be removed: it is TolkienAI itself.")
             bot = next((b for b in data["bots"] if key in (b["id"], b["name"].casefold())), None)
             if bot is None:

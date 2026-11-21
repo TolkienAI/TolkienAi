@@ -45,7 +45,7 @@ from ..sessions import SessionError
 from ..storage import StorageError
 from ..usage import bot_buckets, zero_bucket
 from . import tasks as T
-from .bots import CHIEF_ID, BotStore, parse_tools, tools_words
+from .bots import CHIEF_ID, CHIEF_NAME, TOOL_NAMES, BotStore, parse_tools, tools_words
 from .routines import RoutineError, RoutineStore
 from .settings import BotFiles, SettingsError, default_settings
 from .tasks import TaskError, TaskStore
@@ -155,19 +155,39 @@ class Crew:
         # The crew owns each bot's files, so it is what tells every turn — any door's — about them.
         agent.standing = self.standing
         agent.after_turn = self.after_turn
+        agent.chief_prefs = self.chief_prefs         # what the owner set for the chief: brain, tools, ask-first
 
     # ------------------------------------------------------- a bot's own files
     def standing(self, bot_id: str | None, text: str, narrowed: bool) -> tuple[str, dict]:
         """(soul, notes and skills) for one turn. A bot's soul is already in its own prompt (its
         personality); the chief's is added here, to every door's turns."""
         ident = bot_id or CHIEF_ID
-        soul = "" if narrowed else (self.bots.find(CHIEF_ID) or {}).get("personality", "")
+        chief = {} if narrowed else (self.bots.find(CHIEF_ID) or {})
+        soul = chief.get("personality", "")
+        if chief and chief.get("name") and chief["name"] != CHIEF_NAME:
+            # The owner renamed the chief: it answers to that name (TolkienAI stays the app's name).
+            named = f"The owner calls you {chief['name']}."
+            soul = named + "\n\n" + soul if soul else named
         try:
             context = self.files.prompt_context(ident, text)
         except (SettingsError, StorageError, OSError) as exc:     # notes that cannot be read never cost the soul
             log.warning("notes_unreadable", extra={"bot": ident, "error": str(exc)[:300]})
             context = {}
         return soul, context
+
+    def chief_prefs(self) -> dict:
+        """What the owner chose for the chief, read fresh each turn: `brain` (None = the service's default),
+        `tools` (None = every tool, no narrowing) and `ask_first` (tools whose every use is put to the owner)."""
+        chief = self.bots.find(CHIEF_ID) or {}
+        listed = chief.get("tools")
+        tools = frozenset(TOOL_NAMES if listed is None else listed)      # [] is chat-only, not "all"
+        narrowed = None if tools == frozenset(TOOL_NAMES) else tools
+        try:
+            ask = frozenset(self.files.settings(CHIEF_ID)["permissions"]["ask_first"])
+        except (SettingsError, StorageError, OSError) as exc:      # unreadable settings never stop the chief
+            log.warning("chief_settings_unreadable", extra={"error": str(exc)[:300]})
+            ask = frozenset()
+        return {"brain": chief.get("brain"), "tools": narrowed, "ask_first": ask & tools}
 
     def after_turn(self, bot_id: str | None, record: dict) -> None:
         """One line in the bot's daily log for each answered turn: what was asked, how it ended, what it cost."""

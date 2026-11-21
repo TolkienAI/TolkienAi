@@ -183,12 +183,35 @@ class BotStoreTests(unittest.TestCase):
             self.bots.edit("nobody", {"role": "x"})
         self.assertEqual(caught.exception.code, "not_found")
 
-    def test_the_chief_cannot_be_renamed_narrowed_or_removed(self):
-        for changes in ({"name": "Boss"}, {"tools": "none"}, {"brain": "gemini"}, {"role": "x"}):
+    def test_the_owner_can_rename_and_narrow_the_chief_but_never_remove_it(self):
+        # Chief-edit slice: name, blurb, brain and tools are the owner's to set; the chief itself stays.
+        chief, changed = self.bots.edit("chief", {"name": "Boss", "role": "runs the crew", "tools": "files"})
+        self.assertEqual((chief["name"], chief["role"], chief["tools"], sorted(changed)),
+                         ("Boss", "runs the crew", ["list_files", "read_file", "write_file"],
+                          ["name", "role", "tools"]))
+        self.assertEqual(self.bots.list()[0]["name"], "Boss")
+        self.assertEqual(self.bots.find("boss")["id"], "chief")                    # found by its new name too
+        for ref in ("Boss", "chief", "TolkienAI"):
+            with self.assertRaises(BotError, msg=ref):
+                self.bots.remove(ref)
+        # Nobody else may take either name: the shipped one or the owner's.
+        for name in ("Boss", "boss", "TolkienAI"):
+            with self.assertRaises(BotError, msg=name):
+                self.bots.add(name=name)
+        # Back to what ships: the overrides go, and the chief follows the defaults again.
+        chief, changed = self.bots.edit("Boss", {"name": CHIEF_NAME, "role": "", "tools": "all"})
+        self.assertEqual((chief["name"], chief["tools"], sorted(changed)),
+                         (CHIEF_NAME, list(TOOL_NAMES), ["name", "role", "tools"]))
+        self.assertEqual(self.bots.list()[0]["role"], "the chief — talks with you, hands out the work, reports back")
+        raw = json.loads(self.bots.path.read_text(encoding="utf-8"))["chief"]
+        self.assertNotIn("name", raw)
+        self.assertNotIn("tools", raw)
+        # Bad names are refused and change nothing.
+        self.bots.add(name="Wren")
+        for changes in ({"name": ""}, {"name": "Wren"}, {"name": "everyone"}, {"tools": "teleport"}, {"brain": "nope"}):
             with self.assertRaises(BotError, msg=changes):
                 self.bots.edit("chief", changes)
-        with self.assertRaises(BotError):
-            self.bots.remove("TolkienAI")
+        self.assertEqual(self.bots.list()[0]["name"], CHIEF_NAME)
         chief, changed = self.bots.edit("chief", {"avatar": {"glyph": "★"}, "group": "home"})
         self.assertEqual((chief["avatar"]["glyph"], chief["group"], changed), ("★", "home", ["avatar", "group"]))
         self.assertEqual(self.bots.list()[0]["avatar"], {"color": PALETTE[0], "glyph": "★"})
@@ -985,7 +1008,7 @@ class CrewApiTests(unittest.TestCase):
                 ("POST", "/api/v1/bots", {"name": "Ada", "brain": "claude-sub"}, 400, "bad_request"),
                 ("PATCH", "/api/v1/bots/wren", {}, 400, "bad_request"),
                 ("PATCH", "/api/v1/bots/wren", {"avatar": {"color": "red"}}, 400, "bad_request"),
-                ("PATCH", "/api/v1/bots/chief", {"tools": []}, 400, "bad_request"),
+                ("PATCH", "/api/v1/bots/chief", {"tools": ["sudo"]}, 400, "bad_request"),
                 ("POST", "/api/v1/bots/wren/tasks", {"text": "  "}, 400, "bad_request"),
                 ("POST", "/api/v1/bots/wren/tasks", {"text": "x" * 32_001}, 400, "bad_request"),
                 ("POST", "/api/v1/bots/wren/tasks", {"text": "x", "session_id": "../etc"}, 400, "bad_request"),
@@ -1052,7 +1075,7 @@ class CrewCliTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["tools"], ["list_files", "read_file", "write_file", "run_command"])
         self.assertEqual(json.loads(rig.cli("bot", "list", "--json")[1])[0]["id"], "chief")
         for argv, word in ((("bot", "add", "wrenna"), "already a bot"), (("bot", "edit", "ada"), "Nothing to change"),
-                           (("bot", "edit", "chief", "--tools", "none"), "cannot be changed here"),
+                           (("bot", "edit", "chief", "--name", "Wrenna"), "already a bot"),
                            (("bot", "edit", "ada", "--brain", "claude-sub"), "Unknown brain"),
                            (("bot", "remove", "chief", "--yes"), "cannot be removed"),
                            (("bot", "remove", "ada"), "Not removed"),           # no terminal to confirm on
