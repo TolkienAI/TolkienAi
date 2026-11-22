@@ -46,6 +46,7 @@ from ..storage import StorageError
 from ..usage import bot_buckets, zero_bucket
 from . import tasks as T
 from .bots import CHIEF_ID, CHIEF_NAME, TOOL_NAMES, BotStore, parse_tools, tools_words
+from ..router import RoomStore, extract as extract_messages, route_message
 from .routines import RoutineError, RoutineStore
 from .settings import BotFiles, SettingsError, default_settings
 from .tasks import TaskError, TaskStore
@@ -149,6 +150,7 @@ class Crew:
         # Beside bots.json: ~/.tolkienai/bots/<id>/ and ~/.tolkienai/routines.json in the service.
         self.files = files or BotFiles(self.bots.path.parent / "bots")
         self.routines = routines or RoutineStore(self.bots.path.parent / "routines.json", clock=self.tasks.now)
+        self.rooms = RoomStore(self.bots.path.parent / "rooms.json")      # group chats: Auto or manual, led by the chief
         self.audit = agent.tools.audit
         self.listeners: list[Callable[[str, dict, str], None]] = []   # (event, task, text)
         self._wake = threading.Event()
@@ -291,6 +293,54 @@ class Crew:
                             f"(available: {', '.join(self.agent.brains) or 'none'}). Change its brain "
                             f"(tolkienai bot edit {bot['id']} --brain default) or switch that brain on.", "conflict")
         return self.agent.brains[name]
+
+    # ------------------------------------------------- rooms and extraction (the decision layer)
+    def room_message(self, room_id: str, text: str, *, by: str = "owner", door: str = "cli") -> dict:
+        """A message in a room. Says who answers, and why. A bot that is picked (named, /task, or Auto) gets the
+        message as a task, like any other hand-over; when the lead answers, nothing is queued: the door runs its
+        normal chief turn. Never fails because the decision model is down: the lead answers."""
+        room = self.rooms.get(room_id)
+        text = str(text or "").strip()
+        if not text:
+            raise CrewError("Nothing to say: the message is empty.")
+        decision = route_message(room, text, self, self.agent.decision)
+        out = {"room": room["id"], "mode": room["mode"], "answered_by": decision["bot"],
+               "name": decision["name"], "how": decision["how"], "why": decision["why"], "task": None}
+        if decision["how"] != "lead":
+            how = "explicit" if decision["how"] == "mention" else "role-match"
+            task, said = self.assign(decision["text"], bot=decision["bot"], by=by, door=door, how=how,
+                                     why=f"in room {room['name']}: {decision['why']}")
+            out.update(task=task, said=said)
+        try:
+            self.audit.write("room_message_routed", room=room["id"], mode=room["mode"], answered_by=decision["bot"],
+                             how=decision["how"], why=decision["why"], decided_by=by, text_chars=len(text))
+        except AuditError as exc:
+            log.error("room_audit_unavailable", extra={"error": str(exc)[:200]})
+        return out
+
+    def tasks_from_message(self, source, *, create: bool = False, by: str = "owner", door: str = "cli",
+                           min_confidence: float = 0.6) -> dict:
+        """Extraction's first consumer: pull the tasks (and the dates that go with them) out of a message or a
+        conversation. By default it only SHOWS what it found. With `create`, each task read with at least
+        `min_confidence` becomes a real task, routed by the chief like any other; anything less sure stays a
+        suggestion. Nothing is created when the decision model is off."""
+        found = extract_messages(self.agent.decision, source, kinds=("task", "date"))
+        out = {"ok": found["ok"], "items": found["items"], "created": [], "skipped": [], "note": found["note"]}
+        if not (create and found["ok"]):
+            return out
+        for item in found["items"]:
+            if item["kind"] != "task":
+                continue
+            if item["confidence"] < min_confidence:
+                out["skipped"].append({"value": item["value"], "why": f"not sure enough ({item['confidence']})"})
+                continue
+            try:
+                task, said = self.assign(item["value"], by=by, door=door)
+            except (CrewError, TaskError, BrainError, AuditError) as exc:
+                out["skipped"].append({"value": item["value"], "why": str(exc)[:200]})
+                continue
+            out["created"].append({"task": task, "said": said, "from": item["source"]})
+        return out
 
     # --------------------------------------------------------------- routing
     def pick(self, text: str, door: str = "", by: str = "") -> tuple[dict, str]:
@@ -490,11 +540,13 @@ class Crew:
             if bot is None:
                 raise CrewError(f"The bot {task['bot_name']} was removed before this task started.")
             brain = self.brain_for(bot)
+            pinned = bool(bot.get("brain"))        # a bot with a preferred brain keeps it; only an unpinned task is routed
             plan = task.get("delegation") or {}
             if plan.get("brain") and plan["brain"] != brain.name:
                 routed = self.agent.brains.get(plan["brain"])
                 if routed is not None and routed.kind != "abliterated":
                     brain = routed
+                    pinned = True
                 else:                             # never a silent switch: say so, and stay on the bot's brain
                     self._progress(task_id, f"the {plan.get('route')} route's brain ({plan['brain']}) is not "
                                             f"available, so this runs on {bot['name']}'s own brain ({brain.name})")
@@ -517,14 +569,15 @@ class Crew:
                                  tools=tools, task_id=task_id, is_chief=bot["is_chief"],
                                  ask_first=ask_first & tools)
             result = self.agent.turn(
-                session_id=task["thread"], text=task["text"], brain=brain.name, door=CrewDoor(self, task),
+                session_id=task["thread"], text=task["text"], brain=brain.name if pinned else None,
+                door=CrewDoor(self, task),
                 door_name=DOOR, turn_id=f"task-{task_id}", bot=context,
                 on_tool=lambda used: self._progress(task_id, f"{used['tool']}: {used['status']} — {used['action']}"))
             status = T.DONE
             fields = {"result": result.text, "brain": result.brain, "model": result.model,
                       "turn_id": result.turn_id, "tools_used": result.tools_used,
                       "total_tokens": result.counter["turn"]["total_tokens"],
-                      "usage_known": result.counter["turn"]["usage_known"],
+                      "usage_known": result.counter["turn"]["usage_known"], "route": result.route_note,
                       "est_cost_usd": result.counter["turn"]["est_cost_usd"],
                       "note": "; ".join(n for n in (result.note, "" if result.status == "complete" else
                                                     "the answer is incomplete") if n)}

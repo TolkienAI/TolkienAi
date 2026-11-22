@@ -988,3 +988,30 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   `POST /api/v1/sessions/{id}/close` (`approvals`) → `{"ok", "closed", "approvals_abandoned", "note"}` — the
   conversation is closed and kept (never deleted): its waiting approvals are abandoned, its /queue and /steer
   emptied, and it is no longer listed.
+
+### Decision layer (router, extraction, Auto rooms)
+
+One free model (Gemini free tier by default) decides and reads; each job has its own switch. Model-picking is OFF by default (it changes which brain answers); room-picking acts only in a room set to Auto, extraction only when asked. It must have a
+confirmed free `pricing` (0.0) in the config — this layer never makes a paid call. With no usable free model the
+router is off (the default brain answers), a room's lead (the Chief) answers, and nothing is extracted.
+
+- `GET|PUT /api/v1/settings/decision` (`approvals`) `{"model_picking"?, "room_picking"?, "extraction"?: bool,
+  "chooser"?: brain id, "alternate"?: brain id | "", "floor_usd"?: number}` → `{"decision": {"saved", "in_force",
+  "chooser_ready", "chooser", "chooser_model", "why_not", "rule", "alternate_note"}}`.
+- `GET /api/v1/credits` (`approvals`, owner only) → `{"credits": [{"provider", "label", "state", "balance_usd" (null =
+  unknown, never 0), "source": "live"|"entered"|"subscription"|"none", "ceiling", "tracked_spend_usd" (null = no
+  confirmed price), "price_confirmed", "last_checked", "note"}], "floor_usd", "sources", "limit"}`.
+  `PUT /api/v1/credits/{provider}` `{"balance_usd"?, "clear"?: true, "input_per_mtok_usd"?, "output_per_mtok_usd"?}`
+  enters a balance or a price the owner confirmed. `POST /api/v1/credits/refresh` reads live balances now
+  (OpenRouter, DeepSeek, NanoGPT: verified endpoints only).
+- `POST /api/v1/extract` (`chat`) `{"text" | "messages": [{id, text}], "kinds"?: [task|date|decision|address]}` →
+  `{"ok", "items": [{"kind", "value", "confidence", "source": {"message_id", "quote"}, "iso"?}], "note"}`.
+  `POST /api/v1/extract/tasks` (`approvals`) `{"text"|"messages", "create"?: true}` → also `created` (tasks with
+  confidence ≥ 0.6, routed by the chief) and `skipped`.
+- Rooms: `GET /api/v1/rooms`, `GET /api/v1/rooms/{id}` (`chat`); `POST /api/v1/rooms` `{"name", "members": [bot ids],
+  "mode"?: "manual"|"auto"}`, `PUT /api/v1/rooms/{id}` `{"name"?, "members"?, "mode"?}`, `DELETE` (`approvals`).
+  Default mode is manual; the lead is always the Chief. `POST /api/v1/rooms/{id}/messages` (`chat`) `{"text"}` →
+  `{"room", "mode", "answered_by", "name", "how": "mention"|"task"|"auto"|"lead", "why", "task"?}`. @mentions,
+  "ask Wren to…" and /task always win over the Auto pick; unsure or unreachable → the lead.
+- A chat/task turn the router chose carries `"route": "Picked Grok — $4.20 left on Grok (balance you entered); hard
+  task: …"` (and the same line leads `text`); the audit log gets `router_pick` with the table it was picked from.

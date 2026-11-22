@@ -20,6 +20,7 @@ from . import logs
 from .brains import Brain, BrainError, Completed, Delta, Message, ToolResult, Usage, build_brains
 from .brains.providers import ProviderRegistry, resolve_backup
 from .config import load_config
+from .router import DecisionLayer, Router
 from .prompts import bot_system_prompt, standing_prompt, system_prompt
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
 from .secrets import Secrets
@@ -43,12 +44,14 @@ class TurnResult:
     tools_used: list[dict] = field(default_factory=list)  # what was asked of the tool gate, and how it ended
     failover: dict | None = None  # set when the backup brain answered: {primary, error, backup, model, outcome}
     banner: str = ""              # "Answered by Gemini — Claude was down", when the backup answered
+    route_note: str = ""          # "Picked Grok — $4.20 left on xAI; hard task: ...", when the router chose the brain
 
     @property
     def display_text(self) -> str:
         """What a door shows the owner. `text` stays the brain's own words (it is what /compress, crew tasks and
-        background jobs store); a door that shows the reply puts the banner in front of it."""
-        return f"{self.banner}\n\n{self.text}" if self.banner else self.text
+        background jobs store); a door that shows the reply puts the route line and the banner in front of it."""
+        head = "\n".join(part for part in (self.route_note, self.banner) if part)
+        return f"{head}\n\n{self.text}" if head else self.text
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,10 @@ class Agent:
                 apply_backup(OwnerSettings(paths.home_dir()).all(), self)
             except Exception as exc:          # an unreadable file leaves the config's backup in force
                 log.error("owner_settings_unreadable", extra={"error": str(exc)[:300]})
+        # Decision layer: one free model that picks the model for a task (credits-aware), picks the bot in Auto
+        # rooms and reads messages. Off by itself when no free model is usable; never blocks a turn.
+        self.decision = DecisionLayer(self)
+        self.router = Router(self)
         # Hermes parity, /steer: messages the owner sends to a running turn, per conversation.
         self._steer: dict[str, list[str]] = {}
         self._steer_lock = threading.Lock()
@@ -213,7 +220,13 @@ class Agent:
                           f"the default brain ({self.default_brain})")
         if chief_brain not in self.brains:
             chief_brain = None
+        routed = None
+        if not (brain or chief_brain) and not private and door_cfg.get("domain", "private") == "private":
+            routed = self._route(session_id, text, bot)       # only when nothing is pinned; a pin always wins
+            if routed and routed.get("routed") and routed.get("brain") in self.brains:
+                brain = routed["brain"]
         chosen = self.brain(brain or chief_brain or self.default_brain)
+        route_note = routed["line"] if routed and routed.get("routed") and not routed.get("sticky") else ""
 
         switched_to = None
         switch = self.gate.before_turn(session_id=session_id, brain=chosen.name, kind=chosen.kind, door=door)
@@ -307,6 +320,11 @@ class Agent:
                     if final is None:
                         raise BrainError("The brain ended the turn without a final answer.")
                 except BrainError as exc:
+                    if routed and routed.get("routed") and chosen.name == routed.get("brain"):
+                        try:                           # a limit or an error: rest this brain for a while
+                            self.router.note_failure(chosen.name)
+                        except Exception as note_exc:
+                            log.warning("router_failure_not_noted", extra={"error": str(note_exc)[:200]})
                     if failover is not None:
                         # The backup failed too: one attempt only, then a plain failure naming both.
                         failover["outcome"] = "backup failed"
@@ -444,7 +462,18 @@ class Agent:
                 log.warning("after_turn_failed", extra={"bot": bot_id, "error": str(exc)[:300]})
         return TurnResult(turn_id=turn_id, brain=chosen.name, model=final.model, text=final.text,
                           status=final.status, note=final.note, counter=counter, switched_to=switched_to,
-                          tools_used=tools_used, failover=failover, banner=banner if failover is not None else "")
+                          tools_used=tools_used, failover=failover, banner=banner if failover is not None else "",
+                          route_note=route_note)
+
+    def _route(self, session_id: str, text: str, bot: "BotContext | None") -> dict | None:
+        """The router's pick for this task (made once, then kept). Never raises: any trouble means the router is
+        off for this turn and the default brain answers."""
+        try:
+            key = f"task:{bot.task_id}" if bot is not None and bot.task_id else session_id
+            return self.router.route(key, text)
+        except Exception as exc:
+            log.error("router_failed", extra={"error": f"{exc.__class__.__name__}: {exc}"[:300]})
+            return None
 
     def _audit_failover(self, session_id: str, turn_id: str, door_name: str, failover: dict) -> None:
         """One audit record per failover: primary, its failure, the backup, and how it ended."""

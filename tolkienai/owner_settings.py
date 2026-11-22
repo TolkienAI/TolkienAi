@@ -10,6 +10,8 @@
   web             switch the web-fetch tool off (and back on, to what the configuration allows). The
                   "only pages you linked open without asking" rule is fixed on.
 
+  decision       the decision layer (tolkienai/router): which free model decides, the alternate, the credits
+                 floor, and an on/off switch each for model-picking, room-picking and extraction.
   backup_model   the backup brain tried once when the chosen brain fails before it starts: on/off, one
                   provider, one model (config shape `agent.backup`). Validated against the configured brains
                   and the provider catalog; takes effect at once, no restart.
@@ -35,6 +37,11 @@ DEFAULTS = {
     "web": {"web_fetch": True},
     # The backup brain (config shape agent.backup). None = "not chosen here": the config's value stands.
     "backup_model": {"enabled": None, "provider": None, "model": None},
+    # The decision layer: one free model that picks the model for a task, picks the bot in Auto rooms, and
+    # reads messages. Each job has its own switch. `floor_usd`: the router never picks a metered provider
+    # whose balance is at or under this.
+    "decision": {"model_picking": False, "room_picking": True, "extraction": True,
+                 "chooser": "gemini", "alternate": "", "floor_usd": 1.0},
 }
 
 
@@ -131,6 +138,32 @@ class OwnerSettings:
         except ConfigError as exc:
             raise SettingsError(str(exc)) from None
         return clean
+
+    @staticmethod
+    def _check_decision(changes: dict, agent) -> dict:
+        from .router.decision import is_confirmed_free
+        for key in ("model_picking", "room_picking", "extraction"):
+            if key in changes and not isinstance(changes[key], bool):
+                raise SettingsError(f"`{key}` is true or false.")
+        if "floor_usd" in changes:
+            v = changes["floor_usd"]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 10000:
+                raise SettingsError("`floor_usd` is a dollar amount from 0 to 10000.")
+        for key in ("chooser", "alternate"):
+            if key not in changes:
+                continue
+            pid = changes[key]
+            if key == "alternate" and pid in ("", None):
+                changes[key] = ""
+                continue
+            if not isinstance(pid, str) or pid not in (agent.cfg.get("brains") or {}):
+                raise SettingsError(f"`{key}` is one of the configured brains: "
+                                    f"{', '.join(agent.cfg.get('brains') or {})}.")
+            if not is_confirmed_free(agent.cfg, pid):
+                raise SettingsError(f"{pid} has no confirmed free price in the config, so it cannot make "
+                                    "decisions: this layer never makes a paid call. Set its `pricing` to 0.0 "
+                                    "only if its provider really gives it to you free.")
+        return changes
 
     @staticmethod
     def _check_web(changes: dict, agent) -> dict:
