@@ -47,6 +47,27 @@ EDITABLE = ("name", "role", "avatar", "personality", "brain", "tools", "group")
 _LIMITS = {"name": 32, "role": 120, "personality": 20_000, "group": 40}
 
 
+# Who may use a bot (team bots slice). Stored under "sharing" — not "access", which is the bot-settings
+# slice's doors/devices section. No "sharing" key means owner-only: a bot is private until it is shared.
+SHARE_MODES = ("owner", "team", "members")
+
+
+def sharing_of(bot: dict) -> dict:
+    """A bot's sharing list: {"mode": owner | team | members, "members": [person ids]}."""
+    raw = bot.get("sharing") or {}
+    mode = raw.get("mode") if raw.get("mode") in SHARE_MODES else "owner"
+    return {"mode": mode, "members": list(raw.get("members") or []) if mode == "members" else []}
+
+
+def can_use(bot: dict, person: dict | None) -> bool:
+    """May this person use this bot? `person` is {"id", "role"}; None means the owner (the CLI, routines and
+    every device not linked to a team member keep the owner's full use of every bot)."""
+    if person is None or person.get("role") == "owner":
+        return True
+    share = sharing_of(bot)
+    return share["mode"] == "team" or (share["mode"] == "members" and person.get("id") in share["members"])
+
+
 class BotError(Exception):
     """A bot could not be created, changed or found. `code` is the API's machine code."""
 
@@ -144,7 +165,8 @@ def chief_bot(overrides: dict | None = None) -> dict:
             "personality": over.get("personality", ""), "brain": over.get("brain"),
             "tools": list(over["tools"]) if over.get("tools") is not None else list(TOOL_NAMES),
             "group": over.get("group", ""),
-            "created_at": None, "updated_at": over.get("updated_at")}
+            "created_at": None, "updated_at": over.get("updated_at"),
+            **({"sharing": over["sharing"]} if over.get("sharing") else {})}
 
 
 class BotStore:
@@ -284,6 +306,46 @@ class BotStore:
                 bot["updated_at"] = _now()
                 self._save(data)
         return dict(bot, is_chief=False), changed
+
+    def set_sharing(self, ref: str, mode: str, members: list[str] | None = None) -> dict:
+        """Say who may use a bot: owner only, the whole team, or named people (their person ids).
+        The chief can be shared too; it starts owner-only like every bot."""
+        if mode not in SHARE_MODES:
+            raise BotError(f"`mode` is one of: {', '.join(SHARE_MODES)}.")
+        keep = sorted({str(m) for m in (members or [])}) if mode == "members" else []
+        sharing = {"mode": mode, "members": keep}
+        with locked(self.path):
+            data = self._load()
+            key = str(ref or "").strip().lstrip("@").casefold()
+            if key in (CHIEF_ID, CHIEF_NAME.casefold()):
+                data["chief"]["sharing"] = sharing
+                self._save(data)
+                return chief_bot(data["chief"])
+            bot = next((b for b in data["bots"] if key in (b["id"], b["name"].casefold())), None)
+            if bot is None:
+                raise BotError(f"There is no bot called {str(ref)!r}.", "not_found")
+            bot["sharing"] = sharing
+            self._save(data)
+        return dict(bot, is_chief=False)
+
+    def usable_by(self, person: dict | None) -> list[dict]:
+        """The bots this person may use, the chief first if it is theirs."""
+        return [b for b in self.list() if can_use(b, person)]
+
+    def forget_person(self, person_id: str) -> int:
+        """A person left the team: take them off every bot's named list. Returns how many lists changed."""
+        changed = 0
+        with locked(self.path):
+            data = self._load()
+            holders = [data["chief"]] + data["bots"]
+            for holder in holders:
+                share = holder.get("sharing") or {}
+                if person_id in (share.get("members") or []):
+                    share["members"] = [m for m in share["members"] if m != person_id]
+                    changed += 1
+            if changed:
+                self._save(data)
+        return changed
 
     def _edit_chief(self, data: dict, changes: dict) -> tuple[dict, list[str]]:
         """The owner's changes to the chief. Name, blurb, brain and tools are overrides stored beside the

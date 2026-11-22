@@ -45,7 +45,7 @@ from ..sessions import SessionError
 from ..storage import StorageError
 from ..usage import bot_buckets, zero_bucket
 from . import tasks as T
-from .bots import CHIEF_ID, CHIEF_NAME, TOOL_NAMES, BotStore, parse_tools, tools_words
+from .bots import CHIEF_ID, CHIEF_NAME, TOOL_NAMES, BotStore, can_use, parse_tools, tools_words
 from ..router import RoomStore, extract as extract_messages, route_message
 from .routines import RoutineError, RoutineStore
 from .settings import BotFiles, SettingsError, default_settings
@@ -214,7 +214,9 @@ class Crew:
             return False
 
     def check_access(self, bot: dict, door: str, by: str) -> None:
-        """A bot's Access settings: which doors may hand it work, and which paired devices."""
+        """Who may give a bot work: the team's sharing list first (is this device's person allowed to use the
+        bot at all?), then the bot's Access settings — which doors may hand it work, and which paired devices."""
+        self._check_sharing(bot, by)
         if bot["is_chief"]:
             return
         try:
@@ -229,6 +231,19 @@ class Crew:
         if devices is not None and by.startswith("node:") and by[5:] not in devices:
             raise CrewError(f"This device is not one of the devices allowed to give {bot['name']} work "
                             "(its Access settings). Nothing was queued.", "forbidden")
+
+    def _check_sharing(self, bot: dict, by: str) -> None:
+        """Team bots: a paired device linked to a team member may use only the bots shared with that member.
+        Anything else — the CLI, routines, the owner's devices, devices the team does not know — is the owner's."""
+        if not by.startswith("node:"):
+            return
+        from ..team.people import TeamStore          # imported here: the team package imports the crew
+        store = TeamStore(self.bots.path.parent)
+        if not store.exists():
+            return
+        kind, person = store.identity(by[5:])
+        if kind == "removed" or not can_use(bot, person):
+            raise CrewError("That bot isn't shared with you. Nothing was queued.", "forbidden")
 
     @property
     def enabled(self) -> bool:
