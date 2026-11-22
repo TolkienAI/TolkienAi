@@ -209,3 +209,9 @@ class Workspace:
             os.close(fd)
         return {"path": "/".join(parts), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                 "created": not existed, "overwrote_bytes": previous}
+
+
+from .. import hostos  # noqa: E402  (after the class: files_win imports Workspace from here)
+
+if hostos.IS_WINDOWS:           # Windows has no dir_fd / O_NOFOLLOW: the same jail, built on handles (files_win.py)
+    from .files_win import WindowsWorkspace as Workspace  # noqa: E402,F811

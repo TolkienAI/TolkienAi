@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 
-from .. import paths
+from .. import hostos, paths
 
 
 class MergeRunner:
@@ -36,6 +36,8 @@ class MergeRunner:
 
     def problem(self) -> str | None:
         """Why a merge cannot be handed over from here, or None if it can."""
+        if hostos.IS_WINDOWS:
+            return "the builder is not available on Windows yet, so there is nothing to merge here"
         return None if self._find() else "systemd-run is not available on this machine"
 
     def command(self, job_id: str, note: str = "") -> list[str]:

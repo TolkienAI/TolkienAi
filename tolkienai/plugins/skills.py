@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .. import paths
+from .. import hostos, paths
 from ..crew.settings import SKILL_MAX, SettingsError, file_name, parse_skill
 from .base import PluginError
 
@@ -28,7 +28,7 @@ LIBRARY_DIR = paths.REPO_ROOT / "skills"
 
 def _read(path: Path) -> str | None:
     try:
-        if path.is_symlink() or path.stat().st_size > SKILL_MAX:
+        if hostos.is_link(path) or path.stat().st_size > SKILL_MAX:
             return None
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):

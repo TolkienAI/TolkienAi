@@ -21,7 +21,8 @@ os.environ.setdefault("TOLKIENAI_HOME", _TMP.name)  # never touch the owner's re
 import logging  # noqa: E402
 
 from tolkienai import config as config_mod, paths  # noqa: E402
-from tests.support import needs_command_sandbox  # noqa: E402
+from tests.support import (FREE_CMD, FREE_ID, WINDOWS, assert_private, linux_only, link_to_dir, link_to_file, needs_command_sandbox,  # noqa: E402
+                           touch_cmd)
 from tolkienai.agent import Agent  # noqa: E402
 from tolkienai.approvals import ApprovalError, ApprovalQueue, describe  # noqa: E402
 from tolkienai.audit import AuditError, AuditLog  # noqa: E402
@@ -131,10 +132,10 @@ class FileJailTests(unittest.TestCase):
         self.assertFalse((self.rig.dir / "file").exists())
 
     def test_symlinks_are_never_followed(self):
-        os.symlink(self.outside, self.rig.ws / "link.txt")           # file link pointing out
-        os.symlink(self.rig.dir, self.rig.ws / "linkdir")            # folder link pointing out
+        link_to_file(self.outside, self.rig.ws / "link.txt")         # file link pointing out
+        link_to_dir(self.rig.dir, self.rig.ws / "linkdir")           # folder link pointing out (a junction on Windows)
         (self.rig.ws / "real.txt").write_text("inside")
-        os.symlink(self.rig.ws / "real.txt", self.rig.ws / "inner")  # even a link pointing in
+        link_to_file(self.rig.ws / "real.txt", self.rig.ws / "inner")  # even a link pointing in
         for bad in ("link.txt", "linkdir/outside.txt", "linkdir", "inner"):
             with self.assertRaises(JailError, msg=bad):
                 self.ws.read(bad)
@@ -151,8 +152,11 @@ class FileJailTests(unittest.TestCase):
 
     def test_hard_links_and_special_files_are_refused(self):
         os.link(self.outside, self.rig.ws / "hard.txt")
-        os.mkfifo(self.rig.ws / "pipe")
-        for bad in ("hard.txt", "pipe"):
+        bad_names = ["hard.txt"]
+        if hasattr(os, "mkfifo"):                                    # (Windows has no named pipes in the file system)
+            os.mkfifo(self.rig.ws / "pipe")
+            bad_names.append("pipe")
+        for bad in bad_names:
             with self.assertRaises(JailError, msg=bad):
                 self.ws.read(bad)
             with self.assertRaises(JailError, msg=bad):
@@ -205,9 +209,11 @@ class AllowlistTests(unittest.TestCase):
     def test_policy_file_matches_the_approved_document(self):
         self.assertIsNone(self.allow.problem)
         self.assertEqual(self.allow.recorded, 28)
-        self.assertEqual([f.id for f in self.allow.forms], [f"L{i:02d}" for i in range(1, 15)])
+        prefix = "W" if WINDOWS else "L"                              # each platform runs its own 14 forms
+        self.assertEqual([f.id for f in self.allow.forms], [f"{prefix}{i:02d}" for i in range(1, 15)])
         self.assertEqual(self.allow.unusable, {})
 
+    @linux_only("the exact forms tested are the Linux ones (uname, df, ls, cat /etc/os-release); the Windows forms are in test_windows_host.py")
     @needs_command_sandbox
     def test_exact_forms_match(self):
         self.assertEqual(self.allow.match("df -l -h").id, "L07")
@@ -216,6 +222,7 @@ class AllowlistTests(unittest.TestCase):
         self.assertEqual(self.allow.match("ls -lan --color=never -- .").id, "L10")
         self.assertEqual(self.allow.match("cat -- /etc/os-release").id, "L11")
 
+    @linux_only("its near-miss list holds the Windows forms, which DO match on Windows; the Windows near-misses are in test_windows_host.py")
     def test_near_misses_do_not_match(self):
         for near in ("df -h", "df -l", "df -h -l", "df -l -h /", "df -lh", "uname", "uname -r", "Uname -a",
                      "/usr/bin/uname -a", "./uname -a", "cat /etc/os-release", "cat -- /etc/passwd",
@@ -247,6 +254,7 @@ class AllowlistTests(unittest.TestCase):
         self.assertIsNone(tampered.match("rm -rf /"))
         self.assertEqual(Allowlist(policy_file=d / "missing.json").forms, [])
 
+    @linux_only("it swaps the pinned exe of Linux form L01 for a #!/bin/sh script; the Windows version is in test_windows_host.py")
     def test_untrusted_executable_is_not_usable(self):
         d = tmpdir()
         fake = d / "uname"
@@ -267,6 +275,7 @@ class RunnerTests(unittest.TestCase):
         self.rig = Rig()
         self.run = self.rig.runner
 
+    @linux_only("it runs `id -u`; the Windows version (hostname.exe) is in test_windows_host.py")
     @needs_command_sandbox
     def test_allowlisted_form_runs_its_pinned_argv(self):
         out = self.run.run_form(Allowlist().match("id -u"))
@@ -274,6 +283,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(out.exit_code, 0)
         self.assertEqual(out.stdout.strip(), str(os.getuid()).encode())
 
+    @linux_only("it reads a hidden folder with `cat` and counts network interfaces with `ip`; the Windows version is in test_windows_host.py")
     def test_sandbox_hides_private_folders_and_has_no_network_or_secrets(self):
         os.environ["TOLKIENAI_TEST_SECRET"] = "leak-me-if-you-can"
         try:
@@ -291,6 +301,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn(str(self.rig.ws), text)            # it ran in the workspace folder
         self.assertEqual((self.rig.private / "secrets.env").read_text(), "TOKEN=sup3rs3cretvalue\n")
 
+    @linux_only("it lists /proc; the Windows version (a Job Object kills the tree) is in test_windows_host.py")
     def test_time_limit_kills_the_whole_group(self):
         self.run.timeout_s = 1
         marker = f"sleep 47.{os.getpid() % 1000:03d}"
@@ -308,6 +319,7 @@ class RunnerTests(unittest.TestCase):
         except OSError:
             return ""
 
+    @linux_only("it reads /dev/zero with `head`; the Windows version is in test_windows_host.py")
     def test_output_is_capped_and_marked(self):
         self.run.max_bytes = 1000
         out = self.run.run_shell_line("head -c 300000 /dev/zero")
@@ -315,6 +327,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(out.stdout_bytes, 300000)
         self.assertTrue(out.stdout_truncated)
 
+    @linux_only("it breaks sandbox_exec.py (os.unshare); the Windows version breaks sandbox_win.py in test_windows_host.py")
     def test_no_sandbox_means_no_execution(self):
         marker = self.rig.ws / "ran.txt"
         real = paths.SANDBOX_HELPER
@@ -345,7 +358,7 @@ class ApprovalQueueTests(unittest.TestCase):
         self.audit = AuditLog(d / "audit.jsonl")
         self.queue = ApprovalQueue(d / "approvals.json", audit=self.audit, clock=lambda: self.now[0])
 
-    def _ask(self, action="touch x", timeout=600):
+    def _ask(self, action=touch_cmd("x"), timeout=600):
         return self.queue.request(kind="command", action=action, why="not allowlisted", timeout_s=timeout,
                                   session="s", turn_id="t", call_id="c")
 
@@ -413,30 +426,32 @@ class CommandGateTests(unittest.TestCase):
     @needs_command_sandbox
     def test_allowlisted_command_runs_without_approval(self):
         rig = Rig()
-        result = rig.call("run_command", command="df -l -h", reason="check disk")
+        command, form_id, argv, marker = (("hostname.exe", "W01", ["hostname.exe"], os.environ.get("COMPUTERNAME", "").lower())
+                                          if WINDOWS else ("df -l -h", "L07", ["df", "-l", "-h"], "Filesystem"))
+        result = rig.call("run_command", command=command, reason="check disk")
         self.assertEqual(result.status, "ok")
         self.assertEqual(result.content["exit_code"], 0)
-        self.assertIn("Filesystem", result.content["stdout"])
-        self.assertIn("L07", result.content["permission"])
+        self.assertIn(marker, result.content["stdout"].lower() if WINDOWS else result.content["stdout"])
+        self.assertIn(form_id, result.content["permission"])
         self.assertEqual(rig.events("approval_requested"), [])
         ended = rig.events("tool_result")[-1]
-        self.assertEqual((ended["decision"], ended["allowlist_id"], ended["exit_code"]), ("allowlisted", "L07", 0))
-        self.assertEqual(ended["argv"], ["df", "-l", "-h"])
-        self.assertNotIn("Filesystem", rig.audit.path.read_text())   # output is not persisted
+        self.assertEqual((ended["decision"], ended["allowlist_id"], ended["exit_code"]), ("allowlisted", form_id, 0))
+        self.assertEqual(ended["argv"], argv)
+        self.assertNotIn(marker, rig.audit.path.read_text().lower() if WINDOWS else rig.audit.path.read_text())  # output is not persisted
 
     def test_unlisted_command_waits_then_runs_once_when_approved(self):
         rig = Rig()
         thread, seen = rig.decide_when_pending(True)
-        result = rig.call("run_command", command="touch approved.txt", reason="make a test file")
+        result = rig.call("run_command", command=touch_cmd("approved.txt"), reason="make a test file")
         thread.join()
         self.assertEqual(result.status, "ok")
         self.assertTrue((rig.ws / "approved.txt").exists())
-        self.assertEqual(seen["req"]["action"], "touch approved.txt")
+        self.assertEqual(seen["req"]["action"], touch_cmd("approved.txt"))
         events = [r["event"] for r in rig.events()]
         self.assertEqual(events, ["tool_call", "policy_decision", "approval_requested", "approval_decided",
                                   "approval_consumed", "tool_result"])
         asked = rig.events("approval_requested")[0]
-        self.assertEqual((asked["action"], asked["agent_reason"]), ("touch approved.txt", "make a test file"))
+        self.assertEqual((asked["action"], asked["agent_reason"]), (touch_cmd("approved.txt"), "make a test file"))
         self.assertEqual(rig.events("approval_decided")[0]["decision"], "approved")
         self.assertEqual(rig.queue.get(seen["req"]["id"])["status"], "done")
         with self.assertRaises(ApprovalError):                       # the yes is spent
@@ -527,7 +542,7 @@ class AuditLogTests(unittest.TestCase):
             log.write("tool_call", action=f"thing {i}")
         self.assertEqual(log.verify(), (True, "5 record(s), chain intact"))
         self.assertEqual([r["seq"] for r in log.records()], [1, 2, 3, 4, 5])
-        self.assertEqual(oct(log.path.stat().st_mode & 0o777), "0o600")
+        assert_private(self, log.path)
         original = log.path.read_text()
         log.path.write_text(original.replace("thing 2", "thing X"))
         self.assertFalse(log.verify()[0])
@@ -747,7 +762,7 @@ class AgentToolLoopTests(unittest.TestCase):
         rig = Rig()
         (rig.ws / "hello.txt").write_text("hi from the jail")
         brain = ToolBrain([[("read_file", {"path": "hello.txt"}), ("read_file", {"path": "/etc/passwd"})],
-                           [("run_command", {"command": "uname -a", "reason": "check"})],
+                           [("run_command", {"command": FREE_CMD, "reason": "check"})],
                            "The file says: hi from the jail"])
         agent = make_agent(brain, rig)
         result = agent.turn(session_id="s", text="read hello.txt and /etc/passwd", brain="gemini")
@@ -845,7 +860,7 @@ class _FakeGeminiTools(BaseHTTPRequestHandler):
             parts = [{"text": "Disk is fine."}]
         else:
             parts = [{"text": "Checking. "},
-                     {"functionCall": {"name": "run_command", "args": {"command": "df -l -h", "reason": "disk"},
+                     {"functionCall": {"name": "run_command", "args": {"command": FREE_CMD, "reason": "disk"},
                                        "id": "fc-1"}, "thoughtSignature": "SIG123"}]
         chunk = {"candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP"}],
                  "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 5, "totalTokenCount": 55},
@@ -892,8 +907,9 @@ class GeminiToolCallingTests(unittest.TestCase):
         response = tool_turn["parts"][0]["functionResponse"]
         self.assertEqual((response["name"], response["id"]), ("run_command", "fc-1"))
         self.assertEqual(response["response"]["status"], "ok")
-        self.assertIn("Filesystem", response["response"]["stdout"])
-        self.assertEqual(rig.events("tool_result")[-1]["allowlist_id"], "L07")
+        self.assertIn(os.environ.get("COMPUTERNAME", "").lower() if WINDOWS else "Filesystem",
+                      response["response"]["stdout"].lower() if WINDOWS else response["response"]["stdout"])
+        self.assertEqual(rig.events("tool_result")[-1]["allowlist_id"], FREE_ID)
 
 
 if __name__ == "__main__":

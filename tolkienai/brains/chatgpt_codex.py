@@ -27,7 +27,7 @@ import threading
 from pathlib import Path
 from typing import Iterator
 
-from .. import paths
+from .. import hostos, paths
 from .base import Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, Usage
 
 # Agent features the chat brain has no business using.
@@ -64,6 +64,9 @@ class ChatGPTCodexBrain(Brain):
     def _env(self) -> dict[str, str]:
         """A clean environment: no API keys, no secrets, its own sign-in folder."""
         home = paths.ensure_private_dir(paths.codex_home())
+        if hostos.IS_WINDOWS:
+            return {**hostos.clean_env(os.path.join(os.environ.get("APPDATA", ""), "npm")), "HOME": str(Path.home()),
+                    "CODEX_HOME": str(home), "TERM": "dumb", "NO_COLOR": "1"}
         return {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": str(Path.home()),

@@ -9,6 +9,7 @@ Run:  python3 -m unittest tests.test_git_plugins -v
 import contextlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -17,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.support import needs_command_sandbox
+from tests.support import WINDOWS, needs_command_sandbox
 from tests.test_bot_settings import SettingsRig
 from tolkienai.brains import ToolCall
 from tolkienai.plugins import PluginError
@@ -165,7 +166,7 @@ class CheckTests(unittest.TestCase):
         env = kw["env"]
         self.assertEqual((env["GIT_ALLOW_PROTOCOL"], env["GIT_CONFIG_NOSYSTEM"], env["GIT_TERMINAL_PROMPT"]),
                          ("https", "1", "0"))
-        self.assertEqual(env["GIT_CONFIG_GLOBAL"], "/dev/null")
+        self.assertEqual(env["GIT_CONFIG_GLOBAL"], os.devnull)
         for flag in ("core.hooksPath=/dev/null", "protocol.allow=never", "credential.helper=", "--depth",
                      "--no-recurse-submodules", "--single-branch"):
             self.assertIn(flag, cmd)
@@ -225,9 +226,10 @@ class InstallTests(unittest.TestCase):
 
     def test_links_and_odd_repositories_are_refused(self):
         rig = git_rig()
-        rig.repo.links = {"evil": "/etc/passwd"}
-        self.assertEqual(rig.err("POST", "/api/v1/plugins/git/preview", {"url": URL}), (400, "bad_request"))
-        rig.repo.links = {}
+        if not WINDOWS:      # (the stand-in clone cannot make a symlink on Windows without the symlink privilege)
+            rig.repo.links = {"evil": "/etc/passwd"}
+            self.assertEqual(rig.err("POST", "/api/v1/plugins/git/preview", {"url": URL}), (400, "bad_request"))
+            rig.repo.links = {}
         rig.repo.files["plugin.json"] = json.dumps({**MANIFEST, "id": "browser"})
         self.assertEqual(rig.err("POST", "/api/v1/plugins/git/preview", {"url": URL}), (409, "conflict"))
         rig.repo.files["plugin.json"] = "not json"
@@ -289,7 +291,9 @@ class RunTests(unittest.TestCase):
         self.assertEqual(asked["kind"], "plugin_tool")
         self.assertIn(f"plugin echo-tools@{COMMIT_A[:12]}: python3 tools/shout.py", asked["action"])
         self.assertIn('"text": "hello there"', asked["action"])
-        self.assertIn("no network", asked["effects"])
+        # what the owner is told the sandbox does must be true on this platform: Linux cuts the network off,
+        # the Windows sandbox says plainly that it does not
+        self.assertIn("NOT cut off" if WINDOWS else "no network", asked["effects"])
         self.assertEqual(asked["agent_reason"], "to test")
         result = [r for r in rig.events("tool_result") if r["tool"] == "echo-tools__shout"][-1]
         self.assertEqual((result["status"], result["plugin"], result["plugin_commit"]), ("ok", "echo-tools", COMMIT_A))
@@ -360,8 +364,9 @@ class ReviewFixTests(unittest.TestCase):
             rig.repo.files["plugin.json"] = json.dumps({**MANIFEST, "name": evil})
             self.assertEqual(rig.err("POST", "/api/v1/plugins/git/preview", {"url": URL}), (400, "bad_request"), evil)
         rig.repo.files["plugin.json"] = json.dumps(MANIFEST)
-        rig.repo.files["bad\x1b[2Jname.txt"] = "x"
-        self.assertEqual(rig.err("POST", "/api/v1/plugins/git/preview", {"url": URL}), (400, "bad_request"))
+        if not WINDOWS:      # (Windows cannot hold a file whose name has an ESC character in it at all)
+            rig.repo.files["bad\x1b[2Jname.txt"] = "x"
+            self.assertEqual(rig.err("POST", "/api/v1/plugins/git/preview", {"url": URL}), (400, "bad_request"))
 
     def test_it_installs_switched_off_even_if_an_old_switch_said_on(self):
         rig = git_rig()

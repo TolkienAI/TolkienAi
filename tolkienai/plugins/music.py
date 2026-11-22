@@ -26,7 +26,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import logs
+from .. import hostos, logs
 from ..storage import locked, read_json, write_json
 from .base import Plugin, PluginError, route
 
@@ -124,7 +124,7 @@ class Music(Plugin):
         audio = self.client_factory(self.host.secrets.get(KEY_NAME)).compose(prompt.strip(), seconds, instrumental)
         root = Path(os.path.abspath(self.host.agent.tools.workspace.root))
         folder = root / "music"
-        if folder.is_symlink():
+        if hostos.is_link(folder):
             raise PluginError("workspace/music is a link; nothing was written.", "forbidden")
         folder.mkdir(parents=True, exist_ok=True)
         name = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(self.clock()))}-{_slug(prompt)}.mp3"

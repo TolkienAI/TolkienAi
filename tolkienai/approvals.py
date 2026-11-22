@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import paths
+from . import hostos, paths
 from .audit import AuditLog
 from .storage import locked, read_json, write_json
 
@@ -47,11 +47,7 @@ def _iso(epoch: float) -> str:
 
 def _process_start(pid: int) -> str | None:
     """A process's start tick — tells a live requester from a recycled pid."""
-    try:
-        with open(f"/proc/{pid}/stat", "rb") as handle:
-            return handle.read().rsplit(b")", 1)[1].split()[19].decode()
-    except (OSError, IndexError):
-        return None
+    return hostos.process_start(pid)
 
 
 class ApprovalQueue:

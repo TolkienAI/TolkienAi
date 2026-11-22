@@ -1,4 +1,5 @@
-"""The long-running service (systemd user unit `tolkienai.service`).
+"""The long-running service (Linux: systemd user unit `tolkienai.service`; Windows: the per-user
+Scheduled Task `TolkienAI`, see winservice.py).
 
 It keeps the agent alive, runs the build watcher, and owns the one listening
 socket. Every request is handed to `tolkienai.web.app.WebApp`, which holds the
@@ -28,7 +29,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, logs
+from . import __version__, hostos, logs, paths
 from .agent import Agent
 from .telegram import start_telegram
 from .web.app import MAX_BODY_BYTES, Request, WebApp
@@ -104,6 +105,7 @@ def make_server(agent: Agent, started: float | None = None) -> ThreadingHTTPServ
 
 
 def serve() -> int:
+    paths.ensure_home()
     agent = Agent()
     logs.setup_logging(agent.secrets.redact)
     svc = agent.cfg["service"]
@@ -130,9 +132,14 @@ def serve() -> int:
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
+    if hasattr(signal, "SIGBREAK"):         # Windows: Ctrl+Break / the console closing
+        signal.signal(signal.SIGBREAK, _stop)
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
     thread.start()
-    threading.Thread(target=_watch_builds, args=(agent.cfg, stop), daemon=True, name="build-watcher").start()
+    if hostos.IS_WINDOWS:
+        log.info("builder_off", extra={"why": "the builder is not available on Windows yet (Phase 1)"})
+    else:
+        threading.Thread(target=_watch_builds, args=(agent.cfg, stop), daemon=True, name="build-watcher").start()
     # The crew loop: starts each free bot's next task and delivers the chief's reports.
     crew = httpd.RequestHandlerClass.app.crew
     crew_stop = threading.Event()

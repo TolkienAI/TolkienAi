@@ -14,6 +14,7 @@ import subprocess
 import zlib
 from urllib.parse import quote, urlsplit
 
+from . import hostos
 from .vendor.qrcodegen import QrCode
 
 SERVE_PORT = 8443                      # the Tailscale Serve port that fronts the service
@@ -114,7 +115,13 @@ def open_png(qr: QrCode) -> str:
     fd, path = tempfile.mkstemp(prefix="tolkienai-pair-", suffix=".png")
     with os.fdopen(fd, "wb") as handle:
         handle.write(png_bytes(qr))
-    os.chmod(path, 0o600)
+    hostos.restrict_to_owner(path, directory=False)
+    if hostos.IS_WINDOWS:
+        try:
+            os.startfile(path)
+        except OSError as exc:
+            return f"--open: could not open it ({exc}); the picture is at {path}"
+        return f"--open: opened the QR picture on this machine's screen ({path})"
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return f"--open: no display here, so nothing was opened (the picture is at {path})"
     opener = shutil.which("xdg-open")

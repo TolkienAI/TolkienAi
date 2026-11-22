@@ -7,6 +7,16 @@ repo; a fake service control plays systemd. Everything lives in a temp folder.
 Run:  python3 -m unittest tests.test_sliceB -v
 """
 
+import sys
+import unittest
+
+if sys.platform == "win32":
+    # Windows Phase 1: the builder (self-build) is OFF on Windows and refuses cleanly (tolkienai/builder/driver.py,
+    # WINDOWS_REFUSAL; tested in tests/test_windows_host.py). Every test in this module drives the real builder
+    # jail — Linux user/PID/mount namespaces, /proc, systemd — so the whole module is Linux-only until the
+    # builder is ported (a follow-up job).
+    raise unittest.SkipTest("the builder is Linux-only in Windows Phase 1 (it needs the Linux jail)")
+
 import argparse
 import contextlib
 import io

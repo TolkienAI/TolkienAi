@@ -8,13 +8,12 @@ it is Claude-subscription window spend and is never added to the brain counter.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import re
 import time
 from pathlib import Path
 from typing import Iterator
 
-from .. import paths
+from .. import hostos, paths
 from ..storage import locked, read_json, write_json
 
 QUEUED, RUNNING, PASSED, FAILED, LIMIT, BLOCKED = "queued", "running", "passed", "failed", "limit", "blocked"
@@ -95,15 +94,13 @@ class JobStore:
         already is (the caller then only reads the stored record)."""
         paths.ensure_private_dir(self.dir)
         with open(self.dir / f"{job_id}.lock", "w") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+            if not hostos.try_file_lock(handle):
                 yield False
                 return
             try:
                 yield True
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                hostos.unlock_file(handle)
 
 
 # -- builder usage accounting ----------------------------------------------

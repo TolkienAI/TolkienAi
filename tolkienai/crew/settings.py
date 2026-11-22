@@ -39,7 +39,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from .. import paths
+from .. import hostos, paths
 from ..storage import StorageError, locked, read_json, write_json
 
 BOT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
@@ -366,7 +366,7 @@ class BotFiles:
         here = self.root
         for part in (bot_id, *parts):
             here = here / part
-            if here.is_symlink():
+            if hostos.is_link(here):
                 raise SettingsError(f"{part} is a link; links are never followed in a bot's folder.", "forbidden")
         return path
 
@@ -382,7 +382,7 @@ class BotFiles:
 
     def _read(self, path: Path, limit: int | None = None) -> str | None:
         try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | hostos.O_BINARY)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -398,8 +398,8 @@ class BotFiles:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
+            hostos.restrict_to_owner(tmp, directory=False)
+            hostos.replace_file(tmp, path)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -454,7 +454,7 @@ class BotFiles:
             return None
         path = self._path(bot_id, "avatar" + IMAGE_TYPES[info["type"]])
         try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | hostos.O_BINARY)
         except OSError:
             return None
         with os.fdopen(fd, "rb") as handle:
@@ -496,7 +496,7 @@ class BotFiles:
             return []
         out = []
         for entry in sorted(folder.iterdir(), key=lambda p: p.name):
-            if entry.suffix == ".md" and NAME.match(entry.stem) and entry.is_file() and not entry.is_symlink():
+            if entry.suffix == ".md" and NAME.match(entry.stem) and entry.is_file() and not hostos.is_link(entry):
                 st = entry.stat()
                 out.append({"name": entry.stem, "file": f"topics/{entry.name}", "bytes": st.st_size,
                             "updated_at": _now(st.st_mtime)})
@@ -634,9 +634,9 @@ class BotFiles:
         folder = self._folder(bot_id, "memory", "logs")
         path = folder / (time.strftime("%Y-%m-%d", time.localtime(when)) + ".md")
         text = " ".join(str(line).split())[:600]
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | hostos.O_BINARY
         fd = os.open(path, flags, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(f"- {time.strftime('%H:%M', time.localtime(when))} · {text}\n")
 
     def logs(self, bot_id: str, limit: int = LOGS_LISTED) -> list[dict]:
@@ -647,7 +647,7 @@ class BotFiles:
         for entry in sorted(folder.iterdir(), key=lambda p: p.name, reverse=True):
             if len(out) >= limit:
                 break
-            if entry.suffix != ".md" or not DATE.match(entry.stem) or entry.is_symlink() or not entry.is_file():
+            if entry.suffix != ".md" or not DATE.match(entry.stem) or hostos.is_link(entry) or not entry.is_file():
                 continue
             text = self._read(entry, LOG_TEXT_MAX) or ""
             st = entry.stat()
@@ -738,7 +738,7 @@ class BotFiles:
             folder = self._path(bot_id, "skills", name)
             if folder.is_dir():
                 for entry in folder.iterdir():
-                    if entry.is_file() or entry.is_symlink():
+                    if entry.is_file() or hostos.is_link(entry):
                         entry.unlink()
                 folder.rmdir()
             write_json(index_path, index)

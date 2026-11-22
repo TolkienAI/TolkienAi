@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import paths
+from . import hostos, paths
 from .storage import locked
 
 VERSION = 1
@@ -90,7 +90,8 @@ class AuditLog:
                 body = self._redact(json.dumps(record, ensure_ascii=False, default=str))
                 digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
                 line = body[:-1] + f',"hash":"{digest}"}}\n'
-                fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
+                fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | hostos.O_CLOEXEC | hostos.O_BINARY,
+                             0o600)
                 try:
                     os.write(fd, line.encode("utf-8"))
                     os.fsync(fd)

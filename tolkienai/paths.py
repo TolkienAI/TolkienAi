@@ -22,6 +22,12 @@ def home_dir() -> Path:
     return Path(override) if override else Path.home() / ".tolkienai"
 
 
+def ensure_home() -> Path:
+    """Create the private data folder and make it owner-only (Windows: a protected ACL its contents inherit,
+    because a profile may otherwise hand Everyone read access to everything under it). Call before the first write."""
+    return ensure_private_dir(home_dir())
+
+
 def secrets_file() -> Path:
     return home_dir() / "secrets.env"
 
@@ -52,12 +58,8 @@ def codex_tools_dir() -> Path:
 
 
 def ensure_private_dir(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        path.chmod(0o700)
-    except OSError:
-        pass
-    return path
+    from . import hostos          # local import: hostos has no dependency on this module, keep it that way
+    return hostos.ensure_private_dir(path)
 
 
 # --- Slice 2: hands -------------------------------------------------------
@@ -65,6 +67,7 @@ def ensure_private_dir(path: Path) -> Path:
 ALLOWLIST_FILE = REPO_ROOT / "policy" / "allowlist.v1.json"
 ALLOWLIST_DOC = REPO_ROOT / "docs" / "ALLOWLIST-APPROVED.md"
 SANDBOX_HELPER = REPO_ROOT / "tolkienai" / "tools" / "sandbox_exec.py"
+SANDBOX_HELPER_WIN = REPO_ROOT / "tolkienai" / "tools" / "sandbox_win.py"
 
 
 def workspace_dir() -> Path:

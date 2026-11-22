@@ -24,7 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from tests.support import needs_command_sandbox
+from tests.support import needs_command_sandbox, touch_cmd  # noqa: E402
 from tests.test_crew import CrewRig
 from tolkienai import service
 from tolkienai.usage import bot_buckets
@@ -150,11 +150,11 @@ class CrewAcceptance(unittest.TestCase):
     @needs_command_sandbox
     def test_3_a_task_needing_approval_surfaces_in_the_queue_and_yes_no_works(self):
         """3. A task needing approval surfaces in the queue, and ✅ / ❌ works"""
-        rig = CrewRig([[("run_command", {"command": "touch built.txt", "reason": "you asked for the marker file"})],
+        rig = CrewRig([[("run_command", {"command": touch_cmd("built.txt"), "reason": "you asked for the marker file"})],
                        "Made built.txt.",
                        [("run_command", {"command": "rm -rf build", "reason": "to clean up"})],
                        "You said no, so nothing was removed.",
-                       [("run_command", {"command": "touch third.txt", "reason": "you asked"})],
+                       [("run_command", {"command": touch_cmd("third.txt"), "reason": "you asked"})],
                        "You said no, so nothing was made."])
         rig.pair("Pixel", platform="android")
         rig.bot("Ada", "android stuff", tools="commands")
@@ -168,7 +168,7 @@ class CrewAcceptance(unittest.TestCase):
                 {k: r[k] for k in ("id", "status", "kind", "action", "why_asked", "agent_reason")}
                 | {"bot": r["bot"]["name"], "task": r["task"]} for r in d["review"]]})
             self.assertEqual((seen["count"], seen["review"][0]["action"], seen["review"][0]["bot"]["name"],
-                              seen["review"][0]["task"]["status"]), (1, "touch built.txt", "Ada", "waiting-review"))
+                              seen["review"][0]["task"]["status"]), (1, touch_cmd("built.txt"), "Ada", "waiting-review"))
             self.assertFalse((rig.ws / "built.txt").exists())                 # nothing ran while it waited
             status, yes = live.http("POST", f"/api/v1/approvals/{review[0]['id']}/approve", {"note": ""},
                                     show=lambda d: {k: d["approval"][k] for k in ("id", "status", "decided_by", "action")})
@@ -231,8 +231,8 @@ class CrewAcceptance(unittest.TestCase):
 
     def test_5_a_chat_only_bot_cannot_run_a_command_it_asks_instead(self):
         """5. A bot with chat-only tools cannot run a command (it asks instead)"""
-        rig = CrewRig([[("run_command", {"command": "touch draft.txt", "reason": "to save the draft"})],
-                       "I can't run commands — I'm chat-only. To save the draft I'd need this run:  touch draft.txt\n"
+        rig = CrewRig([[("run_command", {"command": touch_cmd("draft.txt"), "reason": "to save the draft"})],
+                       f"I can't run commands — I'm chat-only. To save the draft I'd need this run:  {touch_cmd('draft.txt')}\n"
                        "Allow me the commands tool, or have the chief do it?"])
         rig.bot()
         say("The stand-in brain is scripted to ask for run_command anyway — the worst case. Wren was offered no tools:")

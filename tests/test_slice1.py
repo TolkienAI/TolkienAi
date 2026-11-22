@@ -23,7 +23,7 @@ from unittest import mock
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("TOLKIENAI_HOME", _TMP.name)  # never touch the owner's real data
 
-from tests.support import needs_command_sandbox  # noqa: E402
+from tests.support import needs_command_sandbox, touch_cmd, assert_private  # noqa: E402
 from tolkienai import __version__, cli, config as config_mod, paths  # noqa: E402
 from tolkienai import telegram as telegram_mod  # noqa: E402
 from tolkienai.agent import Agent  # noqa: E402
@@ -435,7 +435,7 @@ class PairingFlow(unittest.TestCase):
         rig.send(seen.events("telegram_pairing_code")[0].code)
         saved = json.loads(rig.config_file.read_text())
         self.assertEqual(saved, {"agent": {"default_brain": "chatgpt"}, "telegram": {"owner_id": OWNER}})
-        self.assertEqual(oct(rig.config_file.stat().st_mode & 0o777), "0o600")
+        assert_private(self, rig.config_file)
 
     def test_a_wrong_code_pairs_nobody_and_three_wrong_tries_burn_the_code(self):
         rig = Rig(paired=False)
@@ -708,7 +708,7 @@ class Turns(unittest.TestCase):
 
 # ---------------------------------------------------------------- approvals: the ✅ / ❌ buttons
 
-GATED = "touch approved.txt"
+GATED = touch_cmd("approved.txt")
 
 
 class ApprovalButtons(unittest.TestCase):
@@ -742,7 +742,7 @@ class ApprovalButtons(unittest.TestCase):
     @needs_command_sandbox
     def test_yes_runs_the_exact_action_once_and_both_decisions_are_logged(self):
         rig = Rig([[("run_command", {"command": GATED, "reason": "make a file"})], "Done.",
-                   [("run_command", {"command": "touch second.txt", "reason": "again"})], "Denied."])
+                   [("run_command", {"command": touch_cmd("second.txt"), "reason": "again"})], "Denied."])
         thread = rig.turn_in_background("make approved.txt")
         card, req = rig.wait_card()
         with catch_log() as seen:
@@ -771,7 +771,7 @@ class ApprovalButtons(unittest.TestCase):
             self.assertFalse((rig.ws / "second.txt").exists())
         decided = [(d["decision"], d["decided_by"], d["action"]) for d in rig.events("approval_decided")]
         self.assertEqual(decided, [("approved", f"telegram:{OWNER}", GATED),
-                                   ("denied", f"telegram:{OWNER}", "touch second.txt")])
+                                   ("denied", f"telegram:{OWNER}", touch_cmd("second.txt"))])
         self.assertEqual([r.decision for r in seen.events("telegram_approval_decided")], ["approved", "denied"])
         self.assertTrue(rig.audit.verify()[0])
 

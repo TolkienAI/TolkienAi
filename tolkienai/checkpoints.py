@@ -36,6 +36,8 @@ import shutil
 import stat
 import time
 import zipfile
+
+from . import hostos
 from pathlib import Path
 
 from .storage import locked, read_json, write_json
@@ -101,7 +103,7 @@ def _walk(root: Path) -> dict[str, Path]:
     for here, dirs, files in os.walk(root, followlinks=False):
         rel_dir = Path(here).relative_to(root)
         dirs[:] = [d for d in dirs if not (rel_dir == Path(".") and d == KEPT_DIR) and
-                   not os.path.islink(os.path.join(here, d))]
+                   not hostos.is_link(os.path.join(here, d))]
         for name in files:
             path = Path(here) / name
             try:
@@ -234,7 +236,7 @@ class Snapshots:
         out = []
         for name in STATE_FILES:
             path = self.home / name
-            if path.is_file() and not path.is_symlink():
+            if path.is_file() and not hostos.is_link(path):
                 out.append((name, path))
         for folder in STATE_DIRS:
             for rel, path in sorted(_walk(self.home / folder).items()):
@@ -247,7 +249,7 @@ class Snapshots:
         sid = _new_id("ss", now)
         self.root.mkdir(parents=True, exist_ok=True)
         try:
-            self.root.chmod(0o700)
+            hostos.restrict_to_owner(self.root, directory=True, mode=0o700)
         except OSError:
             pass
         path = target or self.root / f"{sid}.zip"
@@ -255,7 +257,7 @@ class Snapshots:
         manifest = {"format": "tolkienai-snapshot", "version": 1, "id": sid, "created_at": _iso(now),
                     "reason": reason[:200], "files": [n for n, _ in members],
                     "never_included": list(NEVER) + list(NEVER_STATE)}
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | hostos.O_BINARY, 0o600)
         with os.fdopen(fd, "wb") as raw, zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("MANIFEST.json", json.dumps(manifest, indent=2))
             for name, member in members:
@@ -318,7 +320,7 @@ class Snapshots:
                 target = self.home / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 tmp = target.with_name(target.name + ".restore-tmp")
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | hostos.O_BINARY, 0o600)
                 with os.fdopen(fd, "wb") as out, zf.open(info) as src:
                     shutil.copyfileobj(src, out)
                 os.replace(tmp, target)

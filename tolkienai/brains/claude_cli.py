@@ -21,7 +21,7 @@ import threading
 from pathlib import Path
 from typing import Iterator
 
-from .. import paths
+from .. import hostos, paths
 from .base import Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, Usage
 
 LOGIN_HINT = "Run on this machine:  claude auth login   (sign in with your own Claude Pro/Max account)"
@@ -42,6 +42,9 @@ class ClaudeCLIBrain(Brain):
     def _env(self) -> dict[str, str]:
         """A clean environment: HOME (where the CLI keeps its own sign-in), no API keys, no secrets."""
         home = Path.home()
+        if hostos.IS_WINDOWS:
+            return {**hostos.clean_env(str(home / ".local" / "bin"), os.path.join(os.environ.get("APPDATA", ""), "npm")),
+                    "HOME": str(home), "TERM": "dumb", "NO_COLOR": "1"}
         return {"PATH": f"{home}/.local/bin:/usr/local/bin:/usr/bin:/bin", "HOME": str(home),
                 "LANG": os.environ.get("LANG", "C.UTF-8"), "TERM": "dumb", "NO_COLOR": "1"}
 

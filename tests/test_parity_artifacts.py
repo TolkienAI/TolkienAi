@@ -6,6 +6,7 @@ Run:  python3 -m unittest tests.test_parity_artifacts -v
 import hashlib
 import os
 import unittest
+from tests.support import link_to_file  # noqa: E402
 
 from tests.test_bot_settings import SettingsRig
 from tolkienai.plugins import PluginError
@@ -116,12 +117,12 @@ class HelperTests(unittest.TestCase):
             with self.assertRaises(PluginError):
                 safe_relative(bad)
 
-    @unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "symlinks")
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks")
     def test_a_link_out_of_the_workspace_is_not_served(self):
         rig = SettingsRig()
         secret = rig.dir / "secret.txt"
         secret.write_text("private")
-        os.symlink(secret, rig.ws / "link.txt")
+        link_to_file(secret, rig.ws / "link.txt")
         with self.assertRaises(PluginError) as caught:
             read_jailed(rig.ws, "link.txt")
         self.assertEqual(caught.exception.code, "forbidden")

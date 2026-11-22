@@ -27,7 +27,7 @@ from unittest import mock
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("TOLKIENAI_HOME", _TMP.name)  # never touch the owner's real data
 
-from tests.support import needs_command_sandbox  # noqa: E402
+from tests.support import needs_command_sandbox, touch_cmd, assert_private, FREE_CMD  # noqa: E402
 from tolkienai import __version__, cli, config as config_mod, paths, service  # noqa: E402
 from tolkienai.agent import Agent  # noqa: E402
 from tolkienai.approvals import ApprovalQueue  # noqa: E402
@@ -270,7 +270,7 @@ class Pairing(unittest.TestCase):
         everything = rig.nodes.path.read_text() + rig.audit.path.read_text()
         self.assertNotIn(token, everything)
         self.assertNotIn(normalise_code(made["code"]), everything)
-        self.assertEqual(os.stat(rig.nodes.path).st_mode & 0o777, 0o600)
+        assert_private(self, rig.nodes.path)
         self.assertEqual([e["event"] for e in rig.events()], ["pair_code_created", "node_paired"])
         self.assertEqual(rig.events("node_paired")[0]["platform"], "android")
 
@@ -466,12 +466,12 @@ class Approvals(unittest.TestCase):
 
     @needs_command_sandbox
     def test_a_yes_runs_the_exact_action_once_and_the_allowlist_still_runs_free(self):
-        rig = Rig([[("run_command", {"command": "uname -a", "reason": "which system"})],
-                   [("run_command", {"command": "touch approved.txt", "reason": "make a file"})], "Done."])
+        rig = Rig([[("run_command", {"command": FREE_CMD, "reason": "which system"})],
+                   [("run_command", {"command": touch_cmd("approved.txt"), "reason": "make a file"})], "Done."])
         rig.pair()
         thread, box = rig.chat_in_background("make approved.txt")
         card = rig.wait_pending()[0]
-        self.assertEqual(card["action"], "touch approved.txt")        # uname -a did not ask: it is allowlisted
+        self.assertEqual(card["action"], touch_cmd("approved.txt"))        # uname -a did not ask: it is allowlisted
         self.assertFalse((rig.ws / "approved.txt").exists())          # nothing ran while it waited
         approved = rig.call("POST", f"/api/v1/approvals/{card['id']}/approve", {})
         self.assertEqual(approved.json()["approval"]["status"], "approved")

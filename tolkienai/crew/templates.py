@@ -46,7 +46,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable
 
-from .. import logs, paths
+from .. import hostos, logs, paths
 from ..storage import StorageError, locked, write_json
 from . import bots as B
 from . import routines as R
@@ -305,7 +305,7 @@ class TemplateStore:
         out = []
         if not folder.is_dir():
             return out
-        for path in sorted(p for p in folder.rglob("*.json") if p.is_file() and not p.is_symlink()):
+        for path in sorted(p for p in folder.rglob("*.json") if p.is_file() and not hostos.is_link(p)):
             try:
                 out.append((parse_text(path.read_text(encoding="utf-8"), path.name), source))
             except (TemplateError, OSError, UnicodeDecodeError) as exc:

@@ -6,10 +6,9 @@ printed or put in an exception message; `redact()` scrubs them from any text.
 
 from __future__ import annotations
 
-import stat
 from pathlib import Path
 
-from . import paths, vault as vault_mod
+from . import hostos, paths, vault as vault_mod
 
 
 class SecretsError(Exception):
@@ -26,13 +25,19 @@ class Secrets:
 
     def _load(self) -> None:
         try:
-            st = self.path.stat()
+            self.path.stat()
         except FileNotFoundError:
             self.problem = "secrets file not found"
             return
-        if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        try:
+            others = hostos.readable_by_others(self.path)
+        except OSError:
+            others = ["unknown"]          # cannot tell who can read it = fail closed
+        if others:
             # Fail closed: a secrets file other users can read is not a secrets file.
-            self.problem = "secrets file is readable by other users (want mode 600)"
+            self.problem = ("secrets file is readable by other users (want mode 600)" if not hostos.IS_WINDOWS
+                            else "secrets file is readable by other users (want owner-only access: "
+                                 "run `tolkienai secure-secrets`)")
             return
         try:
             text = self.path.read_text(encoding="utf-8")
@@ -80,7 +85,7 @@ class Secrets:
     def display_path(self) -> str:
         """The secrets file as the owner sees it: the home directory shown as ~, never the resolved username."""
         try:
-            return "~/" + str(self.path.relative_to(Path.home()))
+            return "~/" + self.path.relative_to(Path.home()).as_posix()
         except ValueError:
             return str(self.path)
 
