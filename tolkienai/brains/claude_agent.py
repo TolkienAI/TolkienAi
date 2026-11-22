@@ -151,8 +151,9 @@ class ClaudeAgentBrain(Brain):
                     failure = str(getattr(item, "result", "") or "the turn failed")[:300]
         if failure:
             if "401" in failure or "authentication" in failure.lower() or "api key" in failure.lower():
-                raise BrainNotReady(f"Anthropic rejected the key: {failure}", f"Check {KEY_NAME} in {self._secrets.path}.")
-            raise BrainError(f"Claude Agent error: {failure}")
+                raise BrainNotReady(f"Anthropic rejected the key: {failure}", f"Check {KEY_NAME} in {self._secrets.path}.",
+                                    before_output=not texts)
+            raise BrainError(f"Claude Agent error: {failure}", before_output=not texts)
         if not texts:
             raise BrainError("Claude Agent returned no text.")
         yield Completed(text="".join(texts), usage=usage, model=model, status="complete")

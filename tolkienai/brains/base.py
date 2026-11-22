@@ -93,15 +93,26 @@ class BrainStatus:
 
 
 class BrainError(Exception):
-    """A brain call failed. `owner_action` says what, if anything, the owner can do."""
+    """A brain call failed. `owner_action` says what, if anything, the owner can do.
 
-    def __init__(self, message: str, owner_action: str = ""):
+    `before_output` is the brain's honest report of WHEN it failed: True only if it failed before it
+    produced anything (auth error, no credits, not signed in, key missing, could not connect, timed out
+    with nothing said). The agent loop retries on the backup brain only then; the default is False, so a
+    brain that does not say is never retried (a retry after partial work would waste it and double-spend)."""
+
+    before_output = False
+
+    def __init__(self, message: str, owner_action: str = "", before_output: bool | None = None):
         super().__init__(message)
         self.owner_action = owner_action
+        if before_output is not None:
+            self.before_output = before_output
 
 
 class BrainNotReady(BrainError):
-    """The brain cannot be used until the owner acts (sign-in, key, install)."""
+    """The brain cannot be used until the owner acts (sign-in, key, install). Always before any output."""
+
+    before_output = True
 
 
 class Brain:

@@ -55,6 +55,37 @@ CATALOG: dict[str, dict] = {
 }
 
 
+# The backup brain (failover once). Default when the owner has picked nothing: the Gemini free tier.
+BACKUP_DEFAULT = "gemini"
+
+
+def backup_provider_ids(cfg: dict) -> list[str]:
+    """Every provider a backup may name: the configured brains plus the catalog (never a hardcoded list)."""
+    return list(dict.fromkeys(list(CATALOG) + list((cfg.get("brains") or {}))))
+
+
+def backup_models(cfg: dict, pid: str) -> list[str]:
+    """The models this provider is known to offer: the one it is configured with (or the catalog's), plus its
+    configured fallback models. Nothing else is accepted, so no model name is ever invented."""
+    merged = copy.deepcopy(CATALOG.get(pid, {}))
+    merged.update((cfg.get("brains") or {}).get(pid) or {})
+    names = [merged.get("model")] + list(merged.get("fallback_models") or [])
+    return [n for n in dict.fromkeys(names) if n]
+
+
+def resolve_backup(cfg: dict) -> dict:
+    """The backup in force: {enabled, provider, model, picked}. `picked` is False when the owner chose nothing,
+    in which case the backup is the Gemini free tier on its own configured model. An empty model means the
+    provider's own configured model."""
+    raw = (cfg.get("agent") or {}).get("backup") or {}
+    provider = str(raw.get("provider") or "").strip()
+    picked = bool(provider)
+    return {"enabled": raw.get("enabled", True) is not False,
+            "provider": provider or BACKUP_DEFAULT,
+            "model": str(raw.get("model") or "").strip() if picked else "",
+            "picked": picked}
+
+
 def _factories() -> dict:
     from . import _FACTORIES
     return _FACTORIES
@@ -84,11 +115,13 @@ class ProviderRegistry:
         extra = [n for n in (self.cfg.get("brains") or {}) if n not in CATALOG and n in _factories()]
         return known + extra
 
-    def brain(self, pid: str, secrets=None) -> Brain | None:
+    def brain(self, pid: str, secrets=None, model: str | None = None) -> Brain | None:
         factory = _factories().get(pid)
         if factory is None:
             return None
         bcfg = self._entry_cfg(pid)
+        if model:
+            bcfg["model"] = model
         bcfg["kind"] = "standard" if bcfg.get("kind") not in ("standard", "abliterated") else bcfg["kind"]
         return factory(pid, bcfg, secrets or self.secrets())
 

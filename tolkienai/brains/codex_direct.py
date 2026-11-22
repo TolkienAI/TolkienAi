@@ -42,7 +42,8 @@ class CodexDirectBrain(OpenAICompatBrain):
         except urllib.error.HTTPError as exc:
             raise self._http_error(exc) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise BrainError(f"{self.provider_name} did not answer: {getattr(exc, 'reason', exc)}") from None
+            raise BrainError(f"{self.provider_name} did not answer: {getattr(exc, 'reason', exc)}",
+                             before_output=True) from None
 
         parts: list[str] = []
         usage_raw = None

@@ -10,6 +10,10 @@
   web             switch the web-fetch tool off (and back on, to what the configuration allows). The
                   "only pages you linked open without asking" rule is fixed on.
 
+  backup_model   the backup brain tried once when the chosen brain fails before it starts: on/off, one
+                  provider, one model (config shape `agent.backup`). Validated against the configured brains
+                  and the provider catalog; takes effect at once, no restart.
+
 Workspace (the file jail) is read-only here: its place and rules are fixed in code, on purpose.
 Appearance, keyboard shortcuts, voice and the accent colour are the apps' own (client half).
 """
@@ -29,6 +33,8 @@ DEFAULTS = {
                                  "job_done": True}},
     "safety": {"commands_enabled": True, "approval_timeout_s": None, "forms_off": []},
     "web": {"web_fetch": True},
+    # The backup brain (config shape agent.backup). None = "not chosen here": the config's value stands.
+    "backup_model": {"enabled": None, "provider": None, "model": None},
 }
 
 
@@ -107,6 +113,25 @@ class OwnerSettings:
                                     "be switched off here — new ones come only from docs/ALLOWLIST-APPROVED.md.")
         return changes
 
+    def _check_backup_model(self, changes: dict, agent) -> dict:
+        from .config import ConfigError, validate_backup
+        base = copy.deepcopy(getattr(agent, "backup_base", None) or {})
+        current = {k: v for k, v in self.all()["backup_model"].items() if v is not None}
+        wanted = {**base, **current}
+        clean = dict(changes)
+        if "provider" in changes and changes["provider"] != wanted.get("provider") and "model" not in changes:
+            clean["model"] = ""                         # a model belongs to its provider: a new provider starts on its own
+        for key, value in clean.items():
+            if value is not None:
+                wanted[key] = value
+        if "enabled" in clean and clean["enabled"] is not None and not isinstance(clean["enabled"], bool):
+            raise SettingsError("`enabled` is true or false.")
+        try:
+            validate_backup({"agent": {"backup": wanted}, "brains": agent.cfg.get("brains") or {}})
+        except ConfigError as exc:
+            raise SettingsError(str(exc)) from None
+        return clean
+
     @staticmethod
     def _check_web(changes: dict, agent) -> dict:
         if "web_fetch" in changes and not isinstance(changes["web_fetch"], bool):
@@ -126,6 +151,7 @@ def allowlist_rows(agent) -> list[dict]:
 
 def apply(settings: dict, agent) -> None:
     """Put the owner's settings into the running gate. Always the narrower of the config and the choice."""
+    apply_backup(settings, agent)
     gate, policy = agent.tools, agent.cfg["policy"]
     safety = settings["safety"]
     on = bool(policy.get("command_execution_enabled")) and bool(safety["commands_enabled"])
@@ -139,3 +165,11 @@ def apply(settings: dict, agent) -> None:
         gate.switched_off -= {"web_fetch", "browser"}          # the web switch covers every way out
     else:
         gate.switched_off |= {"web_fetch", "browser"}
+
+
+def apply_backup(settings: dict, agent) -> None:
+    """Lay the owner's backup choice over the configured one (agent.backup), live. Unset (None) keeps the config's."""
+    chosen = {k: v for k, v in (settings.get("backup_model") or {}).items() if v is not None}
+    live = copy.deepcopy(getattr(agent, "backup_base", None) or {})
+    live.update(chosen)
+    agent.cfg.setdefault("agent", {})["backup"] = live

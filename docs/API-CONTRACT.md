@@ -968,6 +968,20 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   "methods", "private_addresses", "timeout_s", "max_bytes", "max_redirects", "browser_plugin"}}`.
   `PUT /api/v1/settings/web` (`approvals`) `{"web_fetch": false|true}` — switches web fetch AND the browser tool
   off (or back on); a switched-off tool is neither offered nor run. The owner-linked rule is fixed on.
+- `GET /api/v1/settings/backup-model` (`status`) → `{"ok", "backup_model": {"enabled", "provider", "model", "picked",
+  "default": "gemini", "rule", "saved": {"enabled"?, "provider"?, "model"?}, "providers": [{"id", "label", "status",
+  "detail", "models": [...]}]}}` — the backup brain (config shape `agent.backup`). `provider`/`model` are what is in
+  force (`picked: false` = nothing chosen, so the Gemini free tier on its own configured model); `providers` is
+  what can be picked, each with the models it is known to offer (never an invented one).
+  `PUT /api/v1/settings/backup-model` (`approvals`) `{"enabled"?: bool, "provider"?: id, "model"?: id}` (`null`
+  returns a field to the configured value; `""` provider = the Gemini default; a new provider with no `model` starts
+  on its own model) — validated against the configured brains and the provider catalog, 400 on anything that
+  names nothing real; takes effect at once, no restart. Rule: if the chosen brain fails BEFORE it produced
+  anything (not signed in, no key or credits, cannot connect, timed out with nothing said) the backup is tried
+  once; a failure partway through is never retried; if the backup fails too the error names both. A turn the
+  backup answered carries `"failover": {"primary", "error", "backup", "model", "outcome"}`, its `text` starts with
+  "Answered by <backup> — <primary> was down", and the audit log gets a `brain_failover` record. (Not the
+  Backup & Transfer snapshots above — those are `/api/v1/backup`.)
 - `GET /api/v1/sessions[?include_closed=1&door=<door>]` (`chat`) → `{"ok", "sessions": [{"id", "title", "door",
   "domain", "created_at", "updated_at", "messages", "user_turns", "closed", "forked_from", "preview"}]}` — your
   private conversations, newest first (crew threads are listed per bot instead).

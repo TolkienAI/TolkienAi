@@ -109,7 +109,7 @@ class ClaudeCLIBrain(Brain):
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, encoding="utf-8", errors="replace")
         except OSError as exc:
-            raise BrainError(f"Could not start the Claude CLI: {exc}") from None
+            raise BrainError(f"Could not start the Claude CLI: {exc}", before_output=True) from None
         timed_out = threading.Event()
 
         def _kill() -> None:
@@ -163,12 +163,12 @@ class ClaudeCLIBrain(Brain):
                 except OSError:
                     pass
         if timed_out.is_set():
-            raise BrainError(f"Claude brain timed out after {int(timeout)}s.")
+            raise BrainError(f"Claude brain timed out after {int(timeout)}s.", before_output=not texts)
         if failure or (proc.returncode != 0 and not texts):
             message = (failure or f"Claude CLI exited with code {proc.returncode}")[:400]
             if "401" in message or "login" in message.lower() or "auth" in message.lower():
-                raise BrainNotReady(f"Claude sign-in was rejected: {message}", LOGIN_HINT)
-            raise BrainError(f"Claude brain error: {message}")
+                raise BrainNotReady(f"Claude sign-in was rejected: {message}", LOGIN_HINT, before_output=not texts)
+            raise BrainError(f"Claude brain error: {message}", before_output=not texts)
         if not texts and result_text:
             texts.append(result_text)
             yield Delta(result_text)

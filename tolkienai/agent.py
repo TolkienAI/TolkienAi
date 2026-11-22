@@ -9,6 +9,7 @@ single place a tool call is checked, approved, run and audited.
 
 from __future__ import annotations
 
+import copy
 import threading
 import time
 import uuid
@@ -17,6 +18,7 @@ from typing import Callable
 
 from . import logs
 from .brains import Brain, BrainError, Completed, Delta, Message, ToolResult, Usage, build_brains
+from .brains.providers import ProviderRegistry, resolve_backup
 from .config import load_config
 from .prompts import bot_system_prompt, standing_prompt, system_prompt
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
@@ -39,6 +41,14 @@ class TurnResult:
     counter: dict  # the usage view: this turn, session totals, brain since reset
     switched_to: str | None = None
     tools_used: list[dict] = field(default_factory=list)  # what was asked of the tool gate, and how it ended
+    failover: dict | None = None  # set when the backup brain answered: {primary, error, backup, model, outcome}
+    banner: str = ""              # "Answered by Gemini — Claude was down", when the backup answered
+
+    @property
+    def display_text(self) -> str:
+        """What a door shows the owner. `text` stays the brain's own words (it is what /compress, crew tasks and
+        background jobs store); a door that shows the reply puts the banner in front of it."""
+        return f"{self.banner}\n\n{self.text}" if self.banner else self.text
 
 
 @dataclass(frozen=True)
@@ -70,6 +80,11 @@ def _history(stored: list[dict], limit: int) -> list[Message]:
         else:
             out.append(Message(m["role"], m["text"]))
     return out
+
+
+def _short(brain: Brain) -> str:
+    """A brain's name for a sentence: 'Claude', not 'Claude (your own Pro/Max subscription)'."""
+    return (brain.label or brain.name).split(" (")[0]
 
 
 def _add_usage(total: Usage, calls: int, new: Usage) -> Usage:
@@ -111,6 +126,15 @@ class Agent:
         # "tools": frozenset | None (None = every tool), "ask_first": frozenset}. Set by the crew; it only
         # applies to the chief's own turns (any door), and an unreadable answer means "as shipped".
         self.chief_prefs: Callable[[], dict] | None = None
+        # Backup model: the file/default config is the base; the owner's Settings choice is laid over it live.
+        self.backup_base = copy.deepcopy((self.cfg.get("agent") or {}).get("backup") or {})
+        if cfg is None:      # a real service/CLI start: the owner's saved choice counts even with no web app
+            try:
+                from .owner_settings import OwnerSettings, apply_backup
+                from . import paths
+                apply_backup(OwnerSettings(paths.home_dir()).all(), self)
+            except Exception as exc:          # an unreadable file leaves the config's backup in force
+                log.error("owner_settings_unreadable", extra={"error": str(exc)[:300]})
         # Hermes parity, /steer: messages the owner sends to a running turn, per conversation.
         self._steer: dict[str, list[str]] = {}
         self._steer_lock = threading.Lock()
@@ -130,6 +154,28 @@ class Agent:
     @property
     def default_brain(self) -> str:
         return self.cfg["agent"]["default_brain"]
+
+    def backup_for(self, primary: Brain) -> tuple[Brain | None, str]:
+        """The brain to try once if `primary` fails before it starts, or (None, why not).
+        Never the primary's own provider, never an abliterated brain, and only when switched on."""
+        pick = resolve_backup(self.cfg)
+        if not pick["enabled"]:
+            return None, "the backup is switched off"
+        if primary.kind == "abliterated":
+            return None, "an abliterated brain is never backed up by another provider"
+        if pick["provider"] == primary.name:
+            return None, f"the backup ({pick['provider']}) is the brain that failed"
+        live = self.brains.get(pick["provider"])
+        if live is not None and (not pick["model"] or pick["model"] == live.model):
+            return live, ""
+        if ((self.cfg.get("brains") or {}).get(pick["provider"]) or {}).get("enabled") is False:
+            return None, f"the backup provider {pick['provider']!r} is switched off in the config"
+        built = ProviderRegistry(self.cfg, self.secrets).brain(pick["provider"], model=pick["model"] or None)
+        if built is None:
+            return None, f"the backup provider {pick['provider']!r} has no adapter here"
+        if built.kind == "abliterated":
+            return None, "an abliterated brain can never be the backup"
+        return built, ""
 
     def brain(self, name: str) -> Brain:
         if name not in self.brains:
@@ -208,6 +254,7 @@ class Agent:
                                        personality=bot.personality, offered_tools=[s.name for s in specs])
         bot_id = bot.id if bot is not None else None
         bucket = bot_id if narrowed else None   # the chief's bucket is what no bot spent
+        standing_extra = ""
         if private:
             system = ""
         elif self.standing is not None and door_cfg.get("domain", "private") == "private":
@@ -221,6 +268,7 @@ class Agent:
             if standing:
                 extra = standing_prompt(self.cfg["owner"]["name"], standing[1], standing[0])
                 if extra:
+                    standing_extra = extra
                     system = system + "\n\n" + extra
         # A bot that asks for a tool it was never offered is not just ignored: the ask goes to
         # the gate, which refuses it, writes it to the audit log and tells the bot to ask the owner.
@@ -241,18 +289,67 @@ class Agent:
         tools_used: list[dict] = []
         status = "complete"
         rounds = 0
+        failover: dict | None = None
+        banner = ""
         try:
             while True:
                 final: Completed | None = None
-                stream = chosen.send(history, system, tools=specs) if specs else chosen.send(history, system)
-                for event in stream:
-                    if isinstance(event, Delta):
-                        if on_delta:
-                            on_delta(event.text)
-                    elif isinstance(event, Completed):
-                        final = event
-                if final is None:
-                    raise BrainError("The brain ended the turn without a final answer.")
+                delivered = False                  # did this call produce anything at all?
+                try:
+                    stream = chosen.send(history, system, tools=specs) if specs else chosen.send(history, system)
+                    for event in stream:
+                        if isinstance(event, Delta):
+                            delivered = True
+                            if on_delta:
+                                on_delta(event.text)
+                        elif isinstance(event, Completed):
+                            final = event
+                    if final is None:
+                        raise BrainError("The brain ended the turn without a final answer.")
+                except BrainError as exc:
+                    if failover is not None:
+                        # The backup failed too: one attempt only, then a plain failure naming both.
+                        failover["outcome"] = "backup failed"
+                        failover["backup_error"] = str(exc)[:300]
+                        self._audit_failover(session_id, turn_id, door_name, failover)
+                        raise BrainError(
+                            f"{_short(primary)} failed: {failover['error']}. "
+                            f"Backup {_short(chosen)} failed: {str(exc).rstrip('. ')[:300]}.",
+                            exc.owner_action or primary_action) from exc
+                    # Backup only when the failure came before the brain produced anything: the brain says so
+                    # (`before_output`) and this loop saw no output and no earlier call in the turn. A failure
+                    # mid-turn is never retried: that would throw away the work and spend it twice.
+                    if not (exc.before_output and calls == 0 and not delivered and not tools_used):
+                        raise
+                    backup, why = self.backup_for(chosen)
+                    if backup is None:
+                        log.info("backup_not_used", extra={"turn_id": turn_id, "brain": chosen.name, "why": why})
+                        raise
+                    primary, primary_action = chosen, exc.owner_action
+                    error_text = (str(exc) or exc.__class__.__name__).rstrip(". ")[:300]
+                    failover = {"primary": primary.name, "error": error_text, "backup": backup.name,
+                                "model": backup.model, "outcome": "backup answered"}
+                    banner = f"Answered by {_short(backup)} \u2014 {_short(primary)} was down"
+                    notes.append(f"{_short(primary)} failed before starting ({error_text}); "
+                                 f"answered by backup {_short(backup)}")
+                    chosen, model = backup, backup.model
+                    if specs and not chosen.supports_tools:
+                        # The backup cannot call tools: it is offered none, and its prompt must not describe any.
+                        specs = []
+                        system = (bot_system_prompt(self.cfg["owner"]["name"], name=bot.name, role=bot.role,
+                                                    personality=bot.personality, offered_tools=[])
+                                  if narrowed else self.system)
+                        if standing_extra:
+                            system += "\n\n" + standing_extra
+                    if on_delta:
+                        real_delta, pending = on_delta, [banner + "\n\n"]
+
+                        def on_delta(piece: str, _real=real_delta, _pending=pending) -> None:  # noqa: F811
+                            if _pending:
+                                _real(_pending.pop())
+                            _real(piece)
+                    log.warning("brain_failover", extra={"session": session_id, "turn_id": turn_id, **failover})
+                    continue
                 calls += 1
                 usage = _add_usage(usage, calls, final.usage)
                 model = final.model or model
@@ -316,6 +413,9 @@ class Agent:
             reply = "(The brain gave no answer text.)"
             status = "incomplete"
         final = Completed(text=reply, usage=usage, model=model, status=status, note="; ".join(notes))
+        if failover is not None:
+            failover["model"] = final.model or failover["model"]      # the model that actually answered
+            self._audit_failover(session_id, turn_id, door_name, failover)
 
         if not private:
             self.sessions.append_turn(session, turn_id=turn_id, brain=chosen.name, user_text=text,
@@ -344,7 +444,16 @@ class Agent:
                 log.warning("after_turn_failed", extra={"bot": bot_id, "error": str(exc)[:300]})
         return TurnResult(turn_id=turn_id, brain=chosen.name, model=final.model, text=final.text,
                           status=final.status, note=final.note, counter=counter, switched_to=switched_to,
-                          tools_used=tools_used)
+                          tools_used=tools_used, failover=failover, banner=banner if failover is not None else "")
+
+    def _audit_failover(self, session_id: str, turn_id: str, door_name: str, failover: dict) -> None:
+        """One audit record per failover: primary, its failure, the backup, and how it ended."""
+        audit = getattr(self.tools, "audit", None)
+        try:
+            if audit is not None:
+                audit.write("brain_failover", session=session_id, turn_id=turn_id, door=door_name, **failover)
+        except Exception as exc:                     # the record is a duty, but a full disk never strands the owner
+            log.error("failover_audit_unavailable", extra={"turn_id": turn_id, "error": str(exc)[:300]})
 
     def status(self) -> dict:
         """Readiness of each brain, checked without spending tokens."""
