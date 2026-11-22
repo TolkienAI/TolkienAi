@@ -21,6 +21,14 @@ class SessionError(Exception):
     pass
 
 
+class SessionNotFound(SessionError):
+    """There is no such conversation (the id itself is fine)."""
+
+
+def valid_id(session_id) -> bool:
+    return isinstance(session_id, str) and bool(_ID.match(session_id))
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
@@ -101,8 +109,11 @@ class SessionStore:
             raise SessionError(f"There is no conversation {session_id!r}.")
         return data
 
-    def list(self, *, domain: str | None = "private", door: str | None = None) -> list[dict]:
-        """Every stored conversation, newest first: id, title, door, counts, a preview."""
+    def list(self, *, domain: str | None = "private", door: str | None = None,
+             include_closed: bool = True) -> list[dict]:
+        """Every stored conversation, newest first: id, title, door, counts, a preview.
+        `closed` / `closed_at` say whether it was closed (kept, but not open); `include_closed=False`
+        leaves closed ones out."""
         out = []
         if not self.dir.is_dir():
             return out
@@ -115,12 +126,15 @@ class SessionStore:
                 continue
             if (domain and data.get("domain") != domain) or (door and data.get("door") != door):
                 continue
+            if data.get("closed") and not include_closed:
+                continue
             msgs = data.get("messages") or []
             firsts = [m.get("text", "") for m in msgs if m.get("role") == "user"]
             out.append({"id": path.stem, "title": data.get("title") or "", "door": data.get("door"),
                         "domain": data.get("domain"), "created_at": data.get("created_at"),
                         "updated_at": data.get("updated_at"), "messages": len(msgs),
                         "user_turns": len(firsts), "closed": bool(data.get("closed")),
+                        "closed_at": data.get("closed_at") if data.get("closed") else None,
                         "forked_from": data.get("forked_from"),
                         "preview": " ".join((firsts[0] if firsts else "").split())[:100]})
         return sorted(out, key=lambda s: s["updated_at"] or "", reverse=True)
@@ -137,6 +151,57 @@ class SessionStore:
             data["updated_at"] = _now()
             write_json(path, data)
             return result
+
+    # -- thread lifecycle: close (kept) / reopen / delete (gone) ---------------------------------------------
+    def _missing(self, session_id: str) -> SessionNotFound:
+        return SessionNotFound(f"There is no conversation {session_id!r}.")
+
+    def close(self, session_id: str) -> bool:
+        """Take a conversation out of the open list. Its history stays in its file, flagged `closed` with
+        `closed_at`. `updated_at` is left alone (closing is not activity). True if it was open, False if it
+        was already closed (a no-op). SessionNotFound if there is none; SessionError for a bad id."""
+        path = self._path(session_id)
+        with locked(path):
+            data = read_json(path, None)
+            if data is None:
+                raise self._missing(session_id)
+            if data.get("closed"):
+                return False
+            data["closed"] = True
+            data["closed_at"] = _now()
+            write_json(path, data)
+            return True
+
+    def reopen(self, session_id: str) -> bool:
+        """Put a closed conversation back in the open list. True if it was closed, False if already open."""
+        path = self._path(session_id)
+        with locked(path):
+            data = read_json(path, None)
+            if data is None:
+                raise self._missing(session_id)
+            if not data.get("closed"):
+                return False
+            data.pop("closed", None)
+            data.pop("closed_at", None)
+            write_json(path, data)
+            return True
+
+    def delete(self, session_id: str) -> dict:
+        """Remove a conversation for good: the file and its lock file. No backup, no tombstone, no undo.
+        Returns metadata only ({domain, door, messages}) for the caller's audit record — never content."""
+        path = self._path(session_id)
+        with locked(path):
+            data = read_json(path, None)
+            if data is None:
+                raise self._missing(session_id)
+            meta = {"domain": data.get("domain"), "door": data.get("door"),
+                    "messages": len(data.get("messages") or [])}
+            path.unlink()
+            # Any stray temp file from an interrupted write would hold the history too.
+            for stray in self.dir.glob(f"{session_id}.json.*.tmp"):
+                stray.unlink(missing_ok=True)
+            path.with_name(path.name + ".lock").unlink(missing_ok=True)
+        return meta
 
     def set_title(self, session_id: str, title: str, *, door: str = "", domain: str = "private") -> str:
         clean = " ".join(str(title or "").split())[:80]
