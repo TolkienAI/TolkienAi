@@ -13,3 +13,19 @@ workspace/*
 
 # Builder staging copies (Slice B): each is its own sealed clone, never committed
 .build/
+
+# Local build/launcher debris: prompt files, slice reports, run/check scripts.
+# Keep these on your own machine; they are not part of the product.
+/PLAN.md
+/SLICE*-PROMPT.md
+/SLICE*-RESUME*.md
+/slice*-spec.md
+/run-*.sh
+/slice[Bb]-*.sh
+/watch-check.sh
+/docs/*-PROMPT*.md
+/docs/PROMPTS.md
+/docs/SLICE*-REPORT.md
+/docs/SLICE*-RESUME.md
+/docs/*-REPORT.md
+/scripts/slice*

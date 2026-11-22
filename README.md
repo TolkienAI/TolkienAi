@@ -155,8 +155,7 @@ No third-party Python packages: standard library only. See `docs/ATTRIBUTION.md`
 ## Hermes parity (merged in 0.6.0)
 
 Plugins and skills, nine features as plugins, slash commands on every door, and the settings the apps
-use. Full API: `docs/API-CONTRACT.md` sections 11–24. What landed and what is left:
-`docs/HERMES-PARITY-REPORT.md`.
+use. Full API: `docs/API-CONTRACT.md` sections 11–24.
 
     tolkienai/plugins/      the plugin registry, the skill library, and one module per plugin:
                             importers, delegation, scheduler (+ tolkienai/cron.py), artifacts, projects,

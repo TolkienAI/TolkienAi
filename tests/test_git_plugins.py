@@ -337,7 +337,7 @@ class RunTests(unittest.TestCase):
 
 
 class ReviewFixTests(unittest.TestCase):
-    """Regressions for the independent review of this feature (see docs/MERGES-REPORT.md)."""
+    """Regressions for the independent review of this feature."""
 
     def test_the_owner_sees_every_argument_and_long_ones_are_refused(self):
         rig = git_rig()

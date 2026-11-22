@@ -1,4 +1,4 @@
-"""Crew slice — the backend acceptance tests from slice-crew-spec.md, as one narrated run.
+"""Crew slice — the backend acceptance tests, as one narrated run.
 
     create a bot via CLI · assign it a task · the bot completes it and the chief
     reports the result · a task needing approval surfaces in the queue and ✅/❌

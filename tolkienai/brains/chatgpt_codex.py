@@ -1,6 +1,6 @@
 """ChatGPT brain — the owner's existing subscription, through the official Codex CLI.
 
-Route chosen for Slice 0 (see docs/SLICE0-REPORT.md): TolkienAI runs OpenAI's
+Route chosen: TolkienAI runs OpenAI's
 own Codex CLI (Apache-2.0) as a subprocess. The CLI does the "Sign in with
 ChatGPT" login itself, in its own folder (~/.tolkienai/codex-home), and
 refreshes its own tokens. TolkienAI never sees, stores, copies or rotates an
@@ -97,7 +97,7 @@ class ChatGPTCodexBrain(Brain):
     def status(self) -> BrainStatus:
         if not self.binary():
             return BrainStatus("unavailable", "The official Codex CLI is not installed.",
-                               f"Install @openai/codex into {paths.codex_tools_dir()} (see docs/SLICE0-REPORT.md).")
+                               f"Install @openai/codex into {paths.codex_tools_dir()} (see docs/BETA.md).")
         ok, line = self.login_state()
         if ok:
             return BrainStatus("ready", f"{line}; model {self.model}")
