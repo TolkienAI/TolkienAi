@@ -762,7 +762,7 @@ class AgentToolLoopTests(unittest.TestCase):
         self.assertEqual(tool_msg.role, "tool")
         self.assertEqual(tool_msg.tool_results[0].content["text"], "hi from the jail")
         self.assertEqual(tool_msg.tool_results[1].status, "refused")
-        self.assertEqual(len(brain.seen[0]["tools"]), 5)
+        self.assertEqual(len(brain.seen[0]["tools"]), 6)
         self.assertIn("leash", brain.seen[0]["system"])
         self.assertIn("unclear", brain.seen[0]["system"])
         self.assertIn("outside your job", brain.seen[0]["system"])
@@ -883,7 +883,7 @@ class GeminiToolCallingTests(unittest.TestCase):
         first, second = _FakeGeminiTools.requests
         declared = first["tools"][0]["functionDeclarations"]
         self.assertEqual([d["name"] for d in declared],
-                         ["list_files", "read_file", "write_file", "run_command", "web_fetch"])
+                         ["list_files", "read_file", "write_file", "run_command", "web_fetch", "web_search"])
         self.assertEqual(declared[3]["parameters"]["type"], "OBJECT")
         self.assertEqual(set(declared[4]["parameters"]["properties"]), {"url"})   # no method, no body: GET only
         model_turn, tool_turn = second["contents"][-2], second["contents"][-1]

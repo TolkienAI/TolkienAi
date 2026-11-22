@@ -160,8 +160,8 @@ class BotStoreTests(unittest.TestCase):
         self.assertEqual(parse_tools("none"), [])
         self.assertEqual(parse_tools("chat-only"), [])
         self.assertEqual(parse_tools("files"), ["list_files", "read_file", "write_file"])
-        self.assertEqual(parse_tools("web, commands"), ["run_command", "web_fetch"])
-        self.assertEqual(parse_tools(["read_file", "web"]), ["read_file", "web_fetch"])
+        self.assertEqual(parse_tools("web, commands"), ["run_command", "web_fetch", "web_search"])
+        self.assertEqual(parse_tools(["read_file", "web"]), ["read_file", "web_fetch", "web_search"])
         self.assertEqual(parse_tools("all"), list(TOOL_NAMES))
         with self.assertRaises(BotError):
             parse_tools(["read_file", 7])
@@ -454,7 +454,7 @@ class BotAtWorkTests(unittest.TestCase):
         for name in ("chat", "filer", "runner", "chief"):
             rig.do("do it", bot=name)
         offered = [sorted(seen["tools"]) for seen in rig.brain.seen]
-        self.assertEqual(offered, [[], ["list_files", "read_file", "write_file"], ["run_command", "web_fetch"],
+        self.assertEqual(offered, [[], ["list_files", "read_file", "write_file"], ["run_command", "web_fetch", "web_search"],
                                    sorted(TOOL_NAMES)])
         self.assertIn("You were NOT given: running commands, reading web pages", rig.brain.seen[1]["system"])
         self.assertIn("You were NOT given: files in the workspace folder", rig.brain.seen[2]["system"])
@@ -1067,7 +1067,7 @@ class CrewCliTests(unittest.TestCase):
         code, out = rig.cli("bot", "edit", "wren", "--name", "Wrenna", "--tools", "web", "--brain", "default")
         self.assertEqual(code, 0)
         self.assertIn("Changed Wrenna: name, tools.", out)
-        self.assertEqual(rig.crew.bots.get("wren")["tools"], ["web_fetch"])
+        self.assertEqual(rig.crew.bots.get("wren")["tools"], ["web_fetch", "web_search"])
         code, out = rig.cli("bot", "list")
         self.assertLess(out.index("TolkienAI"), out.index("Wrenna"))
         self.assertLess(out.index("Wrenna"), out.index("Ada"))

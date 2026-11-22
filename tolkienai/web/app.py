@@ -793,7 +793,8 @@ class WebApp:
                                 "asks you first" if policy.get("command_execution_enabled")
                                 else "switched off in the settings: no command runs"),
                 "web_fetch": ("pages you linked in the conversation are read without asking; any other address "
-                              "asks you first" if linked_only else "reads any page without asking")}
+                              "asks you first" if linked_only else "reads any page without asking"),
+                "web_search": "runs without asking — read-only; sends only your query to a search engine, opens no page"}
         return [{"name": spec.name, "family": TOOL_FAMILIES.get(spec.name, ""),
                  "description": spec.description.split(". ")[0].rstrip(".") + ".", "policy": asks.get(spec.name, "")}
                 for spec in SPECS]
