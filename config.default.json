@@ -2,7 +2,8 @@
   "owner": {"name": "Errin Tolkien"},
   "agent": {
     "default_brain": "gemini",
-    "max_history_messages": 40
+    "max_history_messages": 40,
+    "backup": {"enabled": true, "provider": "", "model": ""}
   },
   "brains": {
     "gemini": {

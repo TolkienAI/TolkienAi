@@ -57,6 +57,38 @@ def _snowflake(value: object) -> bool:
     return isinstance(value, str) and value.isdigit() and 0 < len(value) <= 20
 
 
+def validate_backup(cfg: dict) -> None:
+    """agent.backup = {enabled, provider, model}: the one brain tried, once, when the chosen brain fails
+    before it starts. The provider must be a configured brain or a catalog entry; the model one that
+    provider is known to offer. Empty provider = the Gemini free-tier default."""
+    from .brains.providers import backup_models, backup_provider_ids
+    backup = (cfg.get("agent") or {}).get("backup")
+    if backup is None:
+        return
+    if not isinstance(backup, dict):
+        raise ConfigError("agent.backup must be an object: {enabled, provider, model}")
+    unknown = set(backup) - {"enabled", "provider", "model"}
+    if unknown:
+        raise ConfigError(f"agent.backup has no setting {', '.join(sorted(unknown))} (use enabled, provider, model)")
+    if "enabled" in backup and not isinstance(backup["enabled"], bool):
+        raise ConfigError("agent.backup.enabled must be true or false")
+    provider, model = backup.get("provider") or "", backup.get("model") or ""
+    if not isinstance(provider, str) or not isinstance(model, str):
+        raise ConfigError("agent.backup.provider and agent.backup.model must be text")
+    if not provider:
+        if model:
+            raise ConfigError("agent.backup.model needs agent.backup.provider (a model belongs to a provider)")
+        return
+    if provider not in backup_provider_ids(cfg):
+        raise ConfigError(f"agent.backup.provider {provider!r} is not a configured brain or a known provider "
+                          f"({', '.join(backup_provider_ids(cfg))})")
+    if ((cfg.get("brains") or {}).get(provider) or {}).get("kind") == "abliterated":
+        raise ConfigError("an abliterated brain can never be the backup brain")
+    if model and model not in backup_models(cfg, provider):
+        offered = ", ".join(backup_models(cfg, provider)) or "none — it uses its own default model"
+        raise ConfigError(f"agent.backup.model {model!r} is not a model {provider} offers (offered: {offered})")
+
+
 def validate(cfg: dict) -> None:
     """Fail closed: a config that loosens a safety rail does not load."""
     policy = cfg.get("policy") or {}
@@ -144,6 +176,8 @@ def validate(cfg: dict) -> None:
         raise ConfigError("agent.default_brain must name a configured brain")
     if brains[default_brain].get("kind") == "abliterated":
         raise ConfigError("an abliterated brain can never be the default brain")
+
+    validate_backup(cfg)
 
     warn = cfg.get("abliterated_warning") or {}
     if not warn.get("full_text") or not warn.get("short_text"):

@@ -89,8 +89,8 @@ class GeminiBrain(Brain):
                     raise
         if response is None:
             raise BrainError("Gemini free tier is busy on every configured model: " + "; ".join(skipped),
-                             "Wait a minute and retry, or switch brain. Nothing paid is used as a fallback."
-                             ) from last_error
+                             "Wait a minute and retry, or switch brain. Nothing paid is used as a fallback.",
+                             before_output=True) from last_error
         requested = model
 
         parts: list[str] = []
@@ -155,7 +155,7 @@ class GeminiBrain(Brain):
         except urllib.error.HTTPError as exc:
             raise self._http_error(exc) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            error = BrainError(f"Gemini did not answer: {getattr(exc, 'reason', exc)}")
+            error = BrainError(f"Gemini did not answer: {getattr(exc, 'reason', exc)}", before_output=True)
             error.retry_other_model = True
             raise error from None
 
@@ -189,10 +189,11 @@ class GeminiBrain(Brain):
         if exc.code in (429, 500, 503):
             what = "free-tier limit reached" if exc.code == 429 else "busy"
             error = BrainError(f"Gemini {what} (HTTP {exc.code}): {message}",
-                               "Wait and retry, or switch brain. Nothing paid is used as a fallback.")
+                               "Wait and retry, or switch brain. Nothing paid is used as a fallback.",
+                               before_output=True)
             error.retry_other_model = True
             return error
         if exc.code in (401, 403) or "API key" in message:
             return BrainNotReady(f"Gemini rejected the key (HTTP {exc.code}): {message}",
                                  f"Check {KEY_NAME} in {self._secrets.path}.")
-        return BrainError(f"Gemini error (HTTP {exc.code}): {message}")
+        return BrainError(f"Gemini error (HTTP {exc.code}): {message}", before_output=True)

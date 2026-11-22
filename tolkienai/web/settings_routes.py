@@ -144,7 +144,8 @@ def _save(app, req, node, section: str) -> dict:
 
 def _settings_all(app, req, node, match):
     return {"settings": _owner(app).all(),
-            "sections": ["notifications", "safety", "workspace", "web", "sessions", "gateway", "backup"],
+            "sections": ["notifications", "safety", "workspace", "web", "sessions", "gateway", "backup",
+                         "backup_model"],
             "client_half": CLIENT_HALF}
 
 
@@ -215,6 +216,38 @@ def _web(app, req, node, match):
                     "covers": "switching web access off switches the browser tool off too"}}
 
 
+def _backup_model_view(app) -> dict:
+    """The backup brain: what is chosen, what is in force, and what can be picked (never a made-up list)."""
+    from ..brains.providers import BACKUP_DEFAULT, backup_models, backup_provider_ids, resolve_backup
+    agent = app.agent
+    in_force = resolve_backup(agent.cfg)
+    states = {e["id"]: e for e in _providers(app)}
+    options = []
+    for pid in backup_provider_ids(agent.cfg):
+        if ((agent.cfg.get("brains") or {}).get(pid) or {}).get("kind") == "abliterated":
+            continue
+        entry = states.get(pid) or {}
+        options.append({"id": pid, "label": entry.get("label", pid), "status": entry.get("status", "Not set up"),
+                        "detail": entry.get("detail", ""), "models": backup_models(agent.cfg, pid)})
+    return {"enabled": in_force["enabled"], "provider": in_force["provider"], "model": in_force["model"],
+            "picked": in_force["picked"], "default": BACKUP_DEFAULT,
+            "rule": "If the brain you chose fails before it starts (not signed in, no key or credits, cannot "
+                    "connect, times out with nothing said), the backup is tried once. A failure partway "
+                    "through an answer is never retried. If the backup fails too, you are told both.",
+            "saved": _owner(app).all()["backup_model"], "providers": options}
+
+
+def _providers(app) -> list[dict]:
+    from ..brains.providers import ProviderRegistry
+    return ProviderRegistry(app.agent.cfg, lambda: type(app.agent.secrets)(app.agent.secrets.path)).list()
+
+
+def _backup_model(app, req, node, match):
+    if req.method.upper() == "PUT":
+        _save(app, req, node, "backup_model")
+    return {"backup_model": _backup_model_view(app)}
+
+
 def _sessions_list(app, req, node, match):
     items = app.agent.sessions.list(domain="private")
     if req.query.get("include_closed") not in ("1", "true"):
@@ -257,6 +290,8 @@ SETTINGS_ROUTES += [
     route("GET", r"/api/v1/settings/workspace", "status", _workspace, "the file jail (read-only)"),
     route("GET", r"/api/v1/settings/web", "status", _web, "web access policy"),
     route("PUT", r"/api/v1/settings/web", "approvals", _web, "switch web fetch off or on"),
+    route("GET", r"/api/v1/settings/backup-model", "status", _backup_model, "the backup brain (failover once)"),
+    route("PUT", r"/api/v1/settings/backup-model", "approvals", _backup_model, "turn the backup on/off, pick its provider and model"),
     route("GET", r"/api/v1/sessions", "chat", _sessions_list, "your conversations"),
     route("POST", r"/api/v1/sessions/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})/close", "approvals", _session_close,
           "close a conversation"),

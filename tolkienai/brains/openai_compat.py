@@ -118,7 +118,8 @@ class OpenAICompatBrain(Brain):
         except urllib.error.HTTPError as exc:
             raise self._http_error(exc) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise BrainError(f"{self.provider_name} did not answer: {getattr(exc, 'reason', exc)}") from None
+            raise BrainError(f"{self.provider_name} did not answer: {getattr(exc, 'reason', exc)}",
+                             before_output=True) from None
 
         parts: list[str] = []
         pending: dict[int, dict] = {}
@@ -200,7 +201,7 @@ class OpenAICompatBrain(Brain):
         if needs_owner:
             return BrainNotReady(f"{words} (HTTP {exc.code}): {message}",
                                  f"Check {self.key_name} in {self._secrets.path}.")
-        return BrainError(f"{words}: {message}")
+        return BrainError(f"{words}: {message}", before_output=True)
 
     def ping(self, opener=urllib.request.urlopen) -> BrainStatus:
         """A free reachability + key check: GET <base>/models. Spends no tokens."""

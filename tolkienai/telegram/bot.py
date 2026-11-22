@@ -402,7 +402,7 @@ class TelegramBot:
             log.error("telegram_turn_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
             reply.finish("Something went wrong inside the service; the details are in its log on the server.")
         else:
-            final = result.text
+            final = result.display_text
             if result.switched_to:
                 self._save_state(brain=result.switched_to)
                 final = f"[switched to {result.switched_to}]\n{final}"

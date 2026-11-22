@@ -585,10 +585,12 @@ class WebApp:
             with self._turns:
                 self._in_flight.discard(session_id)
         payload = {"ok": True, "turn_id": result.turn_id, "session_id": session_id, "brain": result.brain,
-                   "model": result.model, "text": result.text, "status": result.status, "note": result.note,
+                   "model": result.model, "text": result.display_text, "status": result.status, "note": result.note,
                    "tools_used": result.tools_used, "counter": result.counter}
         if result.switched_to:
             payload["switched_to"] = result.switched_to
+        if result.failover:
+            payload["failover"] = result.failover
         if private:
             payload["private"] = True
         if door.reminder:
