@@ -9,7 +9,16 @@ from .claude_agent import ClaudeAgentBrain
 from .claude_cli import ClaudeCLIBrain
 from .codex_direct import CodexDirectBrain
 from .gemini import GeminiBrain
-from .openai_compat import GrokBrain, KimiBrain
+from .openai_compat import GrokBrain, KimiBrain, OpenAICompatBrain
+
+def _openai_compat(name: str, bcfg: dict, secrets) -> Brain:
+    """Generic OpenAI-compatible brain: base_url / key_name / model come from the config entry, falling back
+    to the provider's CATALOG entry, so a catalog provider needs no adapter code and no duplicated config."""
+    from .providers import CATALOG
+    merged = {k: v for k, v in CATALOG.get(name, {}).items() if k in ("base_url", "key_name", "model")}
+    merged.update({k: v for k, v in bcfg.items() if v not in (None, "")})
+    return OpenAICompatBrain(name, merged, secrets)
+
 
 _FACTORIES = {
     "gemini": GeminiBrain,
@@ -19,7 +28,11 @@ _FACTORIES = {
     "codex_direct": CodexDirectBrain,
     "claude": ClaudeCLIBrain,
     "claude_agent": ClaudeAgentBrain,
+    "openai_compat": _openai_compat,
 }
+# Every catalogued provider with no adapter of its own is the generic OpenAI-compatible brain.
+for _pid in ("openai", "openrouter", "deepseek", "groq", "cerebras", "muse", "ollama"):
+    _FACTORIES[_pid] = _openai_compat
 
 
 def build_brains(cfg: dict, secrets) -> dict[str, Brain]:

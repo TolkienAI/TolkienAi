@@ -698,6 +698,102 @@ SHIPPED = ["openai_compat.py", "codex_direct.py", "claude_cli.py", "claude_agent
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# ---------------------------------------------------------------- catalog: OpenAI-compatible providers
+NEW_PROVIDERS = {          # id: (key_name, base_url, model)
+    "openai": ("OPENAI_API_KEY", "https://api.openai.com/v1", "gpt-5.5"),
+    "openrouter": ("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", "~openai/gpt-sol-latest"),
+    "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com", "deepseek-flash"),
+    "groq": ("GROQ_API_KEY", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+    "cerebras": ("CEREBRAS_API_KEY", "https://api.cerebras.ai/v1", "qwen-3.8-27b"),
+    "muse": ("MODEL_API_KEY", "https://api.meta.ai/v1", "muse-spark-1.3"),
+    "ollama": ("OLLAMA_API_KEY", "http://localhost:11434/v1", "gpt-oss:20b"),
+}
+
+
+class CatalogProvidersTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.secrets_path = self.dir / "secrets.env"
+        self.cfg = json.loads((ROOT / "config.default.json").read_text())
+        patcher = mock.patch.dict(os.environ, {"PATH": "/nonexistent", "HOME": str(self.dir)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def registry(self):
+        return ProviderRegistry(self.cfg, lambda: Secrets(self.secrets_path), state_file=self.dir / "providers.json")
+
+    def write_secrets(self, **values):
+        self.secrets_path.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+        self.secrets_path.chmod(0o600)
+
+    def test_generic_factory_builds_from_config_and_config_wins_over_the_catalog(self):
+        brain = _FACTORIES["openai_compat"]("anything", {"base_url": "https://example.test/v1/", "key_name": "X_KEY",
+                                                         "model": "m-1"}, secrets_with(X_KEY=PLACEHOLDER))
+        self.assertEqual((brain.base_url, brain.key_name, brain.model), ("https://example.test/v1", "X_KEY", "m-1"))
+        self.assertEqual(brain.status().state, "ready")
+        over = _FACTORIES["groq"]("groq", {"model": "other-model", "base_url": "https://example.test/v1"}, secrets_with())
+        self.assertEqual((over.model, over.base_url, over.key_name),
+                         ("other-model", "https://example.test/v1", "GROQ_API_KEY"))
+
+    def test_each_new_provider_resolves_with_its_catalog_values_and_a_setup_hint(self):
+        for pid, (key, base, model) in NEW_PROVIDERS.items():
+            c = CATALOG[pid]
+            self.assertEqual((c["kind"], c["key_name"], c["base_url"], c["model"]), ("openai-compatible", key, base, model))
+            self.assertIn(key, c["setup"])
+            entry = self.registry().get(pid)
+            self.assertEqual((entry["base_url"], entry["key_name"], entry["model"], entry["setup"]),
+                             (base, key, model, c["setup"]))
+
+    def test_config_entries_are_standard_enabled_unpriced_and_validate(self):
+        from tolkienai.config import validate
+        for pid in NEW_PROVIDERS:
+            b = self.cfg["brains"][pid]
+            self.assertEqual((b["enabled"], b["kind"], b["timeout_s"], b["label"], b["model"]),
+                             (True, "standard", 30, CATALOG[pid]["label"], CATALOG[pid]["model"]))
+            self.assertNotIn("pricing", b)
+            self.assertNotIn("base_url", b)
+            self.assertNotIn("key_name", b)
+        validate(self.cfg)
+
+    def test_build_brains_makes_every_enabled_new_provider_from_the_catalog(self):
+        built = build_brains(self.cfg, secrets_with())
+        for pid, (key, base, model) in NEW_PROVIDERS.items():
+            self.assertEqual((built[pid].base_url, built[pid].key_name, built[pid].model), (base, key, model))
+            self.assertEqual(built[pid].pricing, {})
+
+    def test_without_a_key_every_new_provider_is_not_set_up_and_never_ready(self):
+        reg = self.registry()
+        for pid, (key, _, _) in NEW_PROVIDERS.items():
+            e = reg.get(pid)
+            self.assertEqual((e["state"], e["status"]), ("not_set_up", "Not set up"), pid)
+            self.assertIn(key, e["owner_action"])
+            self.assertNotIn(pid, reg.pickable())
+
+    def test_with_a_fake_key_it_is_ready_and_a_ping_spends_nothing(self):
+        self.write_secrets(**{key: PLACEHOLDER for key, _, _ in NEW_PROVIDERS.values()})
+        reg = self.registry()
+        for pid in NEW_PROVIDERS:
+            self.assertEqual(reg.get(pid)["state"], "ready", pid)
+        seen = []
+
+        def opener(request, timeout=0):
+            seen.append((request.get_method(), request.full_url))
+            return mock.MagicMock()
+        reg.opener = opener
+        reg.check("deepseek")
+        self.assertEqual(seen, [("GET", "https://api.deepseek.com/models")])      # a free model-list call only
+
+    def test_loopback_http_is_accepted_and_other_http_is_refused(self):
+        for ok in ("http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://[::1]:11434/v1"):
+            self.assertEqual(base_url_problem(ok), "", ok)
+        for bad in ("http://example.com/v1", "http://192.168.1.5:11434/v1", "http://localhost.evil.test/v1"):
+            self.assertNotEqual(base_url_problem(bad), "", bad)
+        brain = _FACTORIES["ollama"]("ollama", {"base_url": "http://example.com/v1"}, secrets_with(OLLAMA_API_KEY="ollama"))
+        self.assertEqual(brain.status().state, "unavailable")
+        local = _FACTORIES["ollama"]("ollama", {}, secrets_with(OLLAMA_API_KEY="ollama"))
+        self.assertEqual(local.status().state, "ready")
+
+
 class GuardrailTests(unittest.TestCase):
     def sources(self):
         return {name: (ROOT / "tolkienai" / "brains" / name).read_text() for name in SHIPPED} | {
