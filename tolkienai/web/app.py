@@ -589,6 +589,8 @@ class WebApp:
                    "tools_used": result.tools_used, "counter": result.counter}
         if result.switched_to:
             payload["switched_to"] = result.switched_to
+        if result.route_note:
+            payload["route"] = result.route_note          # "Picked Grok - ..." (the router chose this brain)
         if result.failover:
             payload["failover"] = result.failover
         if private:

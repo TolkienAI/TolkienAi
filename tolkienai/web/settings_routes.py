@@ -145,7 +145,7 @@ def _save(app, req, node, section: str) -> dict:
 def _settings_all(app, req, node, match):
     return {"settings": _owner(app).all(),
             "sections": ["notifications", "safety", "workspace", "web", "sessions", "gateway", "backup",
-                         "backup_model"],
+                         "backup_model", "decision"],
             "client_half": CLIENT_HALF}
 
 

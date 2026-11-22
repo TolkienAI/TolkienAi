@@ -387,7 +387,8 @@ class TelegramBot:
             pass
         reply = StreamingReply(self.api, owner, interval_s=self.edit_interval_s, clock=self._clock,
                                sleep=self._sleep, clean=self._redact)
-        brain = self.brain
+        chosen = self._state.get("brain")       # a brain the owner picked with /brain is a pin; none picked = the router may choose
+        brain = chosen if chosen in self.agent.brains else None
         try:
             result = self.agent.turn(session_id=self.session_id(owner), text=text, brain=brain,
                                      door=ChatDoor(self, owner), door_name=DOOR, on_delta=reply.feed)
@@ -395,7 +396,7 @@ class TelegramBot:
             reply.finish(f"Not sent: {exc}")
         except BrainError as exc:
             action = f"\nWhat to do: {exc.owner_action}" if getattr(exc, "owner_action", "") else ""
-            reply.finish(f"The {brain} brain failed: {_short(exc, 600) or 'no detail'}{action}")
+            reply.finish(f"The {brain or self.agent.default_brain} brain failed: {_short(exc, 600) or 'no detail'}{action}")
         except (SessionError, StorageError) as exc:
             reply.finish(f"Not sent: {_short(exc, 300)}")
         except Exception as exc:                     # say so, keep the door open, never leak a traceback
