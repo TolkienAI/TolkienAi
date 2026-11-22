@@ -1,6 +1,6 @@
 # TolkienAI
 
-A lean personal agent. Dreamed by Tolkien · Coded by Muse. The plan is `SPEC.md`.
+A lean personal agent. Dreamed by Tolkien · Coded by Muse & Claude. The plan is `SPEC.md`.
 
 **Slice 0:** the service runs, two brains sit behind one interface, and the token counter is on.
 **Slice 1:** the Telegram door — message it from your phone, `/brain`, `/usage`, and ✅/❌ approval buttons.

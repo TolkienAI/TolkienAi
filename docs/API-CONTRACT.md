@@ -1,6 +1,6 @@
 # TolkienAI HTTP API (v1) — as served
 
-*Dreamed by Tolkien · Coded by Muse.*
+*Dreamed by Tolkien · Coded by Muse & Claude.*
 
 This is the server's side of the contract the two clients (Android, Windows) were written against
 (`tolkienai-clients/docs/API-CONTRACT.md`, Nov 11 2026). Everything that document marked PROPOSED is

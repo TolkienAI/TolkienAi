@@ -1,4 +1,4 @@
-You are building TolkienAI, a personal AI agent owned by Errin Tolkien ("Dreamed by Tolkien · Coded by Muse"). Before writing anything, read SPEC.md in this repo (/home/errin/tolkienai/SPEC.md) — it is the spec (the PLAN) and it outranks this prompt. Also read docs/PROTOCOL.md and docs/BEST-OF-HERMES-OPENCLAW.md in this repo before designing the skeleton.
+You are building TolkienAI, a personal AI agent owned by Errin Tolkien ("Dreamed by Tolkien · Coded by Muse & Claude"). Before writing anything, read SPEC.md in this repo (/home/errin/tolkienai/SPEC.md) — it is the spec (the PLAN) and it outranks this prompt. Also read docs/PROTOCOL.md and docs/BEST-OF-HERMES-OPENCLAW.md in this repo before designing the skeleton.
 
 You are running ON the server itself (Debian 13, user errin). The repo /home/errin/tolkienai is local and is the source of truth. Ignore any older instruction about working via SSH from a Dell.
 

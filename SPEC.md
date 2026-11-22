@@ -157,4 +157,4 @@ WhatsApp door · checking your email/calendar and briefing you · watching thing
 - Build it only after the Telegram + web doors work — it's a door, not a brain, so it plugs into the same agent with no rebuild.
 
 ---
-*Drafted Nov 8, 2026. Dreamed by Tolkien · Coded by Muse — this one more literally than most.*
+*Drafted Nov 8, 2026. Dreamed by Tolkien · Coded by Muse & Claude — this one more literally than most.*

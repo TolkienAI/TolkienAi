@@ -1,4 +1,4 @@
-"""Every HTTP route of the service. Dreamed by Tolkien · Coded by Muse.
+"""Every HTTP route of the service. Dreamed by Tolkien · Coded by Muse & Claude.
 
 `WebApp.handle(request)` is a plain function of a request: no sockets, so the
 tests drive it directly. service.py owns the socket.

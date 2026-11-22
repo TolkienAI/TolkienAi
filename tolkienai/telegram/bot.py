@@ -1,4 +1,4 @@
-"""The Telegram door. Dreamed by Tolkien · Coded by Muse.
+"""The Telegram door. Dreamed by Tolkien · Coded by Muse & Claude.
 
 Long-polling only: this service asks Telegram for new messages; Telegram never
 calls in, no webhook is registered and no port is opened for it.

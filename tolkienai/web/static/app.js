@@ -1,4 +1,4 @@
-// TolkienAI web face (Slice 3). Dreamed by Tolkien · Coded by Muse.
+// TolkienAI web face (Slice 3). Dreamed by Tolkien · Coded by Muse & Claude.
 //
 // One page, no build step, no libraries. Everything the service sends is put
 // on the page as TEXT (textContent) — never as HTML — so nothing a brain, a

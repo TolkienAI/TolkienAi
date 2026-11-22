@@ -748,7 +748,7 @@ def short_help(sub) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse",
+    parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse & Claude",
                                      add_help=False)
     parser.add_argument("-h", "--help", action=_PagedHelp, help="show this help message and exit")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")

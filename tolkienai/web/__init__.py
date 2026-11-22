@@ -1,4 +1,4 @@
-"""The web face (Slice 3) and the client API. Dreamed by Tolkien · Coded by Muse.
+"""The web face (Slice 3) and the client API. Dreamed by Tolkien · Coded by Muse & Claude.
 
   app.py     every HTTP route, as plain functions of a request — no sockets
   net.py     who may connect at all: this machine and the tailnet, nobody else

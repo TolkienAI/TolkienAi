@@ -8,7 +8,7 @@
 ## MASTER PREAMBLE (paste first, every session)
 
 ```
-You are building TolkienAI, a personal AI agent owned by Errin Tolkien ("Dreamed by Tolkien · Coded by Muse"). Before writing anything, read ~/workspace/errand-god/PLAN.md (also copied into the repo as SPEC.md) — it is the spec and it outranks this prompt.
+You are building TolkienAI, a personal AI agent owned by Errin Tolkien ("Dreamed by Tolkien · Coded by Muse & Claude"). Before writing anything, read ~/workspace/errand-god/PLAN.md (also copied into the repo as SPEC.md) — it is the spec and it outranks this prompt.
 
 Standing rules, no exceptions:
 - The code lives on Errin's server ("hermes", Debian 13, user errin, Tailscale 203.0.113.10) in /home/errin/tolkienai, a git repo. The service runs there. Work via SSH from this Dell; the server copy is the source of truth.

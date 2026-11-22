@@ -1,7 +1,7 @@
 # Slice B — Builder-Driver: TolkienAI commissions Claude Code to build itself
 ### Spec for the Fable build session — staged, NOT launched
 Composed Nov 11, 2026 at Errin's order ("Spec the builder-driver slice").
-Owner: Errin Tolkien ("Dreamed by Tolkien · Coded by Muse").
+Owner: Errin Tolkien ("Dreamed by Tolkien · Coded by Muse & Claude").
 Spec: PLAN.md in ~/workspace/errand-god/ (copied into the repo as SPEC.md) — the plan outranks this prompt. Also read docs/SLICE0-REPORT.md and docs/SLICE2-REPORT.md in /home/errin/tolkienai before designing anything.
 
 ## The idea, in one paragraph
