@@ -484,7 +484,7 @@ def cmd_pair(args) -> int:
     from . import qr as qrmod
     caps = [c.strip() for c in str(args.capabilities).split(",") if c.strip()]
     try:
-        base_override = qrmod.check_address(args.address) if args.address else None
+        base_override = qrmod.check_address(args.address) if getattr(args, "address", "") else None
         made = _nodes().new_code(args.name, caps)
     except (NodeError, qrmod.QrError) as exc:
         print(f"Not done: {exc}")
@@ -497,7 +497,7 @@ def cmd_pair(args) -> int:
     else:
         base, note = qrmod.default_base(local)
     url = qrmod.pairing_url(base, made["code"], args.name)
-    show_qr = sys.stdout.isatty() and not args.no_qr
+    show_qr = sys.stdout.isatty() and not getattr(args, "no_qr", False)
     if show_qr:
         try:
             code_art = qrmod.make_qr(url)
@@ -515,7 +515,7 @@ def cmd_pair(args) -> int:
           f"  pairing URL (what the QR code holds):  {url}")
     if note:
         print(f"  note: {note}")
-    if args.open:
+    if getattr(args, "open", False):
         try:
             print("  " + qrmod.open_png(qrmod.make_qr(url)))
         except (OSError, ValueError) as exc:
