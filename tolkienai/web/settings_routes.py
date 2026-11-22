@@ -120,7 +120,7 @@ SETTINGS_ROUTES = [
 #   status     GET  /api/v1/settings/safety           · approvals  PUT  (only ever tighter)
 #   status     GET  /api/v1/settings/workspace        (read-only: fixed in code)
 #   status     GET  /api/v1/settings/web              · approvals  PUT
-#   chat       GET  /api/v1/sessions                  · approvals  POST /api/v1/sessions/{id}/close
+#   chat       GET  /api/v1/sessions                  · approvals  POST …/{id}/close · POST …/{id}/reopen · DELETE …/{id}
 
 CLIENT_HALF = ["appearance (theme, accent colour)", "keyboard shortcuts", "voice (wake word, speaking voice)",
                "desktop alerts (how they look)", "playing the completion sound"]
@@ -248,26 +248,42 @@ def _backup_model(app, req, node, match):
     return {"backup_model": _backup_model_view(app)}
 
 
+_SESSION_ID = r"([^/]{1,200})"
+
+
 def _sessions_list(app, req, node, match):
-    items = app.agent.sessions.list(domain="private")
-    if req.query.get("include_closed") not in ("1", "true"):
-        items = [s for s in items if not s["closed"]]
+    """One list for the apps: open conversations by default, `?include_closed=1` adds closed ones.
+    `?domain=` private (default) | public | all; `?door=` narrows to one door."""
+    domain = req.query.get("domain") or "private"
+    if domain not in ("private", "public", "all"):
+        raise PluginError("`domain` is private, public or all.")
+    items = app.agent.sessions.list(domain=None if domain == "all" else domain,
+                                    include_closed=req.query.get("include_closed") in ("1", "true"))
     if req.query.get("door"):
         items = [s for s in items if s["door"] == req.query["door"]]
     return {"sessions": [s for s in items if not s["id"].startswith("crew-")][:500]}
 
 
-def _session_close(app, req, node, match):
-    """End a conversation: closed (kept, never deleted), its waiting approvals abandoned, its queues emptied."""
-    from ..sessions import SessionError
+def _session_target(app, session_id: str) -> str:
+    from ..sessions import valid_id
+    if not valid_id(session_id):
+        raise PluginError("Conversation names use letters, digits, dot, dash and underscore only.")
+    if session_id.startswith("crew-"):
+        raise PluginError("That is a crew bot's thread; it belongs to the bot, not to the conversation list.")
+    return session_id
+
+
+def _refuse_if_running(app, session_id: str) -> None:
+    # Called with app._turns held: a chat that starts after this point waits for us to finish.
+    if session_id in app._in_flight:
+        raise PluginError("A turn is running in this conversation. Wait for its answer, then try again.",
+                          "conflict")
+
+
+def _clear_session_state(app, session_id: str) -> int:
+    """What waits on a conversation that is ending: approvals, a steer, queued prompts."""
     from ..slash import SlashContext
     from ..slash.prompt import PromptQueue
-    session_id = match.group(1)
-    try:
-        app.agent.sessions.get(session_id)
-    except SessionError as exc:
-        raise PluginError(str(exc), "not_found") from None
-    app.agent.sessions.set_flag(session_id, "closed", True)
     queue = app.agent.tools.approvals
     abandoned = 0
     for pending in queue.list():
@@ -276,9 +292,56 @@ def _session_close(app, req, node, match):
             abandoned += 1
     app.agent.take_steer(session_id)
     PromptQueue(SlashContext(agent=app.agent, session_id=session_id)).change(lambda items: items.clear())
+    return abandoned
+
+
+def _session_op(app, session_id: str, op):
+    from ..sessions import SessionError, SessionNotFound
+    try:
+        return op()
+    except SessionNotFound as exc:
+        raise PluginError(str(exc), "not_found") from None
+    except SessionError as exc:
+        raise PluginError(str(exc)) from None
+
+
+def _session_close(app, req, node, match):
+    """Close: out of the open list, history KEPT (flagged `closed_at`), waiting approvals abandoned,
+    queues emptied. Closing a closed conversation is a no-op success."""
+    session_id = _session_target(app, match.group(1))
+    with app._turns:
+        _refuse_if_running(app, session_id)
+        changed = _session_op(app, session_id, lambda: app.agent.sessions.close(session_id))
+        if not changed:
+            return {"closed": session_id, "already_closed": True, "approvals_abandoned": 0,
+                    "note": "Already closed; nothing changed."}
+        abandoned = _clear_session_state(app, session_id)
     app._record("session_closed", node, session=session_id, approvals_abandoned=abandoned)
-    return {"closed": session_id, "approvals_abandoned": abandoned,
-            "note": "Closed and kept: its history stays readable; it is no longer listed."}
+    return {"closed": session_id, "already_closed": False, "approvals_abandoned": abandoned,
+            "note": "Closed and kept: its history stays readable; it is no longer listed. "
+                    f"POST /api/v1/sessions/{session_id}/reopen puts it back."}
+
+
+def _session_reopen(app, req, node, match):
+    session_id = _session_target(app, match.group(1))
+    changed = _session_op(app, session_id, lambda: app.agent.sessions.reopen(session_id))
+    if changed:
+        app._record("session_reopened", node, session=session_id)
+    return {"reopened": session_id, "already_open": not changed,
+            "note": "Back in the open list." if changed else "It was not closed; nothing changed."}
+
+
+def _session_delete(app, req, node, match):
+    """Delete: the history is GONE (file + lock file removed). No undo. The audit log keeps the id, the
+    time and who asked — never the content."""
+    session_id = _session_target(app, match.group(1))
+    with app._turns:
+        _refuse_if_running(app, session_id)
+        meta = _session_op(app, session_id, lambda: app.agent.sessions.delete(session_id))
+        _clear_session_state(app, session_id)
+    app._record("session_deleted", node, session=session_id, domain=meta["domain"], door=meta["door"],
+                messages=meta["messages"])
+    return {"deleted": session_id, "note": "Deleted for good. There is no undo."}
 
 
 SETTINGS_ROUTES += [
@@ -293,6 +356,10 @@ SETTINGS_ROUTES += [
     route("GET", r"/api/v1/settings/backup-model", "status", _backup_model, "the backup brain (failover once)"),
     route("PUT", r"/api/v1/settings/backup-model", "approvals", _backup_model, "turn the backup on/off, pick its provider and model"),
     route("GET", r"/api/v1/sessions", "chat", _sessions_list, "your conversations"),
-    route("POST", r"/api/v1/sessions/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})/close", "approvals", _session_close,
-          "close a conversation"),
+    route("POST", r"/api/v1/sessions/" + _SESSION_ID + r"/close", "approvals", _session_close,
+          "close a conversation (kept)"),
+    route("POST", r"/api/v1/sessions/" + _SESSION_ID + r"/reopen", "approvals", _session_reopen,
+          "reopen a closed conversation"),
+    route("DELETE", r"/api/v1/sessions/" + _SESSION_ID, "approvals", _session_delete,
+          "delete a conversation for good"),
 ]

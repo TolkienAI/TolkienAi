@@ -982,12 +982,20 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   backup answered carries `"failover": {"primary", "error", "backup", "model", "outcome"}`, its `text` starts with
   "Answered by <backup> — <primary> was down", and the audit log gets a `brain_failover` record. (Not the
   Backup & Transfer snapshots above — those are `/api/v1/backup`.)
-- `GET /api/v1/sessions[?include_closed=1&door=<door>]` (`chat`) → `{"ok", "sessions": [{"id", "title", "door",
-  "domain", "created_at", "updated_at", "messages", "user_turns", "closed", "forked_from", "preview"}]}` — your
-  private conversations, newest first (crew threads are listed per bot instead).
-  `POST /api/v1/sessions/{id}/close` (`approvals`) → `{"ok", "closed", "approvals_abandoned", "note"}` — the
-  conversation is closed and kept (never deleted): its waiting approvals are abandoned, its /queue and /steer
-  emptied, and it is no longer listed.
+- `GET /api/v1/sessions[?include_closed=1&door=<door>&domain=private|public|all]` (`chat`) → `{"ok", "sessions":
+  [{"id", "title", "door", "domain", "created_at", "updated_at", "messages", "user_turns", "closed", "closed_at",
+  "forked_from", "preview"}]}` — open conversations, newest first (default domain `private`; `closed_at` is null
+  when open; crew threads are listed per bot instead).
+  `POST /api/v1/sessions/{id}/close` (`approvals`) → `{"ok", "closed", "already_closed", "approvals_abandoned",
+  "note"}` — **Close** keeps the history: the conversation is flagged closed (`closed_at`) and no longer listed;
+  its waiting approvals are abandoned and its /queue and /steer emptied. Closing a closed one is a no-op success.
+  `POST /api/v1/sessions/{id}/reopen` (`approvals`) → `{"ok", "reopened", "already_open", "note"}` — back in the
+  open list.
+  `DELETE /api/v1/sessions/{id}` (`approvals`) → `{"ok", "deleted", "note"}` — **Delete** removes the history for
+  good (file and lock file; no undo). The audit log records `session_closed` / `session_reopened` /
+  `session_deleted` with the id, domain, door and who — never message content.
+  All three: unknown id → 404 `not_found`; a bad id (or a crew thread) → 400; a turn running in that
+  conversation → 409 `conflict`.
 
 ### Decision layer (router, extraction, Auto rooms)
 
