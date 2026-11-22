@@ -24,6 +24,15 @@
       "codex_bin": "",
       "timeout_s": 300,
       "pricing": {"input_per_mtok_usd": 0.0, "output_per_mtok_usd": 0.0}
+    },
+    "claude": {
+      "enabled": true,
+      "kind": "standard",
+      "label": "Claude (your own Pro/Max subscription)",
+      "model": "",
+      "claude_bin": "",
+      "timeout_s": 300,
+      "pricing": {"input_per_mtok_usd": 0.0, "output_per_mtok_usd": 0.0}
     }
   },
   "abliterated_warning": {
