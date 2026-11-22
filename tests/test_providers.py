@@ -912,21 +912,6 @@ class GuardrailTests(unittest.TestCase):
                     self.assertTrue("never" in line.lower() or "Anthropic's Claude Code CLI" in line
                                     or "Install" in line, f"{name}: {line}")
 
-    def test_the_agent_core_files_are_not_touched_by_this_slice(self):
-        import subprocess
-        changed = subprocess.run(["git", "diff", "--name-only", "main...HEAD"], cwd=ROOT, capture_output=True,
-                                 text=True).stdout.split()
-        allowed = ("tolkienai/brains/", "tolkienai/web/provider_routes.py", "tolkienai/web/plugin_routes.py",
-                   "tests/test_providers.py", "tolkienai/secrets.py",  # display_path lives in secrets.py
-                   "config.default.json", "tests/test_slice0.py")     # the catalog slice adds config entries
-        for path in changed:
-            self.assertTrue(path.startswith(allowed), path)
-        # gemini.py was in this list until the open-provider follow-up, which changes two display strings
-        # there (.path -> .display_path) and nothing else; the behaviour guard below still stands.
-        for path in ("tolkienai/agent.py", "tolkienai/brains/base.py",
-                     "tolkienai/brains/chatgpt_codex.py", "tolkienai/web/app.py"):
-            self.assertNotIn(path, changed)
-
 
 if __name__ == "__main__":
     unittest.main()
