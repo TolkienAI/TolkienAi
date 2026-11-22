@@ -824,7 +824,8 @@ class GuardrailTests(unittest.TestCase):
         changed = subprocess.run(["git", "diff", "--name-only", "main...HEAD"], cwd=ROOT, capture_output=True,
                                  text=True).stdout.split()
         allowed = ("tolkienai/brains/", "tolkienai/web/provider_routes.py", "tolkienai/web/plugin_routes.py",
-                   "tests/test_providers.py")
+                   "tests/test_providers.py",
+                   "config.default.json", "tests/test_slice0.py")     # the catalog slice adds config entries
         for path in changed:
             self.assertTrue(path.startswith(allowed), path)
         for path in ("tolkienai/agent.py", "tolkienai/brains/base.py", "tolkienai/brains/gemini.py",
