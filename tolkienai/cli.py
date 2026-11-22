@@ -15,7 +15,9 @@
   usage-reset the owner's manual counter reset
   login       one-time sign-in for the ChatGPT brain
   status      ask the running service if it is healthy
-  serve       run the service (systemd does this)
+  serve       run the service (systemd does this; on Windows the `service` task does)
+  service     Windows: install / remove / start / stop / status the always-on Scheduled Task
+  secure-secrets  make secrets.env owner-only (Windows ACL; Linux chmod 600)
   pair        make a one-time code to pair a browser, phone or desktop app
   nodes       list paired devices
   unpair      remove a paired device
@@ -31,7 +33,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from . import __version__, logs, paths
+from . import __version__, hostos, logs, paths
 from .agent import Agent
 from .approvals import ApprovalError, ApprovalQueue, describe
 from .audit import AuditError, AuditLog
@@ -244,7 +246,7 @@ def _carry_out(reply, session: str, state: dict) -> str:
         name, body, _ = reply.file
         target = Path(name) if ("/" in name or os.sep in name) else \
             paths.ensure_private_dir(paths.home_dir() / "exports") / name
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | hostos.O_BINARY, 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(body)
         print(f"[written to {target}]")
@@ -475,6 +477,57 @@ def cmd_serve(args) -> int:
     return serve()
 
 
+def _restart_hint() -> str:
+    return "tolkienai service stop && tolkienai service start" if hostos.IS_WINDOWS \
+        else "systemctl --user restart tolkienai"
+
+
+def cmd_service(args) -> int:
+    """Windows: the always-on launcher (a per-user Scheduled Task). See winservice.py for why."""
+    if not hostos.IS_WINDOWS:
+        print("This is the Windows launcher. On Linux the service is the systemd user unit: "
+              "systemctl --user enable --now tolkienai")
+        return 2
+    from . import winservice
+    try:
+        if args.action == "install":
+            mode, meaning = winservice.install(only=args.only)
+            print(f"Installed the Scheduled Task '{winservice.TASK_NAME}' ({mode}: {meaning}).")
+            if mode != "boot":
+                print("To also start at boot (before anyone logs in), run `tolkienai service install` once from "
+                      "an elevated (Administrator) PowerShell.")
+            return 0
+        if args.action == "uninstall":
+            print(f"Task {winservice.uninstall()}.")
+            return 0
+        if args.action in ("start", "stop"):
+            print(f"Task {getattr(winservice, args.action)()}.")
+            return 0
+        info = winservice.status()
+        if not info["installed"]:
+            print(f"Not installed. Install it with: tolkienai service install")
+            return 1
+        print(f"Installed: {info['state']} (trigger: {info['trigger']}, logon: {info['logon_type']})")
+        return 0
+    except winservice.ServiceError as exc:
+        print(f"service {args.action}: {exc}")
+        return 1
+
+
+def cmd_secure_secrets(args) -> int:  # (also what makes a hand-made secrets.env private on Windows)
+    """Make secrets.env (and the private folder holding it) owner-only."""
+    folder = paths.ensure_private_dir(paths.home_dir())
+    target = paths.secrets_file()
+    if not target.exists():
+        print(f"No secrets file yet ({target}). The private folder {folder} is owner-only; "
+              "create the file there and run this again.")
+        return 1
+    hostos.restrict_to_owner(target, directory=False)
+    others = hostos.readable_by_others(target)
+    print(f"{target}: owner-only." if not others else f"{target}: still readable by {', '.join(others)}.")
+    return 0 if not others else 1
+
+
 def _nodes() -> NodeStore:
     _, audit = _queue()
     return NodeStore(audit=audit)
@@ -485,6 +538,7 @@ def cmd_pair(args) -> int:
     caps = [c.strip() for c in str(args.capabilities).split(",") if c.strip()]
     try:
         base_override = qrmod.check_address(args.address) if getattr(args, "address", "") else None
+        paths.ensure_home()
         made = _nodes().new_code(args.name, caps)
     except (NodeError, qrmod.QrError) as exc:
         print(f"Not done: {exc}")
@@ -607,7 +661,7 @@ def cmd_backup(args) -> int:
                   "Add --yes to restore (a snapshot of now is taken first).")
             return 0
         print(f"Restored {done['files']} files. The state before it is snapshot {done['before']}. Restart the "
-              "service: systemctl --user restart tolkienai")
+              f"service: {_restart_hint()}")
         return 0
     except CheckpointError as exc:
         print(str(exc))
@@ -819,8 +873,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser("serve", help="run the service (systemd does this)")
+    p = sub.add_parser("serve", help="run the service (systemd does this; on Windows the `service` task does)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("service", help="Windows: install / remove / start / stop / status the always-on task")
+    p.add_argument("action", choices=["install", "uninstall", "start", "stop", "status"])
+    p.add_argument("--only", choices=["boot", "logon-s4u", "logon"], default=None,
+                   help="install: use only this form of the task instead of the best one that registers")
+    p.set_defaults(func=cmd_service)
+
+    p = sub.add_parser("secure-secrets", help="make secrets.env owner-only")
+    p.set_defaults(func=cmd_secure_secrets)
 
     p = sub.add_parser("pair", help="make a one-time code to pair a browser, phone or desktop app")
     p.add_argument("--name", default="", help='a name for the device, e.g. "laptop browser"')

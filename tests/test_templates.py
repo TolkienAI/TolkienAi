@@ -11,6 +11,7 @@ import json
 import re
 import stat
 import unittest
+from tests.support import assert_private  # noqa: E402
 from unittest import mock
 
 from tests.test_bot_settings import SettingsRig
@@ -208,7 +209,7 @@ class LoadBotTests(unittest.TestCase):
         self.assertEqual([b["name"] for b in data["bots"]], ["Roam"])
         roster = self.rig.ok("GET", "/api/v1/bots")["bots"]
         self.assertEqual([b["id"] for b in roster], ["chief", "roam"])     # it is on the team at once
-        self.assertEqual(stat.S_IMODE(self.rig.crew.bots.path.stat().st_mode), 0o600)
+        assert_private(self, self.rig.crew.bots.path)
 
     def test_the_bot_has_what_the_template_says(self):
         self.rig.ok("POST", "/api/v1/templates/sprout/load", {})
@@ -359,7 +360,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(listed["duo"]["playbooks"], 1)
         kept = list((self.rig.dir / "templates").glob("*.json"))
         self.assertEqual(sorted(p.name for p in kept), ["duo.json", "pip.json"])
-        self.assertEqual(stat.S_IMODE(kept[0].stat().st_mode), 0o600)
+        assert_private(self, kept[0])
 
     def test_an_imported_bot_and_team_load_like_any_other(self):
         self.rig.import_files(**{"duo.json": team_file()})

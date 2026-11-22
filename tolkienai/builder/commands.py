@@ -23,7 +23,8 @@ from pathlib import Path
 from ..approvals import ApprovalError, describe
 from . import jobs as J
 from . import watcher
-from .driver import MERGE_KIND, Builder, BuildRefused, hm
+from .. import hostos
+from .driver import MERGE_KIND, WINDOWS_REFUSAL, Builder, BuildRefused, hm
 
 VERBS = ("approve", "deny", "request", "discard", "usage")
 
@@ -64,6 +65,9 @@ def _line(job: dict) -> str:
 
 
 def cmd_build(args) -> int:
+    if hostos.IS_WINDOWS:
+        print(WINDOWS_REFUSAL)
+        return 1
     builder = Builder()
     floor = getattr(args, "min_minutes", None)
     if floor is not None and not 5 <= floor <= 600:
@@ -184,6 +188,9 @@ def _limit(args) -> int | None:
 
 
 def cmd_builds(args) -> int:
+    if hostos.IS_WINDOWS:
+        print(WINDOWS_REFUSAL)
+        return 1
     items = list(args.items)
     limit = None
     if not items:

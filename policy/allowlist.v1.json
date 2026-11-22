@@ -2,7 +2,7 @@
   "policy": "STRICT",
   "version": "v1-2026-11-10",
   "source": "docs/ALLOWLIST-APPROVED.md",
-  "note": "Exact command forms that run without approval. Everything else needs the owner's approval. This file must match the table in the source document; if it does not, nothing is allowlisted. 'net: none' = runs with no network at all; 'net: host-view' = may read (never change) this machine's network state. Windows forms are recorded for a future Windows node and never match on this Linux machine.",
+  "note": "Exact command forms that run without approval. Everything else needs the owner's approval. This file must match the table in the source document; if it does not, nothing is allowlisted. 'net: none' = runs with no network at all; 'net: host-view' = may read (never change) this machine's network state. Linux forms (L..) match only on Linux, Windows forms (W..) only on Windows. A form's 'exe' is the pinned program; 'argv' (when present) is what is actually run, e.g. a PowerShell cmdlet runs as `powershell.exe -Command <cmdlet>`. '%SystemRoot%' means the Windows folder as the OS reports it.",
   "forms": [
     {
       "id": "L01",
@@ -120,85 +120,161 @@
       "id": "W01",
       "platform": "windows",
       "command": "hostname.exe",
-      "purpose": "Show the computer's host name."
+      "purpose": "Show the computer's host name.",
+      "exe": "%SystemRoot%\\System32\\hostname.exe",
+      "net": "none"
     },
     {
       "id": "W02",
       "platform": "windows",
       "command": "whoami.exe /all",
-      "purpose": "Show the current user, security groups, and privileges."
+      "purpose": "Show the current user, security groups, and privileges.",
+      "exe": "%SystemRoot%\\System32\\whoami.exe",
+      "net": "none"
     },
     {
       "id": "W03",
       "platform": "windows",
       "command": "systeminfo.exe",
-      "purpose": "Show local operating system, hardware, boot, and update information."
+      "purpose": "Show local operating system, hardware, boot, and update information.",
+      "exe": "%SystemRoot%\\System32\\systeminfo.exe",
+      "net": "none"
     },
     {
       "id": "W04",
       "platform": "windows",
       "command": "tasklist.exe",
-      "purpose": "List running processes and their memory usage."
+      "purpose": "List running processes and their memory usage.",
+      "exe": "%SystemRoot%\\System32\\tasklist.exe",
+      "net": "none"
     },
     {
       "id": "W05",
       "platform": "windows",
       "command": "ipconfig.exe /all",
-      "purpose": "Show full local adapter and TCP/IP configuration without changing it."
+      "purpose": "Show full local adapter and TCP/IP configuration without changing it.",
+      "exe": "%SystemRoot%\\System32\\ipconfig.exe",
+      "net": "host-view"
     },
     {
       "id": "W06",
       "platform": "windows",
       "command": "route.exe print",
-      "purpose": "Show local IP routing tables without adding or removing routes."
+      "purpose": "Show local IP routing tables without adding or removing routes.",
+      "exe": "%SystemRoot%\\System32\\route.exe",
+      "net": "host-view"
     },
     {
       "id": "W07",
       "platform": "windows",
       "command": "netstat.exe -ano",
-      "purpose": "Show connections and listening ports numerically with owning process IDs."
+      "purpose": "Show connections and listening ports numerically with owning process IDs.",
+      "exe": "%SystemRoot%\\System32\\netstat.exe",
+      "net": "host-view"
     },
     {
       "id": "W08",
       "platform": "windows",
       "command": "arp.exe -a",
-      "purpose": "Show existing local ARP cache entries without adding or removing them."
+      "purpose": "Show existing local ARP cache entries without adding or removing them.",
+      "exe": "%SystemRoot%\\System32\\arp.exe",
+      "net": "host-view"
     },
     {
       "id": "W09",
       "platform": "windows",
       "command": "Get-Process",
-      "purpose": "Show the current local process inventory."
+      "purpose": "Show the current local process inventory.",
+      "exe": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "argv": [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-NoLogo",
+        "-Command",
+        "Get-Process"
+      ],
+      "net": "none"
     },
     {
       "id": "W10",
       "platform": "windows",
       "command": "Get-Service",
-      "purpose": "Show local service names and their current states."
+      "purpose": "Show local service names and their current states.",
+      "exe": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "argv": [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-NoLogo",
+        "-Command",
+        "Get-Service"
+      ],
+      "net": "none"
     },
     {
       "id": "W11",
       "platform": "windows",
       "command": "Get-ComputerInfo",
-      "purpose": "Show a consolidated local computer and operating system summary."
+      "purpose": "Show a consolidated local computer and operating system summary.",
+      "exe": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "argv": [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-NoLogo",
+        "-Command",
+        "Get-ComputerInfo"
+      ],
+      "net": "none"
     },
     {
       "id": "W12",
       "platform": "windows",
       "command": "Get-Location",
-      "purpose": "Show the current PowerShell working location."
+      "purpose": "Show the current PowerShell working location.",
+      "exe": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "argv": [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-NoLogo",
+        "-Command",
+        "Get-Location"
+      ],
+      "net": "none"
     },
     {
       "id": "W13",
       "platform": "windows",
       "command": "Get-PSDrive",
-      "purpose": "Show drives currently visible in the PowerShell session."
+      "purpose": "Show drives currently visible in the PowerShell session.",
+      "exe": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "argv": [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-NoLogo",
+        "-Command",
+        "Get-PSDrive"
+      ],
+      "net": "none"
     },
     {
       "id": "W14",
       "platform": "windows",
       "command": "Get-TimeZone",
-      "purpose": "Show the currently configured time zone without changing it."
+      "purpose": "Show the currently configured time zone without changing it.",
+      "exe": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "argv": [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-NoLogo",
+        "-Command",
+        "Get-TimeZone"
+      ],
+      "net": "none"
     }
   ]
 }

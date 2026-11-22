@@ -2,6 +2,7 @@
 import contextlib
 import io
 import struct
+import sys
 import unittest
 import zlib
 from unittest import mock
@@ -132,6 +133,13 @@ class PairCommandTests(unittest.TestCase):
         nodes.new_code.assert_not_called()
 
     def test_open_without_display_is_one_line_and_not_fatal(self):
+        if sys.platform == "win32":      # Windows always has a "display": the picture opens in the default viewer
+            with mock.patch.object(qrmod.os, "startfile", create=True) as startfile:
+                rc, text = self.run_pair(False, "--open")
+            self.assertEqual(rc, 0)
+            startfile.assert_called_once()
+            self.assertIn("--open: opened the QR picture", text)
+            return
         with mock.patch.dict(qrmod.os.environ, {}, clear=True):
             rc, text = self.run_pair(False, "--open")
         self.assertEqual(rc, 0)

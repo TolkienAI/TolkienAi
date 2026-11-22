@@ -27,7 +27,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from .. import paths
+from .. import hostos, paths
 from ..approvals import (ABANDONED, APPROVED, DENIED as Q_DENIED, EXPIRED as Q_EXPIRED, PENDING, ApprovalError,
                          ApprovalQueue)
 from ..audit import AuditLog
@@ -49,6 +49,12 @@ JAILED_CLAUDE = "/opt/claude-code"      # Claude Code's program folder, as the j
 
 class BuildRefused(Exception):
     """A build (or a merge step) was not started. The message says why, in plain words."""
+
+
+# Windows Phase 1: the builder (self-build) is a developer feature that depends on Linux user-namespace
+# sandboxing, /proc and systemd. It is not ported and stays OFF; it refuses cleanly instead of half-working.
+WINDOWS_REFUSAL = ("The builder (self-build) is not available on Windows yet. It relies on Linux sandboxing that "
+                   "has not been ported, so it stays off here and nothing was started. Run builds on a Linux host.")
 
 
 class ServiceControl:
@@ -87,6 +93,8 @@ class Builder:
                  audit: AuditLog | None = None, usage: J.BuilderUsage | None = None,
                  service: ServiceControl | None = None, secrets: Secrets | None = None,
                  home: Path | None = None, clock: Callable[[], float] = time.time):
+        if hostos.IS_WINDOWS:
+            raise BuildRefused(WINDOWS_REFUSAL)
         self.cfg = cfg or load_config()
         self.bcfg = dict(self.cfg.get("builder") or {})
         self.live = Path(live) if live else paths.REPO_ROOT

@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import paths
+from .. import hostos, paths
 
 # Anything here means "this is shell syntax", so the request cannot be an
 # allowlisted form. Quotes and backslashes count: exact forms never need them.
@@ -36,9 +36,23 @@ SHELL_METACHARACTERS = frozenset(";|&<>()$`\\\"'{}[]*?~!#%^\n\r\t\x0b\x0c\x00")
 _TABLE_ROW = re.compile(r"^\| ([LW]\d\d) \| `([^`]+)` \|", re.M)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
-PYTHON = "/usr/bin/python3"
-SHELL = "/bin/sh"
-CLEAN_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+IS_WINDOWS = hostos.IS_WINDOWS
+if IS_WINDOWS:
+    _SYS32 = hostos.windows_dir() + "\\System32"
+    PYTHON = sys.executable
+    # Approved command lines run in PowerShell: it is the shell the Windows allowlist forms are written for.
+    SHELL = _SYS32 + "\\WindowsPowerShell\\v1.0\\powershell.exe"
+    SHELL_ARGV = ["powershell.exe", "-NoProfile", "-NonInteractive", "-NoLogo", "-Command"]
+    CLEAN_PATH = _SYS32 + ";" + hostos.windows_dir()
+else:
+    PYTHON = "/usr/bin/python3"
+    SHELL = "/bin/sh"
+    SHELL_ARGV = ["sh", "-c"]
+    CLEAN_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+# Windows owners we trust to have installed a pinned executable: SYSTEM, Administrators, TrustedInstaller.
+_TRUSTED_OWNERS = {"S-1-5-18", "S-1-5-32-544",
+                   "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"}
 
 
 def shell_syntax_in(command: str) -> list[str]:
@@ -53,8 +67,10 @@ def shell_syntax_in(command: str) -> list[str]:
 
 
 def clean_text(data: bytes) -> str:
-    """Command output is untrusted data: decode it and neutralise control characters."""
-    return _CONTROL.sub("�", data.decode("utf-8", errors="replace"))
+    """Command output is untrusted data: decode it and neutralise control characters.
+    Windows line endings (CR LF) are plain newlines, not control noise."""
+    data = data.replace(b"\r\n", b"\n")
+    return _CONTROL.sub("\ufffd", data.decode("utf-8", errors="replace"))
 
 
 @dataclass
@@ -65,6 +81,12 @@ class Form:
     exe: str
     net: str
     purpose: str
+    run_argv: list[str] | None = None   # what is actually run, when it differs from the command's own words
+                                        # (a PowerShell cmdlet is run as `powershell.exe -Command <cmdlet>`)
+
+    @property
+    def argv(self) -> list[str]:
+        return list(self.run_argv) if self.run_argv else list(self.tokens)
 
 
 def _root_owned(uid: int) -> bool:
@@ -86,11 +108,34 @@ def _root_owned(uid: int) -> bool:
     return bool(rows) and uid == stand_in and not mapped(0) and not mapped(stand_in)
 
 
+def _vet_windows_executable(path: str) -> str | None:
+    """A pinned Windows executable must be a real file inside the Windows folder (admin-only to change),
+    owned by SYSTEM, Administrators or TrustedInstaller — not a link someone could repoint."""
+    try:
+        real = os.path.realpath(path, strict=True)
+    except OSError:
+        return "not found"
+    if not os.path.isfile(real):
+        return "not an executable file"
+    win = os.path.normcase(hostos.windows_dir()).rstrip("\\") + "\\"
+    if not os.path.normcase(real).startswith(win) or os.path.normcase(real) != os.path.normcase(path):
+        return "is not directly inside the Windows folder"
+    try:
+        owner = hostos.file_owner_sid(real)
+    except OSError:
+        return "its owner could not be read"
+    if owner not in _TRUSTED_OWNERS:
+        return f"is owned by {owner}, not by the system"
+    return None
+
+
 def vet_executable(path: str) -> str | None:
     """Return a problem description, or None if the pinned executable is trustworthy:
     an absolute path to a root-owned file nobody else can write, in such folders."""
     if not os.path.isabs(path):
         return "not an absolute path"
+    if IS_WINDOWS:
+        return _vet_windows_executable(path)
     try:
         real = os.path.realpath(path, strict=True)
         st = os.stat(real)
@@ -108,12 +153,20 @@ def vet_executable(path: str) -> str | None:
         probe = os.path.dirname(probe)
 
 
+def _expand_exe(exe: str) -> str:
+    """A policy entry may start with %SystemRoot%, which is the OS's own answer, never the environment's."""
+    if IS_WINDOWS and exe.lower().startswith("%systemroot%"):
+        return hostos.windows_dir() + exe[len("%SystemRoot%"):]
+    return exe
+
+
 class Allowlist:
     def __init__(self, policy_file: Path | None = None, source_doc: Path | None = None,
                  platform: str | None = None):
         self.file = Path(policy_file) if policy_file else paths.ALLOWLIST_FILE
         self.doc = Path(source_doc) if source_doc else paths.ALLOWLIST_DOC
-        self.platform = platform or ("linux" if sys.platform.startswith("linux") else sys.platform)
+        self.platform = platform or ("linux" if sys.platform.startswith("linux")
+                                     else "windows" if IS_WINDOWS else sys.platform)
         self.version = "unavailable"
         self.problem: str | None = None  # set = fail closed: nothing is allowlisted
         self.forms: list[Form] = []
@@ -139,6 +192,7 @@ class Allowlist:
             for f in data["forms"]:
                 if f["platform"] != self.platform:
                     continue
+                f = dict(f, exe=_expand_exe(f.get("exe", "")))
                 if f.get("net") not in ("none", "host-view"):
                     raise ValueError(f"{f['id']}: net must be 'none' or 'host-view'")
                 if shell_syntax_in(f["command"]):
@@ -147,8 +201,12 @@ class Allowlist:
                 if trouble:
                     self.unusable[f["id"]] = f"{f.get('exe')}: {trouble}"
                     continue
+                run_argv = f.get("argv")
+                if run_argv is not None and not (isinstance(run_argv, list)
+                                                 and all(isinstance(a, str) for a in run_argv)):
+                    raise ValueError(f"{f['id']}: argv must be a list of strings")
                 forms.append(Form(id=f["id"], command=f["command"], tokens=f["command"].split(" "),
-                                  exe=f["exe"], net=f["net"], purpose=f.get("purpose", "")))
+                                  exe=f["exe"], net=f["net"], purpose=f.get("purpose", ""), run_argv=run_argv))
             self.forms = forms
         except (OSError, ValueError, KeyError, TypeError) as exc:
             self.forms = []
@@ -197,15 +255,20 @@ class CommandRunner:
             paths.home_dir(), home / ".ssh", home / ".gnupg", home / ".hermes"]
 
     def effects(self) -> str:
+        if IS_WINDOWS:
+            # What the Windows sandbox really does (no network cut-off yet: say so, never claim it).
+            return (f"in a sandbox: Job Object + restricted token (no privileges, secrets and sign-in folders "
+                    f"unreachable), the network is NOT cut off, folder {self.cwd}, "
+                    f"{int(self.timeout_s)} s limit, runs once")
         return (f"in a sandbox: no network, secrets and sign-in folders hidden, folder {self.cwd}, "
                 f"{int(self.timeout_s)} s limit, runs once")
 
     def run_form(self, form: Form) -> Outcome:
-        return self._run(form.exe, form.tokens, form.net)
+        return self._run(form.exe, form.argv, form.net)
 
     def run_shell_line(self, line: str) -> Outcome:
         """An owner-approved command line, run exactly as written, still sandboxed."""
-        return self._run(SHELL, ["sh", "-c", line], "none")
+        return self._run(SHELL, [*SHELL_ARGV, line], "none")
 
     def run_argv(self, exe: str, argv: list[str]) -> Outcome:
         """An owner-approved program run (a Git code plugin's tool): exact argv, no shell, no network,
@@ -214,6 +277,8 @@ class CommandRunner:
 
     def _run(self, exe: str, argv: list[str], net: str) -> Outcome:
         out = Outcome(ran=False, argv=list(argv), started_utc=_utc())
+        if IS_WINDOWS:
+            return self._run_windows(out, exe, argv, net)
         if not paths.SANDBOX_HELPER.is_file() or not self.cwd.is_dir():
             out.problem = "sandbox unavailable (launcher or working folder missing); nothing ran"
             out.ended_utc = _utc()
@@ -295,6 +360,125 @@ class CommandRunner:
         note = status.decode("utf-8", errors="replace")
         if not note.startswith("ok"):
             # The sandbox was not established. No host fallback: report and stop.
+            out.stdout = out.stderr = b""
+            out.problem = "sandbox could not be set up; nothing ran" + (f" ({note[:200]})" if note else "")
+            return out
+        if "exec-failed" in note:
+            out.problem = "the command could not be started:" + note.split("exec-failed:", 1)[1][:200]
+            return out
+        out.ran = True
+        out.exit_code = proc.returncode
+        if out.timed_out:
+            out.problem = f"stopped after the {int(self.timeout_s)} s limit"
+        return out
+
+
+    # -- Windows ----------------------------------------------------------------
+    def _run_windows(self, out: Outcome, exe: str, argv: list[str], net: str) -> Outcome:
+        """The same contract as the Linux path, through sandbox_win.py: the launcher puts itself in a Job
+        Object (everything it starts dies with it) and starts the command under a restricted token."""
+        import msvcrt
+        import threading
+        helper = paths.SANDBOX_HELPER_WIN
+        if not helper.is_file() or not self.cwd.is_dir():
+            out.problem = "sandbox unavailable (launcher or working folder missing); nothing ran"
+            out.ended_utc = _utc()
+            return out
+        problem = hostos.grant_sandbox_folder(self.cwd)
+        for hidden in self.hidden:                      # no host fallback: a folder that cannot be hidden = nothing runs
+            problem = problem or hostos.hide_from_sandbox(hidden)
+        if problem:
+            out.problem = f"sandbox could not prepare its folders ({problem}); nothing ran"
+            out.ended_utc = _utc()
+            return out
+        status_r, status_w = os.pipe()
+        w_handle = msvcrt.get_osfhandle(status_w)
+        os.set_handle_inheritable(w_handle, True)
+        cmd = [PYTHON, "-I", str(helper), "--status-fd", str(w_handle), "--net", net, "--cwd", str(self.cwd),
+               "--", exe, *argv]
+        root = hostos.windows_dir()
+        env = {"SystemRoot": root, "windir": root, "PATH": CLEAN_PATH, "TEMP": root + "\\Temp",
+               "TMP": root + "\\Temp"}
+        startup = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [w_handle]})
+        started = time.monotonic()
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env=env, cwd=root, close_fds=True, startupinfo=startup,
+                                    creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+        except OSError as exc:
+            os.close(status_r)
+            os.close(status_w)
+            out.problem = f"sandbox launcher could not start ({exc.strerror}); nothing ran"
+            out.ended_utc = _utc()
+            return out
+        os.close(status_w)
+
+        chunks = {"stdout": [], "stderr": []}
+        totals = {"stdout": 0, "stderr": 0}
+        status = bytearray()
+        lock = threading.Lock()
+
+        def pump(read, key):
+            kept = 0
+            while True:
+                try:
+                    data = read(65536)
+                except (OSError, ValueError):
+                    return
+                if not data:
+                    return
+                with lock:
+                    if key == "status":
+                        status.extend(data[:500])
+                        continue
+                    room = self.max_bytes - kept
+                    if room > 0:
+                        chunks[key].append(data[:room])
+                        kept += min(len(data), room)
+                    totals[key] += len(data)
+
+        readers = [threading.Thread(target=pump, args=(lambda n: os.read(status_r, n), "status"), daemon=True),
+                   threading.Thread(target=pump, args=(lambda n: os.read(proc.stdout.fileno(), n), "stdout"),
+                                    daemon=True),
+                   threading.Thread(target=pump, args=(lambda n: os.read(proc.stderr.fileno(), n), "stderr"),
+                                    daemon=True)]
+        for r in readers:
+            r.start()
+        try:
+            proc.wait(timeout=self.timeout_s)
+        except subprocess.TimeoutExpired:
+            out.timed_out = True
+        finally:
+            # Killing the launcher closes its Job Object, and the job kills every process still in it:
+            # the whole tree, no stragglers. (A no-op when everything already ended.)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        for r in readers:
+            r.join(timeout=5)
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        try:
+            os.close(status_r)
+        except OSError:
+            pass
+
+        out.seconds = round(time.monotonic() - started, 3)
+        out.ended_utc = _utc()
+        out.stdout, out.stderr = b"".join(chunks["stdout"]), b"".join(chunks["stderr"])
+        out.stdout_bytes, out.stderr_bytes = totals["stdout"], totals["stderr"]
+        out.stdout_truncated = totals["stdout"] > len(out.stdout)
+        out.stderr_truncated = totals["stderr"] > len(out.stderr)
+        note = bytes(status).decode("utf-8", errors="replace")
+        if not note.startswith("ok"):
             out.stdout = out.stderr = b""
             out.problem = "sandbox could not be set up; nothing ran" + (f" ({note[:200]})" if note else "")
             return out

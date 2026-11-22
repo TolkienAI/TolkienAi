@@ -21,6 +21,7 @@ POST /api/v1/bots/<id>/memory/changes/<change>/undo.
 
 from __future__ import annotations
 
+from .. import hostos
 from . import Command, Reply, SlashContext, SlashError
 
 DEFAULT_SHOWN = 20
@@ -57,7 +58,7 @@ def _bot_ids(files) -> list[str]:
     if not root.is_dir():
         return []
     return sorted(p.name for p in root.iterdir()
-                  if p.is_dir() and not p.is_symlink() and BOT_ID.match(p.name))
+                  if p.is_dir() and not hostos.is_link(p) and BOT_ID.match(p.name))
 
 
 def _count(word: str | None) -> int:

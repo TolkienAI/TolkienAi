@@ -14,6 +14,7 @@ import os
 import stat
 import time
 import unittest
+from tests.support import touch_cmd, assert_private, link_to_file, link_to_dir  # noqa: E402
 from unittest import mock
 
 from tests.test_crew import CrewRig, RecordingBrain
@@ -627,8 +628,7 @@ class AvatarApiTests(unittest.TestCase):
                          ("image/png", len(PNG), "/api/v1/bots/wren/avatar", "image"))
         shown = rig.call("GET", "/api/v1/bots/wren/avatar")
         self.assertEqual((shown.status, shown.content_type, shown.body), (200, "image/png", PNG))
-        mode = stat.S_IMODE((rig.crew.files.root / "wren" / "avatar.png").stat().st_mode)
-        self.assertEqual(mode, 0o600)
+        assert_private(self, rig.crew.files.root / "wren" / "avatar.png")
         for body in ({"image": "not base64!"}, {"image": base64.b64encode(b"GIF8 nope").decode()},
                      {"image": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * S.IMAGE_MAX).decode()}, {"img": "x"}):
             self.assertEqual(rig.err("PUT", "/api/v1/bots/wren/avatar", body)[0], 400 if len(json.dumps(body)) < 262_000
@@ -693,7 +693,7 @@ class CommandsApiTests(unittest.TestCase):
         self.assertEqual(rig.err("DELETE", "/api/v1/commands/tldr"), (404, "not_found"))
         self.assertEqual([e["event"] for e in rig.events() if e["event"].startswith("command_")],
                          ["command_saved", "command_saved", "command_deleted"])
-        self.assertEqual(stat.S_IMODE((rig.dir / "commands.json").stat().st_mode), 0o600)
+        assert_private(self, rig.dir / "commands.json")
 
     def test_expanding_a_command(self):
         self.assertEqual(expand("Summarise: {input}", "  the post "), "Summarise: the post")
@@ -711,7 +711,7 @@ class LibraryApiTests(unittest.TestCase):
         (rig.ws / "readme.txt").write_text("hello")
         (rig.ws / "blob.bin").write_bytes(b"\x00\x01")
         (rig.dir / "outside.txt").write_text("secret")
-        os.symlink(rig.dir / "outside.txt", rig.ws / "link.txt")
+        link_to_file(rig.dir / "outside.txt", rig.ws / "link.txt")
         listing = rig.ok("GET", "/api/v1/library")
         self.assertEqual(sorted((f["path"], f["bytes"]) for f in listing["files"]),
                          [("blob.bin", 2), ("notes/todo.md", 7), ("readme.txt", 5)])     # the link is not followed
@@ -848,7 +848,8 @@ class AccessAndPermissionTests(unittest.TestCase):
         worker = rig.in_background(task["id"])
         waiting = rig.wait_review()
         self.assertEqual(waiting[0]["kind"], "read_file")
-        self.assertTrue(waiting[0]["action"].startswith("read file ") and waiting[0]["action"].endswith("/plan.txt"))
+        self.assertTrue(waiting[0]["action"].startswith("read file ")
+                        and waiting[0]["action"].endswith(("/plan.txt", "\\plan.txt")))      # native path on Windows
         self.assertIn("approve every use of read_file", waiting[0]["why_asked"])
         rig.ok("POST", f"/api/v1/approvals/{waiting[0]['id']}/approve")
         worker.join(20)
@@ -862,13 +863,13 @@ class AccessAndPermissionTests(unittest.TestCase):
         self.assertEqual(rig.crew.tasks.get(task["id"])["tools_used"][0]["status"], "denied")
 
     def test_a_command_the_policy_already_asks_about_is_asked_once(self):
-        rig = SettingsRig([[("run_command", {"command": "touch probe.txt", "reason": "asked"})], "Denied."])
+        rig = SettingsRig([[("run_command", {"command": touch_cmd("probe.txt"), "reason": "asked"})], "Denied."])
         rig.bot("Ada", "commands", tools=["run_command"])
         rig.ok("PUT", "/api/v1/bots/ada", {"permissions": {"ask_first": ["run_command"]}})
         task = rig.ok("POST", "/api/v1/bots/ada/tasks", {"text": "make probe.txt"})["task"]
         worker = rig.in_background(task["id"])
         waiting = rig.wait_review()
-        self.assertEqual((len(waiting), waiting[0]["kind"], waiting[0]["action"]), (1, "command", "touch probe.txt"))
+        self.assertEqual((len(waiting), waiting[0]["kind"], waiting[0]["action"]), (1, "command", touch_cmd("probe.txt")))
         self.assertNotIn("approve every use", waiting[0]["why_asked"])          # the policy's own question
         rig.ok("POST", f"/api/v1/approvals/{waiting[0]['id']}/deny")
         worker.join(20)
@@ -889,16 +890,16 @@ class BotFilesTests(unittest.TestCase):
         self.assertTrue((files.root / "wren" / "memory" / "topics" / "escape.md").exists())
         for folder in (files.root, files.root / "wren", files.root / "wren" / "memory",
                        files.root / "wren" / "memory" / "topics"):
-            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700, folder)
+            assert_private(self, folder, directory=True)
         for path in (files.root / "wren" / "MEMORY.md", files.root / "wren" / "memory" / "changes.json"):
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path)
+            assert_private(self, path)
         for bad in ("../x", "a/b", "", "."):
             with self.assertRaises(SettingsError):
                 files._path("wren", bad)
         with self.assertRaises(SettingsError):
             files._path("../chief")
         (rig.dir / "elsewhere").mkdir()
-        os.symlink(rig.dir / "elsewhere", files.root / "wren" / "skills")
+        link_to_dir(rig.dir / "elsewhere", files.root / "wren" / "skills")
         with self.assertRaises(SettingsError):
             files.add_skill("wren", "x", "# x", source="test")
         self.assertEqual(rig.err("GET", "/api/v1/bots/wren/skills"), (403, "forbidden"))

@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from tests.support import home_env, linux_only
 from tests.test_slice3 import FakeBrain, Rig   # also sets a throwaway TOLKIENAI_HOME
 from tolkienai import paths
 from tolkienai.brains import (BrainError, BrainNotReady, Completed, Delta, Message, ToolSpec, Usage, _FACTORIES,
@@ -298,6 +299,7 @@ class ClaudeCLITests(unittest.TestCase):
         self.assertIn("RULES", cmd[cmd.index("--system-prompt") + 1])
         self.assertNotIn("hello", " ".join(cmd))
 
+    @linux_only("the stand-in claude CLI is a #!/usr/bin/env python3 script, which Windows cannot run directly")
     def test_a_turn_runs_the_cli_in_a_clean_environment_with_no_api_key(self):
         deltas, done = run(self.brain, "hello", "RULES")
         self.assertEqual((done.text, done.model), ("Hi from fake", "claude-fake"))
@@ -307,6 +309,7 @@ class ClaudeCLITests(unittest.TestCase):
         self.assertTrue(call["cwd"].endswith("claude-scratch"))
         self.assertEqual((done.usage.known, done.usage.input_tokens, done.usage.output_tokens), (True, 107, 3))
 
+    @linux_only("the stand-in claude CLI is a #!/usr/bin/env python3 script, which Windows cannot run directly")
     def test_ready_only_when_signed_in_with_the_subscription(self):
         self.assertEqual(self.brain.status().state, "ready")
         (self.dir / "auth").write_text("api_key")
@@ -321,6 +324,7 @@ class ClaudeCLITests(unittest.TestCase):
         self.assertEqual(st.state, "unavailable")
         self.assertIn("claude auth login", st.owner_action)
 
+    @linux_only("the stand-in claude CLI is a #!/usr/bin/env python3 script, which Windows cannot run directly")
     def test_a_failed_turn_is_reported(self):
         failing = self.dir / "claude-fail"
         failing.write_text(FAKE_CLI.replace('"is_error": False', '"is_error": True').replace(
@@ -455,7 +459,7 @@ class RegistryTests(unittest.TestCase):
         self.secrets_path = self.dir / "secrets.env"
         self.cfg = {"brains": {"grok": {"enabled": True, "base_url": self.stub.url},
                                "kimi": {"enabled": True, "base_url": self.stub.url}}}
-        patcher = mock.patch.dict(os.environ, {"PATH": "/nonexistent", "HOME": str(self.dir)})
+        patcher = mock.patch.dict(os.environ, {"PATH": "/nonexistent", **home_env(self.dir)})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -569,6 +573,7 @@ class RegistryTests(unittest.TestCase):
 # ---------------------------------------------------------------- token counting across providers
 
 class TokenCountingTests(unittest.TestCase):
+    @linux_only("the stand-in claude CLI is a #!/usr/bin/env python3 script, which Windows cannot run directly")
     def test_every_provider_s_turns_are_counted_in_its_own_bucket_and_the_total(self):
         stub = Stub()
         self.addCleanup(stub.close)
@@ -632,7 +637,7 @@ class ProviderRoutesTests(unittest.TestCase):
         for pid in ("grok", "kimi"):
             self.rig.agent.cfg.setdefault("brains", {})[pid] = {"enabled": True, "kind": "standard", "base_url": self.stub.url}
         patcher = mock.patch.dict(os.environ, {"TOLKIENAI_HOME": str(self.rig.dir / "home"), "PATH": "/nonexistent",
-                                                  "HOME": str(self.rig.dir)})          # so no real CLI is ever found
+                                                  **home_env(self.rig.dir)})          # so no real CLI is ever found
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -716,7 +721,7 @@ class CatalogProvidersTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.secrets_path = self.dir / "secrets.env"
         self.cfg = json.loads((ROOT / "config.default.json").read_text())
-        patcher = mock.patch.dict(os.environ, {"PATH": "/nonexistent", "HOME": str(self.dir)})
+        patcher = mock.patch.dict(os.environ, {"PATH": "/nonexistent", **home_env(self.dir)})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -859,7 +864,7 @@ class CustomProviderTests(unittest.TestCase):
         path.write_text("ACME_API_KEY=<redacted>\n")
         path.chmod(0o600)
         try:
-            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            with mock.patch.dict(os.environ, {**home_env(home)}):
                 self.assertEqual(Secrets(path).display_path, "~/.tolkienai/secrets.env")
         finally:
             shutil.rmtree(home, ignore_errors=True)
@@ -872,7 +877,7 @@ class CustomProviderTests(unittest.TestCase):
         path.write_text("")
         path.chmod(0o600)
         try:
-            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            with mock.patch.dict(os.environ, {**home_env(home)}):
                 brain = _FACTORIES["openai_compat"]("acme", dict(self.CUSTOM), Secrets(path))
                 st = brain.status()
         finally:

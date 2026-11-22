@@ -87,7 +87,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable
 
-from .. import logs, paths
+from .. import hostos, logs, paths
 from ..storage import locked, read_json, write_json
 from .base import CATEGORIES, ID, Plugin, PluginError, Status
 
@@ -147,7 +147,7 @@ def check_ref(ref: object) -> str | None:
 def read_code_manifest(folder: Path, taken: set[str]) -> dict:
     """A Git code plugin's plugin.json, checked. Raises PluginError with the reason."""
     path = folder / "plugin.json"
-    if path.is_symlink() or not path.is_file():
+    if hostos.is_link(path) or not path.is_file():
         raise PluginError("The repository has no plugin.json at its top.")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -232,7 +232,7 @@ def _inside(folder: Path, rel: str, what: str) -> str:
     here = folder
     for part in pure.parts:
         here = here / part
-        if here.is_symlink():
+        if hostos.is_link(here):
             raise PluginError(f"{what}: {rel} goes through a link; links are refused.")
     if not here.is_file():
         raise PluginError(f"{what}: {rel} is not a file in the repository.")
@@ -245,7 +245,7 @@ def scan(folder: Path) -> list[dict]:
     for root, dirs, files in os.walk(folder, followlinks=False):
         dirs.sort()
         for d in list(dirs):
-            if os.path.islink(os.path.join(root, d)):
+            if hostos.is_link(os.path.join(root, d)):
                 raise PluginError(f"{os.path.relpath(os.path.join(root, d), folder)} is a link; links are refused.")
         for f in sorted(files):
             full = os.path.join(root, f)
@@ -253,7 +253,7 @@ def scan(folder: Path) -> list[dict]:
             if _UNSAFE.search(rel):
                 raise PluginError("A file name contains control or direction characters; refused.")
             st = os.lstat(full)
-            if not os.path.isfile(full) or os.path.islink(full):
+            if not os.path.isfile(full) or hostos.is_link(full):
                 raise PluginError(f"{rel} is a link or a special file; refused.")
             total += st.st_size
             if len(out) >= MAX_FILES or total > MAX_BYTES:
@@ -332,7 +332,7 @@ class GitPlugins:
         if rec is None:
             return "not installed"
         folder = self.folder(plugin_id)
-        if folder.is_symlink() or not folder.is_dir():
+        if hostos.is_link(folder) or not folder.is_dir():
             return "its code folder is missing"
         try:
             now = scan(folder)
@@ -346,7 +346,7 @@ class GitPlugins:
     def _fetch(self, url: str, ref: str | None) -> tuple[Path, str, dict, list[dict]]:
         """Clone into a staging folder and check everything. The caller removes the staging folder."""
         self.root.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.root, 0o700)
+        hostos.restrict_to_owner(self.root, directory=True, mode=0o700)
         self.sweep()
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=self.root))
         dest = staging / "repo"
@@ -368,7 +368,7 @@ class GitPlugins:
         """Staging and run copies left behind by a killed process."""
         try:
             for entry in self.root.iterdir():
-                if (entry.name.startswith((".staging-", ".run-")) and not entry.is_symlink() and entry.is_dir()
+                if (entry.name.startswith((".staging-", ".run-")) and not hostos.is_link(entry) and entry.is_dir()
                         and time.time() - entry.stat().st_mtime > older_than_s):
                     shutil.rmtree(entry, ignore_errors=True)
         except OSError:
@@ -455,7 +455,7 @@ class GitPlugins:
 
     def _remove_files(self, plugin_id: str) -> None:
         folder = self.folder(plugin_id)
-        if folder.is_symlink():
+        if hostos.is_link(folder):
             folder.unlink()
         elif folder.is_dir() and folder.resolve().parent == self.root.resolve():
             shutil.rmtree(folder, ignore_errors=True)
@@ -570,6 +570,14 @@ class GitCodePlugin(Plugin):
                 return "refused", {"error": f"The {self.name} plugin is refused: {exc}. Nothing ran."}
             try:
                 from ..tools.commands import PYTHON, SHELL
+                if hostos.IS_WINDOWS:
+                    if tool["run"][0] != "python3":
+                        return "refused", {"error": "Plugin tools written for sh cannot run on Windows (only python3 "
+                                                    "ones can); nothing ran."}
+                    trouble = hostos.grant_sandbox_read(copy)        # the sandbox may read this one copy
+                    if trouble:
+                        return "blocked", {"error": f"The sandbox could not be given the plugin's files ({trouble}); "
+                                                    "nothing ran."}
                 script = str(copy / "code" / tool["run"][1])
                 exe, argv = ((PYTHON, ["python3", "-I", "-B", script, payload]) if tool["run"][0] == "python3"
                              else (SHELL, ["sh", script, payload]))

@@ -15,7 +15,8 @@ from pathlib import Path
 _TMP = tempfile.TemporaryDirectory()
 os.environ["TOLKIENAI_HOME"] = _TMP.name  # never touch the owner's real data
 
-from tests.support import needs_command_sandbox  # noqa: E402
+from tests.support import (needs_command_sandbox, make_world_readable, assert_private, linux_only,  # noqa: E402
+                           FREE_ARGV, NEAR_MISS)
 from tolkienai import config as config_mod  # noqa: E402
 from tolkienai.agent import Agent  # noqa: E402
 from tolkienai.brains import BrainError, BrainNotReady, Completed, Delta, Message, Usage  # noqa: E402
@@ -84,7 +85,7 @@ class SecretsTests(unittest.TestCase):
     def test_refuses_file_readable_by_others(self):
         f = tmpdir() / "secrets.env"
         f.write_text("GEMINI_API_KEY=abc123secretvalue\n")
-        f.chmod(0o644)
+        make_world_readable(f)
         s = Secrets(f)
         self.assertFalse(s.has("GEMINI_API_KEY"))
         self.assertIn("readable by other users", s.problem)
@@ -146,7 +147,7 @@ class LedgerTests(unittest.TestCase):
         v3 = again.record(session_id="s", turn_id="t3", brain="chatgpt", model="c", usage=Usage(1, 1, 2, True))
         self.assertEqual(v3["session"]["total_tokens"], 302)
         self.assertEqual(v3["session_brain"]["total_tokens"], 2)
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        assert_private(self, path)
         self.assertIn("est. cost $0.00", format_counter(v3))
 
     def test_replayed_turn_is_not_double_counted(self):
@@ -231,10 +232,10 @@ class AgentTests(unittest.TestCase):
         # an exact approved form is allowlisted, anything else needs approval, "off" blocks all.
         agent = make_agent({"gemini": FakeBrain()})
         self.assertEqual(agent.policy.name, "STRICT")
-        self.assertEqual(agent.policy.decide(["uname", "-a"])[0], "allowlisted")
-        self.assertEqual(agent.policy.decide("uname -r")[0], "approval_required")
+        self.assertEqual(agent.policy.decide(FREE_ARGV)[0], "allowlisted")
+        self.assertEqual(agent.policy.decide(NEAR_MISS)[0], "approval_required")
         agent.policy.enabled = False
-        self.assertEqual(agent.policy.decide(["uname", "-a"])[0], "blocked")
+        self.assertEqual(agent.policy.decide(FREE_ARGV)[0], "blocked")
 
 
 class AbliteratedGateTests(unittest.TestCase):
@@ -426,6 +427,7 @@ class CodexBrainTests(unittest.TestCase):
         self.assertEqual(ChatGPTCodexBrain("chatgpt", {"codex_bin": "/nonexistent/codex"}).status().state,
                          "unavailable")
 
+    @linux_only("the stand-in codex CLI is a #!/bin/sh script, which Windows cannot run directly")
     def test_answer_usage_and_lockdown(self):
         (self.home / "signed-in").touch()
         os.environ["OPENAI_API_KEY"] = "sk-should-never-leak"

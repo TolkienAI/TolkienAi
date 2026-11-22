@@ -132,7 +132,7 @@ def _edit_in_editor(initial: str) -> str | None:
         return None
     fd, path = tempfile.mkstemp(prefix="tolkienai-prompt-", suffix=".md")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(initial)
         subprocess.run([*shlex.split(editor), path], check=False)
         with open(path, encoding="utf-8") as handle:

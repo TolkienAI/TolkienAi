@@ -17,7 +17,7 @@ import unittest
 import urllib.request
 from unittest import mock
 
-from tests.support import needs_command_sandbox
+from tests.support import needs_command_sandbox, touch_cmd, assert_private, FREE_CMD  # noqa: E402
 from tests.test_slice3 import FakeBrain, Rig  # also sets a throwaway TOLKIENAI_HOME
 from tolkienai import cli, config as config_mod, paths, service
 from tolkienai.audit import AuditError
@@ -91,7 +91,9 @@ class CrewRig(Rig):
         deadline = time.time() + timeout
         while time.time() < deadline:
             waiting = self.crew.review()
-            if waiting:
+            # The card is visible a moment before its task is marked waiting-review: wait for both, or a
+            # slower machine (Windows) catches it in between.
+            if waiting and all(w["task"] is None or w["task"]["status"] == "waiting-review" for w in waiting):
                 return waiting
             time.sleep(0.02)
         raise AssertionError("nothing appeared for review")
@@ -131,7 +133,7 @@ class BotStoreTests(unittest.TestCase):
 
     def test_the_file_is_owner_data_outside_the_repo_and_private(self):
         self.bots.add(name="Wren")
-        self.assertEqual(stat.S_IMODE(self.bots.path.stat().st_mode), 0o600)
+        assert_private(self, self.bots.path)
         self.assertEqual(paths.bots_file(), paths.home_dir() / "bots.json")
         self.assertNotIn(str(paths.REPO_ROOT), str(paths.bots_file()))
         saved = json.loads(self.bots.path.read_text())
@@ -461,15 +463,15 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertEqual(rig.brain.seen[3]["system"], system_prompt("Errin Tolkien", tools=True))   # the chief, unchanged
 
     def test_a_chat_only_bot_cannot_run_a_command_it_asks_instead(self):
-        rig = CrewRig([[("run_command", {"command": "touch made-by-wren.txt", "reason": "to save the draft"})],
-                       "I cannot run commands. To save the draft I would need: touch made-by-wren.txt — "
+        rig = CrewRig([[("run_command", {"command": touch_cmd("made-by-wren.txt"), "reason": "to save the draft"})],
+                       f"I cannot run commands. To save the draft I would need: {touch_cmd('made-by-wren.txt')} — "
                        "may I have that tool, or should the chief do it?"])
         rig.bot()
         done, _ = rig.do("save the draft to a file", bot="wren")
         self.assertFalse((rig.ws / "made-by-wren.txt").exists())             # nothing ran
         self.assertEqual(rig.queue.list(include_closed=True), [])            # and nothing was even asked of the owner
         self.assertEqual(done["tools_used"], [{"tool": "run_command", "status": "refused",
-                                               "action": "run command: touch made-by-wren.txt"}])
+                                               "action": f"run command: {touch_cmd('made-by-wren.txt')}"}])
         refused = rig.events("tool_result")[0]
         self.assertEqual((refused["status"], refused["bot"], refused["task_id"], refused["not_allowed_for_bot"]),
                          ("refused", "wren", done["id"], True))
@@ -483,7 +485,7 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertIn("tolkienai bot edit wren --tools commands", done["report"])
 
     def test_a_bot_cannot_reach_past_its_tools_even_with_some(self):
-        rig = CrewRig([[("read_file", {"path": "notes.txt"}), ("run_command", {"command": "uname -a", "reason": "x"}),
+        rig = CrewRig([[("read_file", {"path": "notes.txt"}), ("run_command", {"command": FREE_CMD, "reason": "x"}),
                         ("web_fetch", {"url": "https://example.com/"})], "done"])
         (rig.ws / "notes.txt").write_text("hello")
         rig.bot("Filer", "files things", tools="files")
@@ -494,7 +496,7 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertIn("tolkienai bot edit filer --tools files, commands, web", done["report"])
 
     def test_a_denied_approval_runs_nothing_and_the_task_shows_waiting_review_meanwhile(self):
-        rig = CrewRig([[("run_command", {"command": "touch denied.txt", "reason": "you asked"})],
+        rig = CrewRig([[("run_command", {"command": touch_cmd("denied.txt"), "reason": "you asked"})],
                        "You said no, so nothing was made."])
         rig.bot("Ada", "android stuff", tools="commands")
         task, _ = rig.crew.assign("make denied.txt", bot="ada", by="test-owner")
@@ -503,10 +505,10 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertEqual(len(waiting), 1)
         card = waiting[0]
         self.assertEqual((card["action"], card["kind"], card["status"], card["door"]),
-                         ("touch denied.txt", "command", "pending", "crew"))
+                         (touch_cmd("denied.txt"), "command", "pending", "crew"))
         self.assertEqual((card["bot"]["id"], card["bot"]["name"], card["bot"]["avatar"]["glyph"]), ("ada", "Ada", "A"))
         asked = rig.events("approval_requested")[0]
-        self.assertEqual((asked["bot"], asked["task_id"], asked["action"]), ("ada", task["id"], "touch denied.txt"))
+        self.assertEqual((asked["bot"], asked["task_id"], asked["action"]), ("ada", task["id"], touch_cmd("denied.txt")))
         self.assertEqual(card["task"], {"id": task["id"], "title": "make denied.txt", "status": "waiting-review"})
         held = rig.crew.tasks.get(task["id"])
         self.assertEqual((held["status"], held["approval_id"]), ("waiting-review", card["id"]))
@@ -517,22 +519,22 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertEqual((done["status"], done["approval_id"], done["approvals"]), ("done", None, [card["id"]]))
         self.assertFalse((rig.ws / "denied.txt").exists())
         self.assertEqual(done["tools_used"][0]["status"], "denied")
-        self.assertIn("[tool] denied   run command: touch denied.txt", done["report"])
+        self.assertIn(f"[tool] denied   run command: {touch_cmd('denied.txt')}", done["report"])
         self.assertEqual(rig.crew.review(), [])
         self.assertIn("waiting-review", [e for e, _, _ in rig.heard])
         notes = [p["note"] for p in done["progress"]]
-        self.assertTrue(any(n.startswith(f"waiting for your yes/no ({card['id']}): touch denied.txt") for n in notes))
+        self.assertTrue(any(n.startswith(f"waiting for your yes/no ({card['id']}): {touch_cmd('denied.txt')}") for n in notes))
         self.assertTrue(any("denied — nothing ran" in n for n in notes))
 
     @needs_command_sandbox
     def test_an_approved_action_runs_exactly_once_and_the_allowlist_still_runs_free(self):
-        rig = CrewRig([[("run_command", {"command": "uname -a", "reason": "which system"})],
-                       [("run_command", {"command": "touch approved.txt", "reason": "you asked"})], "Made it."])
+        rig = CrewRig([[("run_command", {"command": FREE_CMD, "reason": "which system"})],
+                       [("run_command", {"command": touch_cmd("approved.txt"), "reason": "you asked"})], "Made it."])
         rig.bot("Ada", "android stuff", tools="commands")
         task, _ = rig.crew.assign("make approved.txt", bot="ada", by="test-owner")
         worker = rig.in_background(task["id"])
         card = rig.wait_review()[0]
-        self.assertEqual(card["action"], "touch approved.txt")               # uname -a is allowlisted: it did not ask
+        self.assertEqual(card["action"], touch_cmd("approved.txt"))               # uname -a is allowlisted: it did not ask
         self.assertFalse((rig.ws / "approved.txt").exists())
         rig.queue.decide(card["id"], True, by="test-owner")
         worker.join(30)
@@ -543,7 +545,7 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertEqual(len(rig.events("approval_requested")), 1)
 
     def test_no_answer_in_time_is_a_no(self):
-        rig = CrewRig([[("run_command", {"command": "touch late.txt", "reason": "x"})], "No answer, so nothing ran."],
+        rig = CrewRig([[("run_command", {"command": touch_cmd("late.txt"), "reason": "x"})], "No answer, so nothing ran."],
                       cfg_patch={"policy": {"command_approval_timeout_s": 1}})
         rig.bot("Ada", "android stuff", tools="commands")
         done, _ = rig.do("make late.txt", bot="ada")
@@ -887,7 +889,7 @@ class CrewApiTests(unittest.TestCase):
         self.assertEqual((wrong.status, wrong.json()["code"]), (400, "bad_request"))
 
     def test_review_shows_pending_approvals_across_the_team_and_the_tap_decides(self):
-        rig = CrewRig([[("run_command", {"command": "touch from-ada.txt", "reason": "you asked"})], "Denied."])
+        rig = CrewRig([[("run_command", {"command": touch_cmd("from-ada.txt"), "reason": "you asked"})], "Denied."])
         rig.pair("Pixel", platform="android")
         rig.bot("Ada", "android stuff", tools="commands")
         self.assertEqual(rig.call("GET", "/api/v1/review").json(), {"ok": True, "count": 0, "review": []})
@@ -901,7 +903,7 @@ class CrewApiTests(unittest.TestCase):
         self.assertTrue({"id", "status", "kind", "action", "why_asked", "agent_reason", "expires_at", "expires_epoch",
                          "bot", "task"} <= set(card))
         self.assertEqual((card["action"], card["bot"]["name"], card["task"]["id"], card["task"]["status"]),
-                         ("touch from-ada.txt", "Ada", task["id"], "waiting-review"))
+                         (touch_cmd("from-ada.txt"), "Ada", task["id"], "waiting-review"))
         self.assertIsNone(review["review"][1]["task"])
         self.assertEqual(review["review"][1]["bot"]["is_chief"], True)
         self.assertNotIn("requester", card)
@@ -1129,13 +1131,13 @@ class CrewCliTests(unittest.TestCase):
             self.assertIn(word, out, argv)
 
     def test_a_task_waiting_for_approval_is_decided_with_the_usual_commands(self):
-        rig = CrewRig([[("run_command", {"command": "touch cli.txt", "reason": "you asked"})], "Denied, nothing made."])
+        rig = CrewRig([[("run_command", {"command": touch_cmd("cli.txt"), "reason": "you asked"})], "Denied, nothing made."])
         rig.bot("Ada", "android stuff", tools="commands")
         task, _ = rig.crew.assign("make cli.txt", bot="ada", by="test-owner")
         worker = rig.in_background(task["id"])
         card = rig.wait_review()[0]
         code, out = rig.cli("approvals")
-        self.assertIn("touch cli.txt", out)
+        self.assertIn(touch_cmd("cli.txt"), out)
         self.assertIn(f"asked by bot : ada · task {task['id']}", out)
         self.assertIn("waiting-review", rig.cli("task", "list")[1])
         self.assertIn(f"waiting on {card['id']}", rig.cli("task", "show", task["id"])[1])

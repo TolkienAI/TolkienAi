@@ -25,7 +25,7 @@ import stat
 import time
 from pathlib import Path, PurePosixPath
 
-from .. import paths
+from .. import hostos, paths
 from ..storage import locked, read_json, write_json
 from .base import Plugin, PluginError, Raw, route
 
@@ -72,11 +72,10 @@ def read_jailed(root: Path, relative: str, limit: int = FETCH_MAX_BYTES) -> byte
     here = root
     for part in rel.split("/"):
         here = here / part
-        try:
-            if stat.S_ISLNK(os.lstat(here).st_mode):
-                raise PluginError("That file is reached through a link; it is not served.", "forbidden")
-        except FileNotFoundError:
-            raise PluginError("That file is no longer in the workspace.", "not_found") from None
+        if not os.path.lexists(here):                    # (is_link() says False for a missing path)
+            raise PluginError("That file is no longer in the workspace.", "not_found")
+        if hostos.is_link(here):                         # a symlink — or, on Windows, a junction
+            raise PluginError("That file is reached through a link; it is not served.", "forbidden")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(here, flags)
     try:
