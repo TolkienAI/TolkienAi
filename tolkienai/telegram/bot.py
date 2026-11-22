@@ -91,6 +91,7 @@ def approval_card(req: dict) -> tuple[str, bool]:
     whole = units(action) <= _ACTION_UNITS
     lead = {"command": "Run this command line, exactly:",
             "web_fetch": "Fetch this address (read-only):",
+            "web_search": "Search the web (read-only):",
             MERGE_KIND: "Merge this build into the live code:"}.get(kind, f"Do this ({kind}):")
     lines = ["⏳ APPROVAL NEEDED — nothing runs unless you say yes", "", lead,
              action if whole else "(too long to show in full here)", ""]

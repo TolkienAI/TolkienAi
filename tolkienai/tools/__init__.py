@@ -10,6 +10,7 @@ Tools in this slice:
   list_files / read_file / write_file   only inside the workspace folder
   run_command                           approved allowlist runs; anything else asks first
   web_fetch                             GET a page the owner linked; anything else asks first
+  web_search                            read-only keyless web search (titles, links, snippets); no page is opened
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from ..storage import StorageError
 from .commands import Allowlist, CommandRunner, clean_text, shell_syntax_in
 from .files import JailError, Workspace
 from .webfetch import FetchFailed, FetchRefused, WebFetcher, check_url, linked_urls, normalise
+from .websearch import SearchFailed, WebSearcher
 
 log = logs.get("tools")
 
@@ -66,6 +68,11 @@ SPECS = [
                           "post, submit forms, log in, send headers or cookies, or buy anything. Pages the owner "
                           "linked are read directly; any other address needs the owner's approval first.",
              _obj({"url": {"type": "string", "description": "The full http(s) address of the page."}}, ["url"])),
+    ToolSpec("web_search", "Search the public web and return up to 8 results, each a title, a URL and a snippet. "
+                           "Read-only: it only sends your query text to a search engine and lists what comes back; "
+                           "it opens no page (use web_fetch for that) and cannot log in or buy anything. Quote the "
+                           "URL you relied on. Never put passwords or keys in the query.",
+             _obj({"query": {"type": "string", "description": "What to search for, in plain words."}}, ["query"])),
 ]
 _ARGS = {spec.name: (set(spec.parameters["properties"]), set(spec.parameters["required"])) for spec in SPECS}
 
@@ -94,7 +101,7 @@ class ToolContext:
 class ToolGate:
     def __init__(self, cfg: dict, *, audit: AuditLog | None = None, approvals: ApprovalQueue | None = None,
                  workspace: Workspace | None = None, runner: CommandRunner | None = None,
-                 allowlist: Allowlist | None = None, fetcher: WebFetcher | None = None, redact=None):
+                 allowlist: Allowlist | None = None, fetcher: WebFetcher | None = None, searcher: WebSearcher | None = None, redact=None):
         self.cfg = cfg
         tools_cfg = cfg.get("tools") or {}
         policy = cfg["policy"]
@@ -112,9 +119,11 @@ class ToolGate:
         self.allowlist = allowlist or Allowlist()
         self.runner = runner or CommandRunner(policy.get("sandbox") or {}, self.workspace.root)
         self.fetcher = fetcher or WebFetcher(tools_cfg.get("web_fetch") or {})
+        self.searcher = searcher or WebSearcher(tools_cfg.get("web_search") or {})
+        self._redact = redact or (lambda text: text)
         self._handlers = {"list_files": self._list_files, "read_file": self._read_file,
                           "write_file": self._write_file, "run_command": self._run_command,
-                          "web_fetch": self._web_fetch}
+                          "web_fetch": self._web_fetch, "web_search": self._web_search}
         # Told about every finished tool call (name, args, context, status, result) — e.g. the Artifacts
         # plugin noting which turn wrote which file. A listener can never change or stop a result.
         self.listeners: list = []
@@ -245,7 +254,8 @@ class ToolGate:
     _ASK_EFFECTS = {"list_files": "lists one folder inside the workspace folder; nothing is changed",
                     "read_file": "reads one file inside the workspace folder; nothing is changed",
                     "write_file": "creates or overwrites one file inside the workspace folder",
-                    "web_fetch": "one read-only GET; no cookies, no login, no form data"}
+                    "web_fetch": "one read-only GET; no cookies, no login, no form data",
+                    "web_search": "sends the query text to a search engine; read-only, opens no page"}
 
     def _ask_first(self, name: str, args: dict, ctx: ToolContext, base: dict, extra: dict) -> tuple[str, dict]:
         """The owner asked to approve every use of this tool by this bot: ask, and run it once on a yes.
@@ -284,6 +294,8 @@ class ToolGate:
             return f"run command: {args.get('command')}"
         if name == "web_fetch":
             return f"GET {_no_credentials(args.get('url'))}"
+        if name == "web_search":
+            return f"search the web for: {str(args.get('query'))[:200]}"
         if name in self._extra:
             try:
                 return str(self._extra[name]["action"](args))
@@ -469,6 +481,27 @@ class ToolGate:
         if result.get("readable"):
             result["note"] = _UNTRUSTED
         return "ok", result
+
+    # -- web search ---------------------------------------------------------------
+    def _web_search(self, args, ctx, base, extra):
+        """Read-only and keyless: the query goes to one fixed provider, nothing else is contacted. Not asked
+        about per call (the destination is fixed, so there is no address to vet); the owner's web switch turns
+        it off, and a bot's "ask first" permission still puts every search in front of the owner."""
+        query = self._redact(args["query"]).strip()  # a secret the brain pasted in never leaves the machine
+        extra.update(method="POST", provider="duckduckgo", decision="allowed")
+        try:
+            found = self.searcher.search(query)
+        except SearchFailed as exc:
+            extra["search_error"] = str(exc)
+            return "error", {"error": f"Web search failed: {exc}. Tell the owner; do not invent results."}
+        for item in found["results"]:
+            for key in ("title", "url", "snippet"):
+                item[key] = self._redact(item[key])
+        extra.update(results=found["count"])
+        lines = [f"{n}. {r['title']}\n   {r['url']}\n   {r['snippet']}" for n, r in enumerate(found["results"], 1)]
+        return "ok", {"query": found["query"], "provider": found["provider"], "count": found["count"],
+                      "results": found["results"], "text": "\n".join(lines)[: self.max_result_chars],
+                      "note": _UNTRUSTED + " Snippets come from third-party pages."}
 
 
 __all__ = ["SPECS", "ToolContext", "ToolGate", "describe"]

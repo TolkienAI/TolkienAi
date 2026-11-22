@@ -9,7 +9,7 @@ from __future__ import annotations
 
 # Which leash paragraph each tool belongs to (the crew slice gives a bot a subset).
 TOOL_FAMILIES = {"list_files": "files", "read_file": "files", "write_file": "files",
-                 "run_command": "commands", "web_fetch": "web"}
+                 "run_command": "commands", "web_fetch": "web", "web_search": "web"}
 FAMILY_WORDS = {"files": "files in the workspace folder", "commands": "running commands", "web": "reading web pages"}
 
 JOB = (
