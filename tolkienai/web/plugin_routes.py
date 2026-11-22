@@ -140,7 +140,8 @@ class PluginRouter:
 
     def _table(self):
         from .settings_routes import SETTINGS_ROUTES
-        return [(None, r) for r in CORE_ROUTES + SETTINGS_ROUTES] + self.registry.routes()
+        from .provider_routes import PROVIDER_ROUTES   # providers slice: LAST in the mount list
+        return [(None, r) for r in CORE_ROUTES + SETTINGS_ROUTES + PROVIDER_ROUTES] + self.registry.routes()
 
     def knows(self, path: str) -> bool:
         return any(r.pattern.match(path) for _, r in self._table())
