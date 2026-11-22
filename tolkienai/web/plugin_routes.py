@@ -142,7 +142,8 @@ class PluginRouter:
         from .settings_routes import SETTINGS_ROUTES
         from .provider_routes import PROVIDER_ROUTES   # providers slice: LAST in the mount list
         from .router_routes import ROUTER_ROUTES      # decision layer: settings, credits, extraction, rooms
-        return [(None, r) for r in CORE_ROUTES + SETTINGS_ROUTES + PROVIDER_ROUTES + ROUTER_ROUTES] + self.registry.routes()
+        from .vault_routes import VAULT_ROUTES
+        return [(None, r) for r in CORE_ROUTES + SETTINGS_ROUTES + PROVIDER_ROUTES + ROUTER_ROUTES + VAULT_ROUTES] + self.registry.routes()
 
     def knows(self, path: str) -> bool:
         return any(r.pattern.match(path) for _, r in self._table())

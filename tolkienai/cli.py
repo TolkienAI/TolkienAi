@@ -579,6 +579,38 @@ def cmd_telegram(args) -> int:
     return 0
 
 
+def cmd_vault_migrate(args) -> int:
+    """Import secrets.env into the encrypted vault (creating it if needed). Never deletes secrets.env."""
+    from .secrets import Secrets
+    from .vault import VaultError
+    secrets = Secrets()
+    if not secrets.file_values():
+        print(f"Nothing to migrate: no keys found in {secrets.display_path}"
+              + (f" ({secrets.problem})" if secrets.problem else "") + ".")
+        return 1
+    vault = secrets.vault
+    try:
+        if vault.exists:
+            vault.unlock(getpass.getpass("Vault passphrase: "))
+        else:
+            first = getpass.getpass("Choose a vault passphrase (8+ characters): ")
+            if getpass.getpass("Again: ") != first:
+                print("The two passphrases differ. Nothing was changed.")
+                return 2
+            vault.create(first)
+        result = vault.import_env(secrets.file_values())
+    except VaultError as exc:
+        print(f"{exc}")
+        return 2
+    print(f"Imported {len(result['imported'])} key(s): {', '.join(result['imported']) or 'none'}")
+    if result["already_in_vault"]:
+        print(f"Already in the vault (left as they were): {', '.join(result['already_in_vault'])}")
+    print(f"\nYour keys are now encrypted in {vault.path}.\n"
+          f"NEXT STEP (yours — TolkienAI will not do it): once you have unlocked the vault in the app and checked "
+          f"your brains are Ready, delete the plaintext file:\n    rm {secrets.path}")
+    return 0
+
+
 def cmd_backup(args) -> int:
     """Hermes parity: Backup & Transfer from the terminal (the same snapshot code as /snapshot)."""
     from pathlib import Path
@@ -851,6 +883,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file", nargs="?", help="export: where to write it; import: the backup file")
     p.add_argument("--yes", action="store_true", help="import: really restore (otherwise it only says what it would do)")
     p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("vault-migrate", help="import secrets.env into the encrypted vault (you delete the file after)")
+    p.set_defaults(func=cmd_vault_migrate)
 
     p = sub.add_parser("connect", help="reach a TolkienAI backend: local, remote (by address) or via SSH")
     p.add_argument("mode", choices=["local", "remote", "ssh", "list"])
