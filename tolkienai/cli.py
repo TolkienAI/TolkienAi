@@ -644,8 +644,85 @@ def cmd_mcp_stdio(args) -> int:
     return stdio_bridge(args.url or DEFAULT_URL, token, sys.stdin, sys.stdout)
 
 
+SHORT_LIST = ("test-chat", "approvals", "pair", "nodes", "status", "brains", "usage", "audit")
+
+
+def chunk_pages(lines: list[str], height: int) -> list[list[str]]:
+    """Split lines into screenfuls of at most `height` lines (always at least 1)."""
+    height = max(1, height)
+    return [lines[i:i + height] for i in range(0, len(lines), height)]
+
+
+def builtin_pager(text: str, height: int, out=None, inp=None) -> None:
+    """One screenful at a time. Enter = next page, q = quit."""
+    out = out or sys.stdout
+    inp = inp or sys.stdin
+    pages = chunk_pages(text.splitlines(), height - 1)  # keep a row for the prompt
+    for n, page in enumerate(pages):
+        out.write("\n".join(page) + "\n")
+        if n == len(pages) - 1:
+            break
+        out.write("-- more (Enter = next page, q = quit) --")
+        out.flush()
+        try:
+            answer = inp.readline()
+        except (KeyboardInterrupt, EOFError):
+            answer = "q"
+        out.write("\r" + " " * 42 + "\r")
+        if not answer or answer.strip().lower().startswith("q"):
+            break
+
+
+def page_text(text: str) -> None:
+    """Show `text`; page it only when a person is reading (stdout is a terminal) and it is taller
+    than the screen. Piped or redirected output is printed whole, exactly as before."""
+    import os
+    import shutil
+    import subprocess
+    if not sys.stdout.isatty():
+        sys.stdout.write(text)
+        return
+    height = shutil.get_terminal_size((80, 24)).lines
+    if len(text.splitlines()) < height:
+        sys.stdout.write(text)
+        return
+    cmd = None
+    pager = os.environ.get("PAGER", "").strip()
+    if pager:
+        import shlex
+        cmd = shlex.split(pager)
+    elif shutil.which("less"):
+        cmd = ["less", "-F", "-X"]
+    if cmd:
+        try:
+            subprocess.run(cmd, input=text.encode("utf-8"), check=False)
+            return
+        except OSError:
+            pass
+    builtin_pager(text, height)
+
+
+class _PagedHelp(argparse._HelpAction):
+    def __call__(self, parser, namespace, values, option_string=None):
+        page_text(parser.format_help())
+        parser.exit()
+
+
+def short_help(sub) -> str:
+    """The 'most used' list: real subcommands with the help text already on their parsers."""
+    helps = {a.dest: a.help for a in sub._choices_actions}
+    names = [n for n in SHORT_LIST if n in helps]
+    width = max(len(n) for n in names)
+    lines = ["Most used commands:"] + [f"  {n:<{width}}  {helps[n]}" for n in names]
+    lines.append("")
+    lines.append("Full list: tolkienai --help")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse")
+    parser = argparse.ArgumentParser(prog="tolkienai", description="TolkienAI — Dreamed by Tolkien · Coded by Muse",
+                                     add_help=False)
+    parser.add_argument("-h", "--help", action=_PagedHelp, help="show this help message and exit")
     parser.add_argument("--version", action="version", version=f"tolkienai {__version__}")
     parser.add_argument("--quiet", "-q", action="store_true", help="no startup banner")
     sub = parser.add_subparsers(dest="command")
@@ -760,7 +837,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import splash
         if splash.should_show(quiet=args.quiet):
             _splash()
-        parser.print_help()
+        sys.stdout.write(short_help(sub))
         return 0
     try:
         return args.func(args)
