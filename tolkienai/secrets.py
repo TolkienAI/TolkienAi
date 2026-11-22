@@ -9,7 +9,7 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
-from . import paths
+from . import paths, vault as vault_mod
 
 
 class SecretsError(Exception):
@@ -53,14 +53,28 @@ class Secrets:
                 self._values[key.strip()] = value
         self.loaded = True
 
+    @property
+    def vault(self) -> "vault_mod.Vault":
+        """The vault beside this secrets file (the one process-wide instance for that file)."""
+        return vault_mod.shared(vault_mod.vault_path_for(self.path))
+
+    def file_values(self) -> dict[str, str]:
+        """Only what is in the plaintext secrets.env (used by the migration and the status view)."""
+        return dict(self._values)
+
+    def _merged(self) -> dict[str, str]:
+        """secrets.env overlaid by the vault's keys while the vault is unlocked (the vault wins). Read live on
+        every call, so unlocking or adding a key needs no restart and no reload."""
+        return {**self._values, **self.vault.overlay()}
+
     def get(self, name: str) -> str | None:
-        return self._values.get(name)
+        return self._merged().get(name)
 
     def has(self, name: str) -> bool:
-        return name in self._values
+        return name in self._merged()
 
     def names(self) -> list[str]:
-        return sorted(self._values)
+        return sorted(self._merged())
 
     @property
     def display_path(self) -> str:
@@ -71,7 +85,7 @@ class Secrets:
             return str(self.path)
 
     def redact(self, text: str) -> str:
-        for value in self._values.values():
+        for value in [*self._values.values(), *self.vault.secret_values()]:
             if len(value) >= 6 and value in text:
                 text = text.replace(value, "[REDACTED]")
         return text
