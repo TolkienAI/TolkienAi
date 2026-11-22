@@ -61,7 +61,7 @@ class ClaudeAgentBrain(Brain):
                                "Install it: pip install claude-agent-sdk (Python 3.10+).")
         if not self._secrets.has(KEY_NAME):
             why = self._secrets.problem or f"{KEY_NAME} is not in the secrets file"
-            return BrainStatus("sign_in_required", why, f"Add {KEY_NAME}=... to {self._secrets.path} (mode 600).")
+            return BrainStatus("sign_in_required", why, f"Add {KEY_NAME}=... to {self._secrets.display_path} (mode 600).")
         return BrainStatus("ready", f"key present; model {self.model}")
 
     # -- the pieces the SDK needs (pure: testable with a fake SDK) -----------
@@ -151,7 +151,7 @@ class ClaudeAgentBrain(Brain):
                     failure = str(getattr(item, "result", "") or "the turn failed")[:300]
         if failure:
             if "401" in failure or "authentication" in failure.lower() or "api key" in failure.lower():
-                raise BrainNotReady(f"Anthropic rejected the key: {failure}", f"Check {KEY_NAME} in {self._secrets.path}.",
+                raise BrainNotReady(f"Anthropic rejected the key: {failure}", f"Check {KEY_NAME} in {self._secrets.display_path}.",
                                     before_output=not texts)
             raise BrainError(f"Claude Agent error: {failure}", before_output=not texts)
         if not texts:

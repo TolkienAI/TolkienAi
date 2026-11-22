@@ -54,7 +54,7 @@ class GeminiBrain(Brain):
         if not self._secrets.has(KEY_NAME):
             why = self._secrets.problem or f"{KEY_NAME} is not in the secrets file"
             return BrainStatus("sign_in_required", why,
-                               f"Add {KEY_NAME}=... to {self._secrets.path} (mode 600).")
+                               f"Add {KEY_NAME}=... to {self._secrets.display_path} (mode 600).")
         return BrainStatus("ready", f"key present; model {self.model}")
 
     def send(self, messages: list[Message], system: str,
@@ -195,5 +195,5 @@ class GeminiBrain(Brain):
             return error
         if exc.code in (401, 403) or "API key" in message:
             return BrainNotReady(f"Gemini rejected the key (HTTP {exc.code}): {message}",
-                                 f"Check {KEY_NAME} in {self._secrets.path}.")
+                                 f"Check {KEY_NAME} in {self._secrets.display_path}.")
         return BrainError(f"Gemini error (HTTP {exc.code}): {message}", before_output=True)

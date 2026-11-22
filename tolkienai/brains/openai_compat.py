@@ -86,10 +86,13 @@ class OpenAICompatBrain(Brain):
         return str(self.cfg.get("key_name") or self.default_key_name)
 
     def status(self) -> BrainStatus:
+        if not self.key_name:
+            return BrainStatus("unavailable", "no key name is set for this provider",
+                               "Set key_name for this provider in the config.")
         if not self._secrets.has(self.key_name):
             why = self._secrets.problem or f"{self.key_name} is not in the secrets file"
             return BrainStatus("sign_in_required", why,
-                               f"Add {self.key_name}=... to {self._secrets.path} (mode 600).")
+                               f"Add {self.key_name}=... to {self._secrets.display_path} (mode 600).")
         problem = base_url_problem(self.base_url)
         if problem:
             return BrainStatus("unavailable", problem, "Set base_url for this provider in the config.")
@@ -200,7 +203,7 @@ class OpenAICompatBrain(Brain):
         words, needs_owner = http_error_words(exc.code, self.provider_name)
         if needs_owner:
             return BrainNotReady(f"{words} (HTTP {exc.code}): {message}",
-                                 f"Check {self.key_name} in {self._secrets.path}.")
+                                 f"Check {self.key_name} in {self._secrets.display_path}.")
         return BrainError(f"{words}: {message}", before_output=True)
 
     def ping(self, opener=urllib.request.urlopen) -> BrainStatus:
@@ -218,7 +221,7 @@ class OpenAICompatBrain(Brain):
             if exc.code == 404:           # some gateways have no /models; the key was not refused
                 return BrainStatus("ready", f"key present; {self.provider_name} has no model list to check")
             return BrainStatus("sign_in_required" if needs_owner else "unavailable", words,
-                               f"Check {self.key_name} in {self._secrets.path}." if needs_owner else "")
+                               f"Check {self.key_name} in {self._secrets.display_path}." if needs_owner else "")
         except (urllib.error.URLError, TimeoutError, OSError):
             return BrainStatus("unavailable", "no network (could not reach " + self.provider_name + ")", "")
         return BrainStatus("ready", f"key accepted; model {self.model}")

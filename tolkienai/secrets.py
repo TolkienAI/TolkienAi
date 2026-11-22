@@ -62,6 +62,14 @@ class Secrets:
     def names(self) -> list[str]:
         return sorted(self._values)
 
+    @property
+    def display_path(self) -> str:
+        """The secrets file as the owner sees it: the home directory shown as ~, never the resolved username."""
+        try:
+            return "~/" + str(self.path.relative_to(Path.home()))
+        except ValueError:
+            return str(self.path)
+
     def redact(self, text: str) -> str:
         for value in self._values.values():
             if len(value) >= 6 and value in text:

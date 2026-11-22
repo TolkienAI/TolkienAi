@@ -112,7 +112,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["nodes"]["paired"], [])
         self.assertFalse(cfg["doors"]["public_tryit"]["enabled"])
         for brain in cfg["brains"].values():
-            self.assertEqual(brain["pricing"]["input_per_mtok_usd"], 0.0)
+            # no price is ever invented: either an explicit 0.0 or no pricing block at all (unpriced)
+            self.assertEqual((brain.get("pricing") or {}).get("input_per_mtok_usd", 0.0), 0.0)
 
     def test_owner_override_merges(self):
         cfg = self._load_with({"agent": {"default_brain": "chatgpt"}})
