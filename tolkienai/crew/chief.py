@@ -424,14 +424,13 @@ class Crew:
 
     def _statement(self, task: dict, bot: dict, brain) -> str:
         """What the chief says when it hands a task over. It always names the bot."""
-        role = f" ({bot['role']})" if bot["role"] and not bot["is_chief"] else ""
         if bot["is_chief"]:
             said = (f"I am keeping this one myself — {task['routing']}." if task["how"] == "role-match"
                     else "I am taking this one myself.")
         elif task["how"] == "role-match":
-            said = f"I picked {bot['name']}{role} for this: {task['routing']}."
+            said = f"I picked {bot['name']} for this: {task['routing']}."
         else:
-            said = f"Handing this to {bot['name']}{role}."
+            said = f"Handing this to {bot['name']}."
         plan = task.get("delegation") or {}
         if plan.get("route"):
             said += f" Model route: {plan['route']} (the {plan['brain']} brain) — {plan.get('route_why', '')}.".replace(

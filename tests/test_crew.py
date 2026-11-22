@@ -369,12 +369,12 @@ class RoutingTests(unittest.TestCase):
 
     def test_the_chief_always_names_the_bot_it_handed_the_task_to(self):
         task, said = self.crew.assign("draft the post", bot="wren", by="test-owner")
-        self.assertIn("Handing this to Wren (drafts blog posts and essays)", said)
+        self.assertIn("Handing this to Wren", said)
         self.assertIn(task["id"], said)
         self.assertEqual((task["how"], task["routing"], task["by"], task["owner"]),
                          ("explicit", "you named it", "test-owner", "owner"))
         task, said = self.crew.assign("fix the android build")
-        self.assertIn("I picked Ada Byte (android stuff and app builds) for this", said)
+        self.assertIn("I picked Ada Byte for this", said)
         self.assertEqual((task["bot"], task["how"], task["owner"]), ("ada-byte", "role-match", "chief"))
         task, said = self.crew.assign("fix another android build")
         self.assertIn("Ada Byte has 1 task(s) ahead of it, and works one at a time", said)
@@ -848,7 +848,7 @@ class CrewApiTests(unittest.TestCase):
         task = body["task"]
         self.assertEqual((task["status"], task["bot"], task["title"], task["door"], task["how"]),
                          ("queued", "wren", "draft the post", "app", "explicit"))
-        self.assertIn("Handing this to Wren (drafts blog posts)", body["chief"])
+        self.assertIn("Handing this to Wren", body["chief"])
         self.assertNotIn("runner", task)
         self.assertEqual(rig.brain.calls, 0)                                  # the call returned at once
         self.assertEqual(rig.call("GET", "/api/status").json()["crew"],
@@ -880,7 +880,7 @@ class CrewApiTests(unittest.TestCase):
         picked = rig.call("POST", "/api/v1/bots/chief/tasks", {"text": "fix the android build", "delegate": True}).json()
         self.assertEqual((picked["task"]["bot"], picked["task"]["how"], picked["bot"]["name"]),
                          ("ada", "role-match", "Ada"))
-        self.assertIn("I picked Ada (android stuff) for this", picked["chief"])
+        self.assertIn("I picked Ada for this", picked["chief"])
         kept = rig.call("POST", "/api/v1/bots/chief/tasks", {"text": "summarise my day"}).json()
         self.assertEqual((kept["task"]["bot"], kept["task"]["how"]), ("chief", "explicit"))
         wrong = rig.call("POST", "/api/v1/bots/ada/tasks", {"text": "x", "delegate": True})
@@ -1095,13 +1095,13 @@ class CrewCliTests(unittest.TestCase):
         rig.bot("Ada", "android stuff")
         code, out = rig.cli("task", "assign", "--bot", "wren", "--run", "draft", "the", "post")
         self.assertEqual(code, 0)
-        self.assertIn("TolkienAI> Handing this to Wren (drafts blog posts).", out)
+        self.assertIn("TolkienAI> Handing this to Wren.", out)
         self.assertIn("Wren started on the gemini brain", out)                # progress, not silence
         self.assertIn("TolkienAI> Wren (drafts blog posts) finished task", out)
         self.assertIn("Here is the draft.", out)
         code, out = rig.cli("task", "assign", "fix the android build")
         self.assertEqual(code, 0)
-        self.assertIn("I picked Ada (android stuff) for this", out)
+        self.assertIn("I picked Ada for this", out)
         self.assertIn("Queued as t-", out)
         task_id = rig.crew.tasks.list(statuses=("queued",))[0]["id"]
         self.assertIn("queued", rig.cli("task", "list")[1])

@@ -119,8 +119,8 @@ _TEMPLATE_PART_PATH = re.compile(r"^/api/v1/templates/([a-z0-9][a-z0-9-]{0,47})/
 _SETTINGS_SECTIONS = ("identity", "soul", "model", "permissions", "access", "voice")
 KNOWN_BRAINS = (("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("radium", "Radium"))
 _NOT_CONFIGURED = {
-    "radium": "There is no Radium brain in this service yet: no Radium adapter is built, and no RADIUM_API_KEY "
-              "is set in ~/.tolkienai/secrets.env. It cannot be picked until both exist.",
+    "radium": "No Radium brain in this service yet — no adapter is built and no RADIUM_API_KEY "
+              "is set in ~/.tolkienai/secrets.env.",
 }
 LIBRARY_MAX_FILES = 500
 LIBRARY_MAX_DEPTH = 6
