@@ -907,7 +907,7 @@ class GeminiToolCallingTests(unittest.TestCase):
         response = tool_turn["parts"][0]["functionResponse"]
         self.assertEqual((response["name"], response["id"]), ("run_command", "fc-1"))
         self.assertEqual(response["response"]["status"], "ok")
-        self.assertIn(os.environ.get("COMPUTERNAME", "").lower() if WINDOWS else "Filesystem",
+        self.assertIn(os.environ.get("COMPUTERNAME", "").lower() if WINDOWS else "Linux",
                       response["response"]["stdout"].lower() if WINDOWS else response["response"]["stdout"])
         self.assertEqual(rig.events("tool_result")[-1]["allowlist_id"], FREE_ID)
 
