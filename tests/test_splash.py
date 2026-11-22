@@ -130,21 +130,24 @@ class WhenItShowsTests(unittest.TestCase):
         code, out = run_cli()
         self.assertEqual(code, 0)
         self.assertIn("Available Tools", out)
-        self.assertIn("usage: tolkienai", out)
+        self.assertIn("Full list: tolkienai --help", out)
+        self.assertNotIn("usage: tolkienai", out)
 
     def test_no_banner_when_piped(self):
         code, out = run_cli(tty=False)
         self.assertEqual(code, 0)
         self.assertNotIn("Available Tools", out)
         self.assertNotIn("█", out)
-        self.assertIn("usage: tolkienai", out)
+        self.assertIn("Full list: tolkienai --help", out)
+        self.assertNotIn("usage: tolkienai", out)
 
     def test_quiet_suppresses_it(self):
         for argv in (["--quiet"], ["-q"]):
             code, out = run_cli(*argv)
             self.assertEqual(code, 0)
             self.assertNotIn("Available Tools", out)
-            self.assertIn("usage: tolkienai", out)
+            self.assertIn("Full list: tolkienai --help", out)
+        self.assertNotIn("usage: tolkienai", out)
 
     def test_subcommands_never_show_it(self):
         with self.assertRaises(SystemExit):
@@ -191,7 +194,7 @@ class WhenItShowsTests(unittest.TestCase):
                 mock.patch.object(cli, "_agent", lambda: None), mock.patch.object(cli, "_nodes", lambda: None), \
                 mock.patch("sys.stdout", TTY()) as out:
             self.assertEqual(cli.main([]), 0)
-            self.assertIn("usage: tolkienai", out.getvalue())
+            self.assertIn("Full list: tolkienai --help", out.getvalue())
 
 
 if __name__ == "__main__":
