@@ -67,6 +67,17 @@
     $("counter").textContent = "Token counter: pair this browser to see it.";
   }
 
+  // A QR code opens this page as /?code=XXXX-XXXX&name=...: fill the form in, but never submit it.
+  function prefillPairing() {
+    const query = new URLSearchParams(window.location.search);
+    const code = (query.get("code") || "").trim();
+    const name = (query.get("name") || "").trim();
+    if (!code && !name) return;
+    if (code) $("pair-code").value = code.slice(0, 12);
+    if (name) $("pair-name").value = name.slice(0, 40);
+    if (code) $("pair-help").textContent = "The code came from the QR code. Tap Pair to finish; it works once, for ten minutes.";
+  }
+
   async function pair(event) {
     event.preventDefault();
     $("pair-error").textContent = "";
@@ -472,6 +483,7 @@
   }
 
   $("pair-form").addEventListener("submit", pair);
+  prefillPairing();
   $("chat-form").addEventListener("submit", onChatSubmit);
   $("chat-text").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); $("chat-form").requestSubmit(); }

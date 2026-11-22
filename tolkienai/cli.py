@@ -481,18 +481,46 @@ def _nodes() -> NodeStore:
 
 
 def cmd_pair(args) -> int:
+    from . import qr as qrmod
     caps = [c.strip() for c in str(args.capabilities).split(",") if c.strip()]
     try:
+        base_override = qrmod.check_address(args.address) if args.address else None
         made = _nodes().new_code(args.name, caps)
-    except NodeError as exc:
+    except (NodeError, qrmod.QrError) as exc:
         print(f"Not done: {exc}")
         return 1
     cfg = load_config()
+    local = f"http://{cfg['service']['bind']}:{cfg['service']['port']}/"
+    note = None
+    if base_override:
+        base = base_override
+    else:
+        base, note = qrmod.default_base(local)
+    url = qrmod.pairing_url(base, made["code"], args.name)
+    show_qr = sys.stdout.isatty() and not args.no_qr
+    if show_qr:
+        try:
+            code_art = qrmod.make_qr(url)
+        except ValueError:
+            code_art, note = None, "the pairing URL is too long for a QR code"
+            show_qr = False
     print(f"Pairing code:  {made['code']}\n"
-          f"  good for {made['ttl_s'] // 60} minutes and for one device · gives: {', '.join(made['capabilities'])}\n"
-          f"  in a browser on your tailnet, open the TolkienAI page and type the code;\n"
-          f"  on this machine the page is http://{cfg['service']['bind']}:{cfg['service']['port']}/\n"
-          "The code is shown only here. It is not a password for anything else, and it is not stored.")
+          f"  good for {made['ttl_s'] // 60} minutes and for one device · gives: {', '.join(made['capabilities'])}")
+    if show_qr:
+        print("  scan this with the phone camera or the TolkienAI app:\n")
+        print(qrmod.render_ascii(code_art))
+        print()
+    print(f"  in a browser on your tailnet, open the TolkienAI page and type the code;\n"
+          f"  on this machine the page is {local}\n"
+          f"  pairing URL (what the QR code holds):  {url}")
+    if note:
+        print(f"  note: {note}")
+    if args.open:
+        try:
+            print("  " + qrmod.open_png(qrmod.make_qr(url)))
+        except (OSError, ValueError) as exc:
+            print(f"  --open: could not make the picture ({exc})")
+    print("The code is shown only here. It is not a password for anything else, and it is not stored.")
     return 0
 
 
@@ -721,6 +749,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", default="", help='a name for the device, e.g. "laptop browser"')
     p.add_argument("--capabilities", default=",".join(CAPABILITIES), metavar="LIST",
                    help=f"what the device may do, comma-separated (default: {','.join(CAPABILITIES)})")
+    p.add_argument("--no-qr", action="store_true", help="no QR code: print the code and the pairing URL as text")
+    p.add_argument("--address", metavar="URL", default="",
+                   help="the address the QR code points at (default: this machine's Tailscale Serve URL), "
+                        "e.g. http://203.0.113.10:8082")
+    p.add_argument("--open", action="store_true", help="also open a picture of the QR code on this machine's screen")
     p.set_defaults(func=cmd_pair)
 
     p = sub.add_parser("nodes", help="list paired devices")
