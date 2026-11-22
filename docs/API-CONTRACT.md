@@ -988,3 +988,17 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   `POST /api/v1/sessions/{id}/close` (`approvals`) → `{"ok", "closed", "approvals_abandoned", "note"}` — the
   conversation is closed and kept (never deleted): its waiting approvals are abandoned, its /queue and /steer
   emptied, and it is no longer listed.
+
+## 20. Gmail — plugin `gmail` (agent tools + setup routes) **(added)**
+
+Needs `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` in `secrets.env`. Code: `tolkienai/plugins/gmail.py`; tests:
+`tests/test_gmail.py`; guide: `docs/GMAIL-SETUP.md`. Scopes: `gmail.readonly`, `gmail.send` only.
+
+- Tools (offered while the plugin is on AND connected; never to a crew bot): `search_mail {query?, label?,
+  max_results?}`, `read_mail {id}`, `send_mail {to, subject, body, cc?, reason?}`. `send_mail` always asks:
+  approval kind `gmail_send`, the action text carries the whole message, and a mismatch sends nothing.
+- `GET /api/v1/gmail` (`chat`) → `{"ok", "state", "detail", "connected", "email", "scopes", "redirect_uri"}`.
+- `POST /api/v1/gmail/authorize` (`approvals`) → `{"ok", "auth_url", "scopes", "redirect_uri", "next"}`;
+  `POST /api/v1/gmail/complete` `{"code"}` (a bare code or the whole redirected address) → `{"ok", "gmail"}`;
+  `POST /api/v1/gmail/disconnect` → `{"ok", "gmail"}`. Without the secrets: `409 conflict`.
+- Tokens: `~/.tolkienai/gmail-token.json`, mode 600. Whatever the read tools return goes to the brain.
