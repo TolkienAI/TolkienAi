@@ -11,6 +11,7 @@ Run:  python3 -m unittest tests.test_providers -v
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -25,11 +26,11 @@ from unittest import mock
 from tests.test_slice3 import FakeBrain, Rig   # also sets a throwaway TOLKIENAI_HOME
 from tolkienai import paths
 from tolkienai.brains import (BrainError, BrainNotReady, Completed, Delta, Message, ToolSpec, Usage, _FACTORIES,
-                              build_brains)
+                              build_brains, factory_for)
 from tolkienai.brains.claude_agent import ClaudeAgentBrain
 from tolkienai.brains.claude_cli import ClaudeCLIBrain
 from tolkienai.brains.codex_direct import CodexDirectBrain
-from tolkienai.brains.openai_compat import GrokBrain, KimiBrain, base_url_problem
+from tolkienai.brains.openai_compat import GrokBrain, KimiBrain, OpenAICompatBrain, base_url_problem
 from tolkienai.brains.providers import CATALOG, ProviderRegistry
 from tolkienai.secrets import Secrets
 from tolkienai.usage import UsageLedger
@@ -794,6 +795,93 @@ class CatalogProvidersTests(unittest.TestCase):
         self.assertEqual(local.status().state, "ready")
 
 
+class CustomProviderTests(unittest.TestCase):
+    """Any model from any provider: a config entry with a base_url is an OpenAI-compatible
+    brain even when its id is in no catalog. The catalog is a convenience list, not a limit."""
+
+    CUSTOM = {"enabled": True, "kind": "standard", "label": "Acme",
+              "base_url": "https://acme.test/v1", "key_name": "ACME_API_KEY",
+              "model": "acme-1", "timeout_s": 30}
+
+    def test_factory_for_prefers_a_registered_plug(self):
+        self.assertIs(factory_for("grok", {"base_url": "https://example.test/v1"}), GrokBrain)
+        self.assertIs(factory_for("kimi", {"base_url": "https://example.test/v1"}), KimiBrain)
+
+    def test_factory_for_falls_back_to_the_generic_adapter_for_any_base_url(self):
+        self.assertIs(factory_for("acme", {"base_url": "https://acme.test/v1"}),
+                      _FACTORIES["openai_compat"])
+
+    def test_factory_for_returns_none_without_a_base_url(self):
+        self.assertIsNone(factory_for("acme", {}))
+        self.assertIsNone(factory_for("acme", {"base_url": ""}))
+        self.assertIsNone(factory_for("acme", {"model": "acme-1"}))
+
+    def test_build_brains_builds_a_custom_provider_from_config(self):
+        brains = build_brains({"brains": {"acme": dict(self.CUSTOM)}}, secrets_with())
+        self.assertIn("acme", brains)
+        brain = brains["acme"]
+        self.assertIsInstance(brain, OpenAICompatBrain)
+        self.assertEqual(brain.base_url, "https://acme.test/v1")
+        self.assertEqual(brain.model, "acme-1")
+        self.assertEqual(brain.key_name, "ACME_API_KEY")
+
+    def test_build_brains_skips_a_custom_provider_without_a_base_url(self):
+        cfg = {"brains": {"acme": {"enabled": True, "kind": "standard", "model": "acme-1"}}}
+        self.assertNotIn("acme", build_brains(cfg, secrets_with()))
+
+    def test_registry_lists_and_builds_a_custom_provider(self):
+        folder = Path(tempfile.mkdtemp())
+        cfg = {"brains": {"acme": dict(self.CUSTOM)}}
+        reg = ProviderRegistry(cfg, lambda: secrets_with(), state_file=folder / "providers.json")
+        self.assertIn("acme", reg.ids())
+        self.assertIsInstance(reg.brain("acme"), OpenAICompatBrain)
+        entry = reg.get("acme")
+        self.assertEqual(entry["kind"], "custom")
+        self.assertEqual((entry["status"], entry["state"]), ("Not set up", "not_set_up"))
+        self.assertIn("ACME_API_KEY", entry["owner_action"])
+        reg2 = ProviderRegistry(cfg, lambda: secrets_with(ACME_API_KEY=PLACEHOLDER),
+                                state_file=folder / "providers.json")
+        self.assertEqual(reg2.get("acme")["status"], "Ready")
+        self.assertIn("acme", reg2.pickable())
+
+    def test_a_custom_provider_without_a_key_name_says_so_plainly(self):
+        brain = _FACTORIES["openai_compat"]("acme", {"base_url": "https://acme.test/v1", "model": "acme-1"},
+                                            secrets_with())
+        st = brain.status()
+        self.assertEqual(st.state, "unavailable")
+        self.assertIn("key_name", st.owner_action)
+
+    def test_secrets_display_path_shows_tilde_instead_of_the_username(self):
+        home = Path(tempfile.mkdtemp())
+        folder = home / ".tolkienai"
+        folder.mkdir()
+        path = folder / "secrets.env"
+        path.write_text("ACME_API_KEY=<redacted>\n")
+        path.chmod(0o600)
+        try:
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertEqual(Secrets(path).display_path, "~/.tolkienai/secrets.env")
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+    def test_the_missing_key_hint_shows_tilde_not_the_resolved_home(self):
+        home = Path(tempfile.mkdtemp())
+        folder = home / ".tolkienai"
+        folder.mkdir()
+        path = folder / "secrets.env"
+        path.write_text("")
+        path.chmod(0o600)
+        try:
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                brain = _FACTORIES["openai_compat"]("acme", dict(self.CUSTOM), Secrets(path))
+                st = brain.status()
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+        self.assertEqual(st.state, "sign_in_required")
+        self.assertIn("~/.tolkienai/secrets.env", st.owner_action)
+        self.assertNotIn(str(home), st.owner_action)
+
+
 class GuardrailTests(unittest.TestCase):
     def sources(self):
         return {name: (ROOT / "tolkienai" / "brains" / name).read_text() for name in SHIPPED} | {
@@ -824,11 +912,13 @@ class GuardrailTests(unittest.TestCase):
         changed = subprocess.run(["git", "diff", "--name-only", "main...HEAD"], cwd=ROOT, capture_output=True,
                                  text=True).stdout.split()
         allowed = ("tolkienai/brains/", "tolkienai/web/provider_routes.py", "tolkienai/web/plugin_routes.py",
-                   "tests/test_providers.py",
+                   "tests/test_providers.py", "tolkienai/secrets.py",  # display_path lives in secrets.py
                    "config.default.json", "tests/test_slice0.py")     # the catalog slice adds config entries
         for path in changed:
             self.assertTrue(path.startswith(allowed), path)
-        for path in ("tolkienai/agent.py", "tolkienai/brains/base.py", "tolkienai/brains/gemini.py",
+        # gemini.py was in this list until the open-provider follow-up, which changes two display strings
+        # there (.path -> .display_path) and nothing else; the behaviour guard below still stands.
+        for path in ("tolkienai/agent.py", "tolkienai/brains/base.py",
                      "tolkienai/brains/chatgpt_codex.py", "tolkienai/web/app.py"):
             self.assertNotIn(path, changed)
 

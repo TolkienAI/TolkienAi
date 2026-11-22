@@ -102,15 +102,19 @@ class ProviderRegistry:
         return merged
 
     def ids(self) -> list[str]:
+        from . import factory_for  # deferred: brains/__init__ imports this module
         known = list(CATALOG)
-        extra = [n for n in (self.cfg.get("brains") or {}) if n not in CATALOG and n in _factories()]
+        brains_cfg = self.cfg.get("brains") or {}
+        extra = [n for n in brains_cfg
+                 if n not in CATALOG and factory_for(n, brains_cfg[n]) is not None]
         return known + extra
 
     def brain(self, pid: str, secrets=None) -> Brain | None:
-        factory = _factories().get(pid)
+        from . import factory_for  # deferred: brains/__init__ imports this module
+        bcfg = self._entry_cfg(pid)
+        factory = factory_for(pid, bcfg)
         if factory is None:
             return None
-        bcfg = self._entry_cfg(pid)
         bcfg["kind"] = "standard" if bcfg.get("kind") not in ("standard", "abliterated") else bcfg["kind"]
         return factory(pid, bcfg, secrets or self.secrets())
 

@@ -35,10 +35,22 @@ for _pid in ("openai", "openrouter", "deepseek", "groq", "cerebras", "muse", "ol
     _FACTORIES[_pid] = _openai_compat
 
 
+def factory_for(name: str, bcfg: dict):
+    """The factory for a configured brain. A registered plug wins; otherwise any entry with a base_url
+    is an OpenAI-compatible provider - no catalog entry needed. Any model from any provider works as
+    long as the provider allows it; the catalog is a convenience list, not a limit."""
+    factory = _FACTORIES.get(name)
+    if factory is not None:
+        return factory
+    if bcfg.get("base_url"):
+        return _openai_compat
+    return None
+
+
 def build_brains(cfg: dict, secrets) -> dict[str, Brain]:
     brains: dict[str, Brain] = {}
     for name, bcfg in (cfg.get("brains") or {}).items():
-        factory = _FACTORIES.get(name)
+        factory = factory_for(name, bcfg)
         if factory is None or not bcfg.get("enabled", False):
             continue  # unknown or disabled plugs are simply not offered
         brains[name] = factory(name, bcfg, secrets)
@@ -46,4 +58,4 @@ def build_brains(cfg: dict, secrets) -> dict[str, Brain]:
 
 
 __all__ = ["Brain", "BrainError", "BrainNotReady", "BrainStatus", "Completed", "Delta", "Message",
-           "ToolCall", "ToolResult", "ToolSpec", "Usage", "build_brains"]
+           "ToolCall", "ToolResult", "ToolSpec", "Usage", "build_brains", "factory_for"]
