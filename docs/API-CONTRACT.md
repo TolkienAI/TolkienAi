@@ -991,7 +991,7 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
 
 ### Decision layer (router, extraction, Auto rooms)
 
-One free model (Gemini free tier by default) decides and reads; each job has its own switch. It must have a
+One free model (Gemini free tier by default) decides and reads; each job has its own switch. Model-picking is OFF by default (it changes which brain answers); room-picking acts only in a room set to Auto, extraction only when asked. It must have a
 confirmed free `pricing` (0.0) in the config — this layer never makes a paid call. With no usable free model the
 router is off (the default brain answers), a room's lead (the Chief) answers, and nothing is extracted.
 

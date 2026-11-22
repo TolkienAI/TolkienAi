@@ -205,6 +205,7 @@ class RouterRig(CrewRig):
         self.patch.start()
         (paths.home_dir() / "settings.json").unlink(missing_ok=True)
         (paths.state_dir() / "router.json").unlink(missing_ok=True)
+        self.agent.decision.settings_override = {"model_picking": True}     # off by default; these tests switch it on
 
     def price(self, pid, i, o):
         self.cfg["brains"][pid]["pricing"] = {"input_per_mtok_usd": i, "output_per_mtok_usd": o}
@@ -284,7 +285,7 @@ class RouterTests(unittest.TestCase):
         r.credits.set_entered("grok", 4.2)
         r.price("cheap", 0.1, 0.2)
         r.credits.set_entered("cheap", 3)
-        r.agent.decision.settings_override = {"floor_usd": 5.0}
+        r.agent.decision.settings_override = {"model_picking": True, "floor_usd": 5.0}
         rows = {x["id"]: x for x in r.agent.router.route("k", "x")["table"]}
         self.assertFalse(rows["grok"]["eligible"])
         self.assertFalse(rows["cheap"]["eligible"])
@@ -301,6 +302,13 @@ class RouterTests(unittest.TestCase):
         row = r.agent.router.table(1.0)[0]
         self.assertFalse(row["eligible"])
         self.assertIn("failed recently", row["skip"])
+
+    def test_the_router_is_off_until_the_owner_switches_it_on(self):
+        r = self.rig([reply(difficulty="simple", pick="claude", reason="x")],
+                     entries=[entry("claude", "cli-subscription"), entry("cheap", "cli-subscription")])
+        r.agent.decision.settings_override = None                    # the shipped defaults
+        self.assertEqual(r.turn("hi").brain, "gemini")
+        self.assertEqual(len(r.chooser.seen), 1)                     # just the answer: no routing call
 
     def test_the_pick_sticks_for_the_task_and_the_chooser_is_asked_once(self):
         r = self.rig([reply(difficulty="simple", pick="claude", reason="fits a subscription"),
@@ -513,7 +521,7 @@ class RoomTests(unittest.TestCase):
 
     def test_room_picking_can_be_switched_off(self):
         r = self.rig([reply(bot="rex", confidence=0.99, reason="x")])
-        r.agent.decision.settings_override = {"room_picking": False}
+        r.agent.decision.settings_override = {"model_picking": True, "room_picking": False}
         self.assertEqual(self.route(r, "a bug")["how"], "lead")
         self.assertEqual(r.chooser.seen, [])
 
@@ -552,8 +560,10 @@ class SettingsAndRoutes(unittest.TestCase):
     def test_defaults_and_each_toggle_are_separate(self):
         d = self.s.all()["decision"]
         self.assertEqual((d["chooser"], d["alternate"], d["floor_usd"]), ("gemini", "", 1.0))
+        self.assertEqual((d["model_picking"], d["room_picking"], d["extraction"]), (False, True, True))
         out = self.save(room_picking=False)
-        self.assertEqual((out["room_picking"], out["model_picking"], out["extraction"]), (False, True, True))
+        self.assertEqual((out["room_picking"], out["model_picking"], out["extraction"]), (False, False, True))
+        self.assertEqual(self.save(model_picking=True)["model_picking"], True)
 
     def test_the_chooser_must_be_a_confirmed_free_configured_brain(self):
         self.r.cfg["brains"].setdefault("groq", {})
@@ -580,7 +590,9 @@ class SettingsAndRoutes(unittest.TestCase):
         self.assertEqual(ok.status, 200)
         row = next(c for c in ok.json()["credits"] if c["provider"] == "groq")
         self.assertEqual((row["source"], row["balance_usd"]), ("entered", 10))
-        self.assertNotIn("10", json.dumps([e for e in self.r.events("credits_changed")]).replace("balance_usd", ""))
+        rec = self.r.events("credits_changed")[0]
+        self.assertEqual(rec["provider"], "groq")
+        self.assertNotIn(10, [v for k, v in rec.items() if k not in ("seq", "v")])     # the amount is not in the log
 
     def test_a_balance_never_shows_in_the_ordinary_settings_or_provider_views(self):
         self.r.pair(name="Owner phone", capabilities=["status", "chat", "approvals"])

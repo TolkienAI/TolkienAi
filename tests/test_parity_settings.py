@@ -114,7 +114,7 @@ class WorkspaceAndWebTests(unittest.TestCase):
         rig = SettingsRig()
         everything = rig.ok("GET", "/api/v1/settings")
         self.assertIn("keyboard shortcuts", everything["client_half"])
-        self.assertEqual(set(everything["settings"]), {"notifications", "safety", "web", "backup_model"})
+        self.assertEqual(set(everything["settings"]), {"notifications", "safety", "web", "backup_model", "decision"})
 
 
 class SessionTests(unittest.TestCase):

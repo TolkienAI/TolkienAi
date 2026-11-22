@@ -40,7 +40,7 @@ DEFAULTS = {
     # The decision layer: one free model that picks the model for a task, picks the bot in Auto rooms, and
     # reads messages. Each job has its own switch. `floor_usd`: the router never picks a metered provider
     # whose balance is at or under this.
-    "decision": {"model_picking": True, "room_picking": True, "extraction": True,
+    "decision": {"model_picking": False, "room_picking": True, "extraction": True,
                  "chooser": "gemini", "alternate": "", "floor_usd": 1.0},
 }
 

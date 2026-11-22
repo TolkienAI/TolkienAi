@@ -27,8 +27,10 @@ from .credits import pricing_for
 log = logs.get("router")
 
 DEFAULT_CHOOSER = "gemini"
+# Model-picking is OFF until the owner switches it on: it changes which brain answers, and spends credits.
+# Room-picking only acts in a room the owner set to Auto, and extraction only runs when asked, so both default on.
 TYPES = ("model_picking", "room_picking", "extraction")
-DEFAULTS = {"model_picking": True, "room_picking": True, "extraction": True,
+DEFAULTS = {"model_picking": False, "room_picking": True, "extraction": True,
             "chooser": DEFAULT_CHOOSER, "alternate": "", "floor_usd": 1.0}
 MAX_PROMPT_CHARS = 12000
 

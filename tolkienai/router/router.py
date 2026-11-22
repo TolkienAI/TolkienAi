@@ -104,7 +104,6 @@ class Router:
         """One row per provider: what it is, what it costs, what is left, and whether it may be picked now."""
         cfg = self.agent.cfg
         registry = ProviderRegistry(cfg, self.agent.secrets)
-        registry.sync_brains(self.agent.brains)
         snapshot = self.agent.ledger.snapshot()
         failures = self._state()["failures"]
         owner_prices = self.credits.owner_prices()
@@ -118,7 +117,9 @@ class Router:
                    "state": entry["state"], "balance_usd": view["balance_usd"],
                    "balance_source": view["source"], "ceiling": view["ceiling"], "price": price,
                    "eligible": False, "skip": "", "cost_class": ""}
-            if entry["state"] != "ready" or brain is None:
+            if brain is None:                  # only brains the running service has loaded are ever picked
+                row["skip"] = "not loaded in the running service (switched off, or added since it started)"
+            elif entry["state"] != "ready":
                 row["skip"] = entry["detail"] or "not ready"
             elif brain.kind == "abliterated":
                 row["skip"] = "abliterated brains are never auto-picked"
