@@ -101,8 +101,14 @@ def _import(app, req, node, match):
             path.unlink(missing_ok=True)
         done["note"] = ("Restored. A snapshot of the state before it was taken first (`before`). Restart the service "
                         "for every part to pick it up.")
+        if done.get("config_set_aside"):
+            done["note"] += (f" Your settings (config.json) were kept as they are: a restore never changes them. The "
+                             f"backup's copy is in {done['config_set_aside']} to compare; copy over what you want by "
+                             f"hand or in Settings.")
     else:
         done["note"] = "Nothing was changed. Send the same request with \"confirm\": true to restore."
+        if done.get("kept"):
+            done["note"] += " Your settings (config.json) stay as they are either way; the backup's copy is set aside."
     return {"import": done}
 
 

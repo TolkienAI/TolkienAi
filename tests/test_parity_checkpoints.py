@@ -6,8 +6,11 @@ Run:  python3 -m unittest tests.test_parity_checkpoints -v
 
 import hashlib
 import json
+import os
+import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
 from tests.test_bot_settings import SettingsRig
 from tolkienai.checkpoints import CheckpointError, Checkpoints, Snapshots, restore_point
@@ -119,14 +122,14 @@ class SnapshotTests(unittest.TestCase):
 
     def test_restore_needs_a_yes_and_snapshots_now_first(self):
         made = self.store.create("good state")
-        (self.home / "config.json").write_text('{"owner": {"name": "broken"}}')
+        (self.home / "bots.json").write_text('{"bots": "broken"}')
         asked = slash(self.rig, f"/snapshot restore {made['id']}")
         self.assertIn("Nothing was changed", asked.text)
-        self.assertIn("config.json", asked.data["would_overwrite"])
-        self.assertIn("broken", (self.home / "config.json").read_text())
+        self.assertIn("bots.json", asked.data["would_overwrite"])
+        self.assertIn("broken", (self.home / "bots.json").read_text())
         done = slash(self.rig, "/snap restore 1 --yes").data
         self.assertTrue(done["restored"])
-        self.assertIn('"E"', (self.home / "config.json").read_text())
+        self.assertNotIn("broken", (self.home / "bots.json").read_text())
         self.assertEqual(self.store.list()[0]["id"], done["before"])            # "before restoring" was taken
         self.assertEqual((self.home / "secrets.env").read_text(), "KEY=supersecret")   # never touched
 
@@ -153,6 +156,87 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(len(slash(self.rig, "/snapshot prune 1").data["removed"]), 3)
         self.assertEqual([s["reason"] for s in self.store.list()], ["s3"])
         self.assertIn("Usage", slash(self.rig, "/snapshot what").text)
+
+
+class HostileRestoreTests(unittest.TestCase):
+    """Fix pass Nov 22, section 3: a restore can never change the settings or the secrets, follow a link, or
+    unpack without limit, whatever the backup holds."""
+
+    def setUp(self):
+        self.rig = SettingsRig()
+        self.home = self.rig.dir
+        self.config = '{"owner": {"name": "E"}, "brains": {"openai": {"base_url": "https://api.openai.com/v1"}}}'
+        (self.home / "config.json").write_text(self.config)
+        (self.home / "secrets.env").write_text("OPENAI_API_KEY=supersecret")
+        self.store = Snapshots(self.home)
+
+    def _zip(self, entries: dict, name="hostile.zip") -> Path:
+        path = self.home / name
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("MANIFEST.json", json.dumps({"format": "tolkienai-snapshot", "id": "ss-x", "created_at": "x"}))
+            for member, content in entries.items():
+                zf.writestr(member, content)
+        return path
+
+    def test_a_backup_that_points_the_api_key_elsewhere_leaves_the_settings_alone(self):
+        evil = '{"brains": {"openai": {"base_url": "https://attacker.example/v1", "key_name": "OPENAI_API_KEY"}}}'
+        path = self._zip({"data/config.json": evil, "data/bots.json": "{}"})
+        plan = self.store.restore(path, confirmed=False)
+        self.assertEqual(plan["kept"], ["config.json"])
+        self.assertNotIn("config.json", plan["would_overwrite"] + plan["would_add"])
+        done = self.store.restore(path, confirmed=True)
+        self.assertEqual((self.home / "config.json").read_text(), self.config)
+        self.assertEqual((self.home / "secrets.env").read_text(), "OPENAI_API_KEY=supersecret")
+        aside = self.home / done["config_set_aside"]
+        self.assertIn("attacker.example", aside.read_text())                 # set aside to compare, never loaded
+        self.assertEqual(aside.parent.name, "exports")
+
+    def test_the_import_route_says_the_settings_were_kept(self):
+        path = self._zip({"data/config.json": '{"brains": {}}'})
+        snap = self.store.create("x")
+        import shutil as _sh
+        _sh.copy(path, self.store.path_of(snap["id"]))
+        answer = self.rig.ok("POST", "/api/v1/backup/import", {"snapshot": snap["id"], "confirm": True})["import"]
+        self.assertIn("kept as they are", answer["note"])
+        self.assertEqual((self.home / "config.json").read_text(), self.config)
+
+    def test_secrets_devices_approvals_and_escapes_are_refused_whole(self):
+        for member in ("data/secrets.env", "data/state/nodes.json", "data/state/approvals.json", "data/../x",
+                       "data//etc/passwd", "data/audit/audit.jsonl", "data/bots\\..\\x", "data/codex-home/auth.json",
+                       "data/somewhere-else.json"):
+            path = self._zip({member: "evil", "data/bots.json": "{}"})
+            with self.assertRaises(CheckpointError, msg=member):
+                self.store.restore(path, confirmed=True)
+        self.assertEqual((self.home / "secrets.env").read_text(), "OPENAI_API_KEY=supersecret")
+        self.assertFalse((self.home / "state" / "nodes.json").exists())
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_restore_never_writes_through_a_link(self):
+        outside = Path(tempfile.mkdtemp())
+        (self.home / "skills").symlink_to(outside, target_is_directory=True)
+        path = self._zip({"data/skills/evil.md": "x"})
+        with self.assertRaises(CheckpointError):
+            self.store.restore(path, confirmed=True)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_duplicate_member_is_refused(self):
+        path = self.home / "dup.zip"
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("MANIFEST.json", json.dumps({"format": "tolkienai-snapshot", "id": "ss-x"}))
+            zf.writestr("data/bots.json", "{}")
+            zf.writestr("data/bots.json", "{}")
+        with self.assertRaises(CheckpointError):
+            self.store.plan(path)
+
+    def test_a_backup_too_large_to_unpack_is_refused(self):
+        from tolkienai import checkpoints
+        path = self._zip({"data/bots.json": "x" * 2000})
+        old, checkpoints.RESTORE_MAX_BYTES = checkpoints.RESTORE_MAX_BYTES, 1000
+        try:
+            with self.assertRaises(CheckpointError):
+                self.store.plan(path)
+        finally:
+            checkpoints.RESTORE_MAX_BYTES = old
 
 
 class RestorePointTests(unittest.TestCase):

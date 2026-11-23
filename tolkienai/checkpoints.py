@@ -60,6 +60,13 @@ NEVER = ("secrets.env", "codex-home", "audit", "checkpoints", "snapshots", "expo
 NEVER_STATE = ("state/approvals.json", "state/builds/", "state/builder-usage.json", "state/nodes.json",
                "state/telegram.json", "state/discord.json")
 
+# A restore never writes these, even though a snapshot carries them (fix pass Nov 22, section 3). config.json says
+# where each provider's requests go (`base_url`) and which secret they carry (`key_name`): a restored config could
+# send the owner's API keys to any server, and an `approvals` device token was all it took to upload one. The
+# snapshot's copy is set aside in exports/ (never snapshotted, never loaded) for the owner to compare and copy by hand.
+RESTORE_KEEPS = ("config.json",)
+RESTORE_MAX_BYTES = 1 << 30                           # unpacked; a backup larger than this is refused, not unpacked
+
 
 def _clean_name(name: str) -> bool:
     """A member name in canonical form: no empty, '.' or '..' parts, no backslashes, not absolute."""
@@ -299,24 +306,58 @@ class Snapshots:
         manifest = self.read_manifest(path)
         with zipfile.ZipFile(path) as zf:
             names = [n[5:] for n in zf.namelist() if n.startswith("data/") and not n.endswith("/")]
+            size = sum(i.file_size for i in zf.infolist())
         bad = [n for n in names if n.startswith("/") or ".." in n.split("/") or _never(n)
                or not (n in STATE_FILES or n.split("/")[0] in STATE_DIRS)]
+        if not bad and len(set(names)) != len(names):
+            bad = [next(n for n in names if names.count(n) > 1)]
+        if not bad:
+            bad = [n for n in names if self._through_link(n)]
         if bad:
-            raise CheckpointError(f"The snapshot holds files it must not ({bad[0]!r}); nothing was restored.")
+            raise CheckpointError(f"The snapshot holds files it must not ({bad[0]!r}); nothing was restored. Make a "
+                                  "new backup from Backup & Transfer on the machine it came from and import that.")
+        if size > RESTORE_MAX_BYTES:
+            raise CheckpointError("That backup unpacks to more than 1 GB, so nothing was restored. Make a new backup "
+                                  "after clearing old conversations or artifacts, then import that.")
+        kept = [n for n in names if n in RESTORE_KEEPS]
+        names = [n for n in names if n not in RESTORE_KEEPS]
         overwrite = [n for n in names if (self.home / n).exists()]
-        return {"snapshot": manifest["id"], "created_at": manifest["created_at"], "reason": manifest.get("reason"),
-                "files": len(names), "would_overwrite": overwrite, "would_add": [n for n in names if n not in overwrite]}
+        sid = manifest.get("id") if isinstance(manifest.get("id"), str) and _ID.match(manifest["id"]) else "upload"
+        return {"snapshot": sid, "created_at": manifest.get("created_at"), "reason": manifest.get("reason"),
+                "files": len(names), "would_overwrite": overwrite, "would_add": [n for n in names if n not in overwrite],
+                "kept": kept}
+
+    def _through_link(self, rel: str) -> bool:
+        """True when writing `rel` under home would pass through (or replace) a link: a restore never follows one."""
+        path = self.home
+        for part in rel.split("/"):
+            path = path / part
+            if hostos.is_link(path):
+                return True
+        return False
 
     def restore(self, path: Path, *, confirmed: bool) -> dict:
         plan = self.plan(path)
         if not confirmed:
             return {**plan, "restored": False}
         before = self.create(f"before restoring {plan['snapshot']}")
+        set_aside = None
         with zipfile.ZipFile(path) as zf:
             for info in zf.infolist():
                 if not info.filename.startswith("data/") or info.is_dir():
                     continue
                 rel = info.filename[5:]
+                if rel in RESTORE_KEEPS:              # never written; its copy goes to exports/ for the owner
+                    aside = self.home / "exports"
+                    aside.mkdir(parents=True, exist_ok=True)
+                    set_aside = aside / f"{rel.rsplit('.', 1)[0]}-from-{plan['snapshot']}.json"
+                    fd = os.open(set_aside, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | hostos.O_BINARY, 0o600)
+                    with os.fdopen(fd, "wb") as out, zf.open(info) as src:
+                        shutil.copyfileobj(src, out)
+                    continue
+                if self._through_link(rel):           # checked again just before the write
+                    raise CheckpointError(f"{rel!r} is a link on this machine; the restore stopped there. The state "
+                                          f"before it is snapshot {before['id']}.")
                 target = self.home / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 tmp = target.with_name(target.name + ".restore-tmp")
@@ -324,7 +365,8 @@ class Snapshots:
                 with os.fdopen(fd, "wb") as out, zf.open(info) as src:
                     shutil.copyfileobj(src, out)
                 os.replace(tmp, target)
-        return {**plan, "restored": True, "before": before["id"]}
+        return {**plan, "restored": True, "before": before["id"],
+                "config_set_aside": str(set_aside.relative_to(self.home)) if set_aside else None}
 
     def prune(self, keep: int = KEEP_SNAPSHOTS) -> list[str]:
         with locked(self.root / "index.json"):
