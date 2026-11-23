@@ -174,6 +174,53 @@ class VaultApiTests(unittest.TestCase):
         self.assertNotIn(LOGIN_PW, blob)
         self.assertIn("vault_key_set", blob)
 
+    def test_client_collection_put_contract(self):
+        """The Dell client's exact round-trip: PUT /logins on the collection, {site,...}, masked_password/updated_at."""
+        rig = self.rig
+        rig.ok("POST", "/api/v1/settings/keys/unlock", {"passphrase": PASS, "create": True})
+        # a locked-or-missing vault must give a real error, never a missing-endpoint status (404/405/501)
+        rig.ok("POST", "/api/v1/settings/keys/lock")
+        locked_status = rig.err("PUT", "/api/v1/settings/logins",
+                                {"site": "example.com", "username": "errin", "password": LOGIN_PW,
+                                 "notes": "work"})
+        self.assertEqual(locked_status, (409, "conflict"))
+        self.assertNotIn(locked_status[0], (404, 405, 501))
+        rig.ok("POST", "/api/v1/settings/keys/unlock", {"passphrase": PASS})
+        # add, via the collection PUT (no id), using `site` instead of `service`
+        added = rig.ok("PUT", "/api/v1/settings/logins",
+                       {"site": "example.com", "username": "errin", "password": LOGIN_PW,
+                        "notes": "work login"})["login"]
+        self.assertEqual(added["site"], "example.com")
+        self.assertEqual(added["service"], "example.com")           # old field name still present
+        self.assertTrue(added["masked_password"].startswith("…"))
+        self.assertEqual(added["masked"], added["masked_password"])  # old field name still present
+        self.assertIn("updated_at", added)
+        self.assertEqual(added["notes"], "work login")
+        self.assertNotIn("password", added)
+        # edit, via the same collection PUT, with `id` in the body this time
+        lid = added["id"]
+        edited = rig.ok("PUT", "/api/v1/settings/logins",
+                        {"id": lid, "username": "tolkien", "notes": "changed"})["login"]
+        self.assertEqual(edited["username"], "tolkien")
+        self.assertEqual(edited["notes"], "changed")
+        self.assertEqual(edited["site"], "example.com")
+        # read shape matches what the client expects to parse
+        listed = rig.ok("GET", "/api/v1/settings/logins")["logins"][0]
+        for key in ("id", "site", "username", "masked_password", "notes", "updated_at", "source"):
+            self.assertIn(key, listed)
+        self.assertEqual(listed["source"], "vault")
+        # delete still matches (unchanged)
+        rig.ok("DELETE", f"/api/v1/settings/logins/{lid}")
+        blob2 = json.dumps([r for r in rig.events()])
+        self.assertNotIn(LOGIN_PW, blob2)
+
+    def test_login_notes_capped(self):
+        rig = self.rig
+        rig.ok("POST", "/api/v1/settings/keys/unlock", {"passphrase": PASS, "create": True})
+        self.assertEqual(rig.err("PUT", "/api/v1/settings/logins",
+                                 {"site": "example.com", "username": "errin", "password": LOGIN_PW,
+                                  "notes": "x" * 2001}), (400, "bad_request"))
+
     def test_never_returns_full_secret_anywhere(self):
         rig = self.rig
         rig.ok("POST", "/api/v1/settings/keys/unlock", {"passphrase": PASS, "create": True})

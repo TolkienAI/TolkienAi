@@ -10,9 +10,11 @@ password goes in once and comes back only as `masked` (the last four characters 
           POST   /api/v1/settings/keys/unlock           {passphrase, create?}    create=true makes the vault
           POST   /api/v1/settings/keys/lock             drop every decrypted value from memory
           POST   /api/v1/settings/keys/import-env       migrate secrets.env into the (unlocked) vault
-  logins  GET    /api/v1/settings/logins                {id, service, username, masked}
-          POST   /api/v1/settings/logins                {service, username, password}
-          PUT    /api/v1/settings/logins/<id>           any of {service, username, password}
+  logins  GET    /api/v1/settings/logins                {id, service, site, username, masked, masked_password,
+                                                        updated, updated_at, notes, source}
+          POST   /api/v1/settings/logins                {service|site, username, password, notes?}
+          PUT    /api/v1/settings/logins                 same body, plus {id} to edit instead of add
+          PUT    /api/v1/settings/logins/<id>           any of {service|site, username, password, notes}
           DELETE /api/v1/settings/logins/<id>
 
 While the vault is locked the service still uses whatever is in secrets.env; once unlocked, vault keys win.
@@ -165,15 +167,43 @@ def _import_env(app, req, node, match):
 
 
 # -- logins ---------------------------------------------------------------
+def _login_view(entry: dict) -> dict:
+    """Add the client's field names (site, masked_password, updated_at) next to the existing ones."""
+    return {**entry, "site": entry["service"], "masked_password": entry["masked"],
+            "updated_at": entry["updated"], "source": "vault"}
+
+
+def _service_field(body: dict) -> str:
+    """`service`, or its client-side alias `site`."""
+    value = body.get("service")
+    if value is None:
+        value = body.get("site")
+    return value
+
+
 def _logins(app, req, node, match):
     vault = _vault(app)
     if req.method.upper() == "GET":
-        return {"logins": _wrap(vault.logins) if vault.unlocked else [], "vault_exists": vault.exists,
+        entries = _wrap(vault.logins) if vault.unlocked else []
+        return {"logins": [_login_view(e) for e in entries], "vault_exists": vault.exists,
                 "vault_locked": not vault.unlocked}
     body = app._body(req)
-    lid = _wrap(lambda: vault.add_login(body.get("service"), body.get("username"), body.get("password")))
-    app._record("vault_login_added", node, login=lid, service=str(body.get("service"))[:80])
-    return {"login": next(l for l in vault.logins() if l["id"] == lid)}
+    if req.method.upper() == "PUT" and body.get("id"):
+        return _edit_login(app, node, str(body["id"]), body)
+    lid = _wrap(lambda: vault.add_login(_service_field(body), body.get("username"), body.get("password"),
+                                         body.get("notes")))
+    app._record("vault_login_added", node, login=lid, service=str(_service_field(body))[:80])
+    return {"login": _login_view(next(l for l in vault.logins() if l["id"] == lid))}
+
+
+def _edit_login(app, node, lid: str, body: dict) -> dict:
+    vault = _vault(app)
+    _wrap(lambda: vault.edit_login(lid, _service_field(body), body.get("username"), body.get("password"),
+                                    body.get("notes")))
+    app._record("vault_login_edited", node, login=lid,
+                fields=sorted(k for k in ("service", "site", "username", "password", "notes")
+                              if body.get(k) is not None))
+    return {"login": _login_view(next(l for l in vault.logins() if l["id"] == lid))}
 
 
 def _login_one(app, req, node, match):
@@ -185,10 +215,7 @@ def _login_one(app, req, node, match):
         app._record("vault_login_removed", node, login=lid)
         return {"removed": lid}
     body = app._body(req)
-    _wrap(lambda: vault.edit_login(lid, body.get("service"), body.get("username"), body.get("password")))
-    app._record("vault_login_edited", node, login=lid, fields=sorted(k for k in ("service", "username", "password")
-                                                                      if body.get(k) is not None))
-    return {"login": next(l for l in vault.logins() if l["id"] == lid)}
+    return _edit_login(app, node, lid, body)
 
 
 _PID = r"([a-z0-9][a-z0-9_-]{0,31})"
@@ -202,6 +229,7 @@ VAULT_ROUTES = [
     route("POST", r"/api/v1/settings/keys/import-env", "approvals", _import_env, "migrate secrets.env into the vault"),
     route("GET", r"/api/v1/settings/logins", "approvals", _logins, "stored logins, masked"),
     route("POST", r"/api/v1/settings/logins", "approvals", _logins, "add a login"),
+    route("PUT", r"/api/v1/settings/logins", "approvals", _logins, "add (no id) or edit (id in body) a login -- the client's collection contract"),
     route("PUT", r"/api/v1/settings/logins/(lg-[0-9a-f]{8})", "approvals", _login_one, "edit a login"),
     route("DELETE", r"/api/v1/settings/logins/(lg-[0-9a-f]{8})", "approvals", _login_one, "remove a login"),
 ]

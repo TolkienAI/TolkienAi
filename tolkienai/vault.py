@@ -15,7 +15,7 @@ is never kept — only the derived key, so edits can re-seal the file.
 
 Contents:
   keys    {NAME_IN_SECRETS_ENV: {key, updated}}       provider API keys (and any other named secret)
-  logins  {lg-xxxxxxxx: {service, username, password, updated}}
+  logins  {lg-xxxxxxxx: {service, username, password, notes, updated}}
 
 Values are never returned whole by anything here except `secret()` / `secret_values()`, which the service's
 own code uses; the API layer only ever sees `mask()`.
@@ -224,7 +224,7 @@ class Vault:
 
     # -- logins -----------------------------------------------------------------
     @staticmethod
-    def _login_fields(service, username, password, *, partial: bool = False) -> dict:
+    def _login_fields(service, username, password, notes=None, *, partial: bool = False) -> dict:
         out = {}
         for field, value, limit in (("service", service, 200), ("username", username, 200),
                                     ("password", password, 1024)):
@@ -233,25 +233,30 @@ class Vault:
             if not isinstance(value, str) or not value.strip() or len(value) > limit:
                 raise VaultError(f"A login needs a {field} (text, up to {limit} characters).")
             out[field] = value if field == "password" else value.strip()
+        if notes is not None:
+            if not isinstance(notes, str) or len(notes) > 2000:
+                raise VaultError("Notes must be text, up to 2000 characters.")
+            out["notes"] = notes
         return out
 
-    def add_login(self, service: str, username: str, password: str) -> str:
+    def add_login(self, service: str, username: str, password: str, notes: str | None = None) -> str:
         with self._lock:
             data = self._need_open()
-            fields = self._login_fields(service, username, password)
+            fields = self._login_fields(service, username, password, notes)
+            fields.setdefault("notes", "")
             login_id = f"lg-{_random.token_hex(4)}"
             data["logins"][login_id] = {**fields, "updated": time.time()}
             self._seal()
             return login_id
 
-    def edit_login(self, login_id: str, service=None, username=None, password=None) -> None:
+    def edit_login(self, login_id: str, service=None, username=None, password=None, notes=None) -> None:
         with self._lock:
             data = self._need_open()
             if login_id not in data["logins"]:
                 raise VaultError("There is no such login.", "not_found")
-            fields = self._login_fields(service, username, password, partial=True)
+            fields = self._login_fields(service, username, password, notes, partial=True)
             if not fields:
-                raise VaultError("Nothing to change: give a service, username or password.")
+                raise VaultError("Nothing to change: give a service, username, password or notes.")
             data["logins"][login_id].update(fields, updated=time.time())
             self._seal()
 
@@ -267,7 +272,7 @@ class Vault:
         """Masked view: no password ever leaves here."""
         with self._lock:
             return [{"id": lid, "service": e["service"], "username": e["username"],
-                     "masked": mask(e["password"]), "updated": e["updated"]}
+                     "masked": mask(e["password"]), "updated": e["updated"], "notes": e.get("notes", "")}
                     for lid, e in sorted(self._need_open()["logins"].items(), key=lambda kv: kv[1]["service"].lower())]
 
     def login_password(self, login_id: str) -> str | None:
