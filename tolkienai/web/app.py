@@ -62,6 +62,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .. import __version__, logs, paths
@@ -70,7 +71,7 @@ from ..audit import AuditError
 from ..brains import BrainError
 from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded, parse_tools
 from ..crew import settings as bot_settings
-from ..crew.bots import PALETTE
+from ..crew.bots import PALETTE, can_use
 from ..crew.routines import RoutineError
 from ..crew import templates as tpl_mod
 from ..crew.settings import SettingsError, SkillImporter
@@ -112,6 +113,30 @@ _BOT_PART_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/(usage|his
 _BOT_SKILL_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/skills/([a-z0-9][a-z0-9._-]{0,47})$")
 _BOT_TOPIC_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/topics/([a-z0-9][a-z0-9._-]{0,47})$")
 _BOT_UNDO_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/changes/(c-[0-9a-f]{8})/undo$")
+_BOT_AVATAR_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/avatar$")
+
+# Team bots privacy (fix pass Nov 22, section 3): a device linked to a team MEMBER may use only these routes,
+# plus the team routes, which ask who is calling themselves. Everything else is the owner's: default deny, so a
+# route added later stays the owner's until someone decides a member may use it. A member's conversations
+# live under their person id ("p-1234abcd.<their name for it>"), so no member can name another person's chat.
+_MEMBER_SESSION = re.compile(r"^p-[0-9a-f]{8}\.")
+_MEMBER_ROUTES = (
+    ("GET", re.compile(r"^/api/status$")), ("GET", re.compile(r"^/api/v1/me$")),
+    ("DELETE", re.compile(r"^/api/v1/pair$")),
+    ("POST", re.compile(r"^/api/v1/chat$")), ("GET", re.compile(r"^/api/v1/chat/history$")),
+    ("GET", re.compile(r"^/api/v1/sessions$")), ("GET", re.compile(r"^/api/v1/bots$")),
+    ("GET", _BOT_PATH), ("GET", _BOT_AVATAR_PATH), ("POST", _BOT_TASKS_PATH),
+    ("GET", re.compile(r"^/api/v1/settings/notifications$")),
+)
+_OTHERS_ACTIVITY = ("last_activity", "thread_count", "tasks", "usage", "status")   # a bot card's whole-team view
+_PENDING_ROUTES = (("GET", "/api/v1/me"), ("DELETE", "/api/v1/pair"), ("POST", "/api/v1/team/invite/accept"))
+MEMBER_KEPT = ("That part of TolkienAI is kept for the owner's devices. From this device you can chat, use the bots "
+               "shared with you, the team's memory and group threads, or ask the owner to look at it for you.")
+NOT_LINKED = ("This device isn't linked to a team member yet. Accept your invite first: POST "
+              "/api/v1/team/invite/accept with the code and your email. If the code has lapsed, the owner can make "
+              "a new one.")
+NOT_YOUR_THREAD = ("That conversation with the bot isn't one of yours. Leave `thread` out to start a new one, "
+                   "or pick one of yours from GET /api/v1/bots/<id>.")
 _COMMAND_PATH = re.compile(r"^/api/v1/commands/([a-z0-9][a-z0-9_-]{0,31})$")
 _ROUTINE_PATH = re.compile(r"^/api/v1/routines/(r-[0-9a-f]{8})$")
 _TEMPLATE_PATH = re.compile(r"^/api/v1/templates/([a-z0-9][a-z0-9-]{0,47})$")
@@ -272,6 +297,7 @@ class WebApp:
             return self._static(path)
         if path == "/api/v1/pair" and method == "POST":
             return self._pair(req)
+        self._member_gate(req, method, path)             # team members: their own routes only (default deny)
 
         if path == "/api/status" and method == "GET":
             if not self._token(req) and net.is_loopback(req.peer) and not net.came_through_a_proxy(req.headers):
@@ -316,14 +342,12 @@ class WebApp:
             self._node(req, "status")
             return self._build(match.group(1))
         if path == "/api/v1/bots" and method == "GET":
-            self._node(req, "chat")
-            return self._bots()
+            return self._bots(self._member_of(self._node(req, "chat")))
         if path == "/api/v1/bots" and method == "POST":
             return self._bot_create(req, self._node(req, "approvals"))
         match = _BOT_PATH.match(path)
         if match and method == "GET":
-            self._node(req, "chat")
-            return self._bot(match.group(1))
+            return self._bot(match.group(1), self._member_of(self._node(req, "chat")))
         if match and method == "PATCH":
             return self._bot_edit(req, self._node(req, "approvals"), match.group(1))
         if match and method == "PUT":
@@ -416,6 +440,74 @@ class WebApp:
                 "/api/v1/library/file", "/api/v1/routines", "/api/v1/templates", "/api/v1/templates/import")):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         raise ApiError(404, "not_found", "No such page or endpoint.")
+
+    # -- who is asking (team bots privacy) ---------------------------------
+    def _team_store(self):
+        from ..team.people import TeamStore          # imported here: the team package imports the crew
+        return TeamStore(Path(self.crew.bots.path.parent))
+
+    def _member_of(self, node: dict) -> dict | None:
+        """The team member behind this device, or None when it is the owner's (every device, before a team)."""
+        store = self._team_store()
+        if not store.exists():
+            return None
+        kind, person = store.identity(node["id"])
+        return person if kind == "member" else None
+
+    def _member_gate(self, req: Request, method: str, path: str) -> None:
+        """Before any route answers: a team member's device may use its own routes only; a device the owner
+        paired without `approvals` must accept its invite first; a removed member's device is refused."""
+        node = self.nodes.authenticate(self._token(req))
+        if node is None:
+            return                                   # the route itself answers 401 (or is public)
+        store = self._team_store()
+        if not store.exists():
+            return                                   # no team yet: every paired device is the owner's
+        kind, person = store.identity(node["id"])
+        if kind == "removed":
+            raise ApiError(403, "forbidden", "This device is no longer part of the team. Ask the owner for a new "
+                                             "invite to join again.")
+        if kind == "owner":
+            if "approvals" in (node.get("capabilities") or []) or (method, path) in _PENDING_ROUTES:
+                return
+            raise ApiError(403, "forbidden", NOT_LINKED)
+        from .team_routes import TEAM_ROUTES
+        if any(r.method == method and r.pattern.match(path) for r in TEAM_ROUTES):
+            return                                   # these ask who is calling themselves
+        if path.startswith(("/api/v1/team/", "/api/v1/threads/")):
+            return                                   # only the team routes live here: a bad id is a plain 404
+        if not any(m == method and rx.match(path) for m, rx in _MEMBER_ROUTES):
+            raise ApiError(403, "forbidden", MEMBER_KEPT)
+        found = _BOT_PATH.match(path) or _BOT_AVATAR_PATH.match(path)
+        if found and method == "GET":
+            from ..team.threads import NOT_SHARED
+            bot = self.crew.bots.find(found.group(1))
+            if bot is None or not can_use(bot, person):
+                raise ApiError(403, "forbidden", NOT_SHARED)   # the same words for "no such bot" and "not yours"
+
+    def _session_in(self, node: dict, session_id: str) -> str:
+        """The stored id of a conversation the caller names. A member's names live under their person id."""
+        member = self._member_of(node)
+        if member is None:
+            if _MEMBER_SESSION.match(session_id or ""):
+                raise ApiError(400, "bad_request", "Conversation names that start with a team member's id are "
+                                                   "kept for their own chats. Pick another name.")
+            return session_id
+        if len(session_id) > 52:
+            raise ApiError(400, "bad_request", "Pick a conversation name of 52 characters or fewer.")
+        return f"{member['id']}.{session_id or 'chat'}"
+
+    def _tasks_of(self, member: dict, tasks: list[dict]) -> list[dict]:
+        """The tasks a member's own devices gave."""
+        store = self._team_store()
+        mine = []
+        for task in tasks:
+            by = str(task.get("by") or "")
+            if by.startswith("node:"):
+                kind, person = store.identity(by[5:])
+                if kind == "member" and person["id"] == member["id"]:
+                    mine.append(task)
+        return mine
 
     # -- helpers -----------------------------------------------------------
     @staticmethod
@@ -549,6 +641,7 @@ class WebApp:
             # answered by the chief, with the chief's tools, inside the bot's history.
             raise ApiError(400, "bad_request", "That is a crew bot's thread. To continue it, send the message to "
                            "that bot: POST /api/v1/bots/<id>/tasks with this `thread`.")
+        shown, session_id = session_id, self._session_in(node, session_id)
         door = WebDoor(self.door_for(node), confirmed=body.get("confirm_warning") is True)
         private = body.get("private") is True            # Q&A only: this message alone goes to the brain
         if body.get("private") not in (None, True, False):
@@ -560,7 +653,7 @@ class WebApp:
             except StorageError as exc:              # a damaged crew file must not take the chief's chat down
                 log.error("crew_unreadable", extra={"error": str(exc)[:300]})
         if routed is not None:                       # "ask Wren to …": the chief hands it over; no brain is called
-            return self._handoff(routed, session_id, node, door)
+            return self._handoff(routed, session_id, node, door, shown=shown)
         with self._turns:
             if session_id in self._in_flight:
                 raise ApiError(409, "conflict", "A turn is already running in this conversation; wait for its answer.")
@@ -584,7 +677,7 @@ class WebApp:
         finally:
             with self._turns:
                 self._in_flight.discard(session_id)
-        payload = {"ok": True, "turn_id": result.turn_id, "session_id": session_id, "brain": result.brain,
+        payload = {"ok": True, "turn_id": result.turn_id, "session_id": shown, "brain": result.brain,
                    "model": result.model, "text": result.display_text, "status": result.status, "note": result.note,
                    "tools_used": result.tools_used, "counter": result.counter}
         if result.switched_to:
@@ -604,7 +697,8 @@ class WebApp:
         return _json(200, payload)
 
     def _history(self, req: Request, node: dict) -> Response:
-        session_id = req.query.get("session_id", "")
+        shown = req.query.get("session_id", "")
+        session_id = self._session_in(node, shown)
         limit = _int(req.query.get("limit"), 50, 1, 200)
         try:
             session = self.agent.sessions.load(session_id, door=self.door_for(node), domain="private")
@@ -613,7 +707,7 @@ class WebApp:
         messages = [{k: m[k] for k in ("role", "text", "at", "turn_id", "brain", "status", "tools", "kind",
                                        "task_id", "bot") if k in m}
                     for m in session["messages"][-limit:]]
-        return _json(200, {"ok": True, "session_id": session_id, "messages": messages})
+        return _json(200, {"ok": True, "session_id": shown, "messages": messages})
 
     # -- the crew ------------------------------------------------------------
     @staticmethod
@@ -651,14 +745,25 @@ class WebApp:
     def _bot_card(card: dict, detail: bool = False) -> dict:
         return card if detail else {k: v for k, v in card.items() if k != "personality"}
 
-    def _bots(self) -> Response:
+    @staticmethod
+    def _member_card(card: dict) -> dict:
+        """A bot's card as a team member sees it: who the bot is, never what anyone else did with it."""
+        return {k: v for k, v in card.items() if k not in _OTHERS_ACTIVITY}
+
+    def _bots(self, member: dict | None = None) -> Response:
         cards = self._crew_call(self.crew.roster)
+        if member is not None:                       # a team member sees the bots shared with them, nothing else
+            usable = {b["id"] for b in self.crew.bots.usable_by(member)}
+            return _json(200, {"ok": True, "bots": [self._member_card(self._bot_card(c)) for c in cards
+                                                    if c["id"] in usable]})
         return _json(200, {"ok": True, "bots": [self._bot_card(c) for c in cards],
                            "review_count": len(self._queue().list())})
 
-    def _bot(self, bot_id: str) -> Response:
+    def _bot(self, bot_id: str, member: dict | None = None) -> Response:
         card = self._crew_call(self.crew.card, bot_id)
         tasks = self.crew.tasks.list(bot=card["id"])[-100:]
+        if member is not None:                       # a shared bot: only the member's own work with it
+            tasks = self._tasks_of(member, tasks)
         threads: dict[str, dict] = {}
         for task in tasks:                           # oldest first: a thread is named after its first task
             thread = threads.setdefault(task["thread"], {"id": task["thread"], "title": task["title"],
@@ -666,10 +771,13 @@ class WebApp:
             words = task.get("result") or task.get("error") or (task.get("progress") or [{}])[-1].get("note", "")
             thread.update(task_count=thread["task_count"] + 1, status=task["status"], updated_at=task["updated_at"],
                           last_task_id=task["id"], preview=" ".join(str(words).split())[:140])
-        return _json(200, {"ok": True, "bot": self._bot_card(card, detail=True),
-                           "tasks": [self._task_view(t) for t in reversed(tasks)],
-                           "threads": sorted(threads.values(), key=lambda t: t["updated_at"], reverse=True),
-                           **self._settings_view(card)})
+        shown = self._bot_card(card, detail=True)
+        view = {"ok": True, "bot": shown if member is None else self._member_card(shown),
+                "tasks": [self._task_view(t) for t in reversed(tasks)],
+                "threads": sorted(threads.values(), key=lambda t: t["updated_at"], reverse=True)}
+        if member is None:                           # the settings sections are the owner's to see and change
+            view.update(self._settings_view(card))
+        return _json(200, view)
 
     def _bot_fields(self, body: dict) -> dict:
         unknown = sorted(set(body) - set(_BOT_FIELDS))
@@ -716,6 +824,14 @@ class WebApp:
             raise ApiError(400, "bad_request", "`delegate` is for the chief: POST to /api/v1/bots/chief/tasks "
                            "and the chief picks the bot by role match.")
         origin = body.get("session_id") or None
+        if origin:
+            origin = self._session_in(node, origin)
+        member = self._member_of(node)
+        if member is not None and body.get("thread"):   # a member continues only their own threads with a bot
+            every = self.crew.tasks.list()
+            mine = {t["id"] for t in self._tasks_of(member, every)}
+            if any(t["thread"] == body["thread"] and t["id"] not in mine for t in every):
+                raise ApiError(403, "forbidden", NOT_YOUR_THREAD)
         if origin:                                   # the conversation the chief's report will be written into
             try:
                 self.agent.sessions.load(origin, door=self.door_for(node), domain="private")
@@ -728,10 +844,11 @@ class WebApp:
         return _json(200, {"ok": True, "task": self._task_view(task), "chief": said,
                            "bot": self._bot_card(self.crew.card(task["bot"]))})
 
-    def _handoff(self, routed, session_id: str, node: dict, door: WebDoor) -> Response:
+    def _handoff(self, routed, session_id: str, node: dict, door: WebDoor, shown: str | None = None) -> Response:
         task, said = self._crew_call(self.crew.handoff, routed, session_id=session_id, door=door.name,
                                      by=f"node:{node['id']}", confirm_warning=door.confirmed)
-        return _json(200, {"ok": True, "turn_id": f"handoff-{task['id']}", "session_id": session_id,
+        return _json(200, {"ok": True, "turn_id": f"handoff-{task['id']}",
+                           "session_id": session_id if shown is None else shown,
                            "brain": CHIEF_ID, "model": "", "text": said, "status": "complete", "note": "",
                            "tools_used": [], "counter": self.agent.ledger.idle_view(session_id, self.agent.default_brain),
                            "task": self._task_view(task), "bot": self._bot_card(self.crew.card(task["bot"]))})

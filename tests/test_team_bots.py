@@ -575,30 +575,98 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(self.rig.err("GET", "/api/v1/threads/not-a-thread", token=self.dad.token)[0], 404)
 
 
-# ---------------------------------------------------------------- the gap this branch cannot close
+# ---------------------------------------------------------------- the privacy follow-up (fix pass Nov 22)
 
-class KnownGapTests(unittest.TestCase):
-    """app.py (not this slice's to edit) answers chat history and bot history before it knows who is asking, so a
-    member's device can read another's private chat through THESE existing routes. These two tests state the rule
-    and are expected to fail until app.py passes the caller's identity to those handlers; when it does they will
-    flip to 'unexpected success' and this class should lose its decorators."""
+class PrivacyTests(unittest.TestCase):
+    """The service's own read routes now learn who is asking before they answer (they were the open gap when the
+    team-bots slice merged code-only). A member's device may use only its own routes; every conversation lives
+    under its person; a member sees only the bots shared with them, and only their own work with a shared bot."""
 
     def setUp(self):
-        self.rig = TeamRig(["private answer", "ok"])
+        self.rig = TeamRig(["answer one", "answer two", "answer three", "answer four"])
         self.a, self.b = self.rig.member("Anna"), self.rig.member("Ben")
-        self.rig.ok("POST", "/api/v1/chat", {"session_id": "anna-private", "text": "anna's private thing"},
+        self.rig.ok("POST", "/api/v1/chat", {"session_id": "diary", "text": "anna's private thing"},
                     token=self.a.token)
 
-    @unittest.expectedFailure
     def test_member_b_cannot_read_member_a_private_chat_history(self):
-        answer = self.rig.call("GET", "/api/v1/chat/history?session_id=anna-private", token=self.b.token)
-        self.assertNotEqual(answer.status, 200)
+        mine = self.rig.ok("GET", "/api/v1/chat/history?session_id=diary", token=self.a.token)
+        self.assertEqual(mine["session_id"], "diary")
+        self.assertIn("anna's private thing", json.dumps(mine))
+        for token, name in ((self.b.token, "diary"), (self.b.token, f"{self.a.id}.diary"), (self.rig.owner, "diary")):
+            answer = self.rig.call("GET", f"/api/v1/chat/history?session_id={name}", token=token)
+            self.assertNotIn("anna's private thing", answer.body.decode(), name)
 
-    @unittest.expectedFailure
+    def test_nobody_but_the_member_can_name_a_members_conversation(self):
+        status, _ = self.rig.err("GET", f"/api/v1/chat/history?session_id={self.a.id}.diary")
+        self.assertEqual(status, 400)
+        status, _ = self.rig.err("POST", "/api/v1/chat", {"session_id": f"{self.a.id}.diary", "text": "hi"})
+        self.assertEqual(status, 400)
+
+    def test_each_person_lists_only_their_own_conversations(self):
+        self.rig.ok("POST", "/api/v1/chat", {"session_id": "owner-notes", "text": "owner thing"})
+        anna = [s["id"] for s in self.rig.ok("GET", "/api/v1/sessions", token=self.a.token)["sessions"]]
+        self.assertEqual(anna, ["diary"])
+        self.assertEqual(self.rig.ok("GET", "/api/v1/sessions", token=self.b.token)["sessions"], [])
+        owner = [s["id"] for s in self.rig.ok("GET", "/api/v1/sessions")["sessions"]]
+        self.assertIn("owner-notes", owner)
+        self.assertFalse(any(i.startswith("p-") for i in owner), owner)
+
     def test_a_member_cannot_read_the_history_or_memory_of_a_bot_that_is_not_shared_with_them(self):
         self.rig.bot("Wren", "drafts blog posts")
-        for path in ("/api/v1/bots/wren/history", "/api/v1/bots/wren/memory", "/api/v1/bots/wren"):
+        for path in ("/api/v1/bots/wren/history", "/api/v1/bots/wren/memory", "/api/v1/bots/wren",
+                     "/api/v1/bots/wren/avatar", "/api/v1/bots/nosuch"):
             self.assertEqual(self.rig.call("GET", path, token=self.b.token).status, 403, path)
+
+    def test_the_bot_list_shows_a_member_only_the_bots_shared_with_them(self):
+        self.rig.bot("Wren", "drafts blog posts")
+        self.rig.bot("Cram", "makes flash cards")
+        self.rig.share("wren", "members", [self.a.id])
+        ids = lambda who: [b["id"] for b in self.rig.ok("GET", "/api/v1/bots", token=who.token)["bots"]]
+        self.assertEqual(ids(self.a), ["wren"])
+        self.assertEqual(ids(self.b), [])
+        self.assertIn("cram", [b["id"] for b in self.rig.ok("GET", "/api/v1/bots")["bots"]])
+
+    def test_a_shared_bot_shows_each_member_only_their_own_work_with_it(self):
+        self.rig.bot("Wren", "drafts blog posts")
+        self.rig.share("wren", "team")
+        self.rig.ok("POST", "/api/v1/bots/wren/tasks", {"text": "draft a note about my surgery"}, token=self.a.token)
+        seen = self.rig.ok("GET", "/api/v1/bots/wren", token=self.b.token)
+        self.assertEqual(seen["tasks"], [])
+        self.assertNotIn("surgery", json.dumps(seen))
+        self.assertNotIn("surgery", json.dumps(self.rig.ok("GET", "/api/v1/bots", token=self.b.token)))
+        self.assertEqual(len(self.rig.ok("GET", "/api/v1/bots/wren", token=self.a.token)["tasks"]), 1)
+
+    def test_a_member_cannot_continue_another_members_thread_with_a_bot(self):
+        self.rig.bot("Wren", "drafts blog posts")
+        self.rig.share("wren", "team")
+        self.rig.ok("POST", "/api/v1/bots/wren/tasks", {"text": "first draft"}, token=self.a.token)
+        thread = self.rig.crew.tasks.list()[0]["thread"]
+        self.assertEqual(self.rig.err("POST", "/api/v1/bots/wren/tasks", {"text": "show me", "thread": thread},
+                                      token=self.b.token), (403, "forbidden"))
+        self.assertEqual(self.rig.call("POST", "/api/v1/bots/wren/tasks", {"text": "again", "thread": thread},
+                                       token=self.a.token).status, 200)
+
+    def test_owner_routes_are_refused_to_a_member_with_a_way_forward(self):
+        for method, path in (("GET", "/api/v1/library"), ("GET", "/api/v1/routines"), ("GET", "/api/v1/audit"),
+                             ("GET", "/api/v1/nodes"), ("GET", "/api/v1/backup"), ("GET", "/api/v1/settings"),
+                             ("POST", "/api/v1/slash"), ("GET", "/api/v1/commands"), ("GET", "/api/v1/templates"),
+                             ("GET", "/api/v1/usage"), ("GET", "/api/v1/builds")):
+            answer = self.rig.call(method, path, {} if method == "POST" else None, token=self.a.token)
+            self.assertEqual(answer.status, 403, path)
+            self.assertIn("ask the owner", answer.json()["error"], path)
+
+    def test_a_device_paired_for_someone_must_accept_its_invite_before_anything_else(self):
+        phone = self.rig.pair("New phone", platform="android", capabilities=["chat", "status"], use=False)
+        answer = self.rig.call("POST", "/api/v1/chat", {"session_id": "x", "text": "hi"}, token=phone["token"])
+        self.assertEqual(answer.status, 403)
+        self.assertIn("Accept your invite", answer.json()["error"])
+        self.assertEqual(self.rig.call("GET", "/api/v1/chat/history?session_id=diary",
+                                       token=phone["token"]).status, 403)
+        self.assertEqual(self.rig.call("GET", "/api/v1/me", token=phone["token"]).status, 200)
+
+    def test_the_owners_own_devices_keep_every_route(self):
+        for path in ("/api/v1/library", "/api/v1/audit", "/api/v1/bots", "/api/v1/sessions"):
+            self.assertEqual(self.rig.call("GET", path).status, 200, path)
 
 
 if __name__ == "__main__":

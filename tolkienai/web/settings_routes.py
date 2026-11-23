@@ -261,6 +261,13 @@ def _sessions_list(app, req, node, match):
                                     include_closed=req.query.get("include_closed") in ("1", "true"))
     if req.query.get("door"):
         items = [s for s in items if s["door"] == req.query["door"]]
+    from .app import _MEMBER_SESSION                  # team bots privacy: each person sees their own chats only
+    member = app._member_of(node)
+    if member is not None:
+        prefix = member["id"] + "."
+        items = [dict(s, id=s["id"][len(prefix):]) for s in items if s["id"].startswith(prefix)]
+    else:
+        items = [s for s in items if not _MEMBER_SESSION.match(s["id"])]
     return {"sessions": [s for s in items if not s["id"].startswith("crew-")][:500]}
 
 
