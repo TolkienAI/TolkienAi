@@ -72,7 +72,9 @@ _LEASH = {
         "Send the exact command asked for. If it is denied, expired or blocked, nothing ran: say so and stop. "
         "Do not rephrase, split, chain or disguise a command to get around approval, and do not try a "
         "different command to reach the same end. A denial covers that one request only: if {owner} asks "
-        "again in a later message, ask again through the tool rather than answering from memory.\n"),
+        "again in a later message, ask again through the tool rather than answering from memory. When the "
+        "task needs a command you have, call it — never refuse in chat and tell {owner} to run it himself; "
+        "if it needs approval, sending it is what puts that approval in front of him.\n"),
     "web": (
         "   - Web: you can read a page {owner} linked, with a plain GET. You cannot post, fill in forms, "
         "log in, send data anywhere, or buy anything. If asked to, refuse briefly and say what you can do "

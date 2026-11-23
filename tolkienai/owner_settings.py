@@ -42,6 +42,11 @@ DEFAULTS = {
     # whose balance is at or under this.
     "decision": {"model_picking": False, "room_picking": True, "extraction": True,
                  "chooser": "gemini", "alternate": "", "floor_usd": 1.0},
+    # Gates a new bot's tool defaults (item #53): false = every new bot starts chat-only (and so does the
+    # chief, until this is set), true = a new bot starts with the basic read-only abilities on. One-way —
+    # finishing the walkthrough again does not clear it; a bot's tools are then only switched off in its
+    # own settings, never by clearing this flag.
+    "walkthrough": {"completed": False},
 }
 
 
@@ -84,6 +89,16 @@ class OwnerSettings:
         return self.all()[section]
 
     # -- checks: what each section accepts ------------------------------------------
+    @staticmethod
+    def _check_walkthrough(changes: dict, agent) -> dict:
+        if "completed" in changes:
+            if not isinstance(changes["completed"], bool):
+                raise SettingsError("`completed` is true or false.")
+            if changes["completed"] is False:
+                raise SettingsError("`completed` only goes one way: once the walkthrough is done it stays "
+                                    "done. Turn tools off for a bot in its own settings instead.")
+        return changes
+
     @staticmethod
     def _check_notifications(changes: dict, agent) -> dict:
         if "mute_interface_sounds" in changes and not isinstance(changes["mute_interface_sounds"], bool):

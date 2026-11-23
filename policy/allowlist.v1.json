@@ -117,6 +117,19 @@
       "net": "host-view"
     },
     {
+      "id": "L15",
+      "platform": "linux",
+      "command": "ip neigh show",
+      "purpose": "List LAN neighbors already known to this machine's ARP/NDP cache - safe local discovery that sends no traffic of its own.",
+      "exe": "/usr/bin/ip",
+      "argv": [
+        "ip",
+        "neigh",
+        "show"
+      ],
+      "net": "host-view"
+    },
+    {
       "id": "W01",
       "platform": "windows",
       "command": "hostname.exe",

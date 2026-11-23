@@ -46,6 +46,7 @@ Every entry uses the logging rules in section 4. “Purpose” is a one-line pla
 | L12 | `ip -brief address show` | Show local network interfaces and their assigned addresses. | Treat IP addresses and interface names as sensitive inventory. |
 | L13 | `ip route show` | Show the current routing table without changing routes. | Redact addresses and gateways in shareable summaries. |
 | L14 | `ss -tuln` | Show listening TCP sockets and bound UDP sockets using numeric addresses and ports. | Preserve port numbers; redact addresses when sharing. |
+| L15 | `ip neigh show` | List this machine's known LAN neighbors (ARP/NDP cache); sends no traffic. | Treat MAC/IP pairs as sensitive inventory; this is local discovery, not a subnet scan. |
 
 **Reference notes:** GNU-authored manuals describe numeric directory ownership and local-only filesystem reporting; procps manuals describe process, uptime, and memory snapshots. The util-linux manuals describe device and mount listings. The iproute2 manuals distinguish show operations from mutation and document numeric socket output.[^linux-core][^linux-proc][^linux-storage][^linux-network]
 

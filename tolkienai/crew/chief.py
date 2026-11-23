@@ -256,6 +256,14 @@ class Crew:
 
     # ------------------------------------------------------------------ bots
     def add_bot(self, *, by: str, **fields) -> dict:
+        if "tools" not in fields:
+            # #53: a new bot's tool default is gated on the owner's first-run walkthrough -- chat-only
+            # until it is marked done, then the basic read-only abilities (the web family) turn on. Giving
+            # `tools` explicitly (API, CLI, a test) always wins over this default.
+            from ..owner_settings import OwnerSettings
+            from .bots import BASIC_ABILITIES
+            done = OwnerSettings(self.bots.path.parent).all()["walkthrough"]["completed"]
+            fields["tools"] = list(BASIC_ABILITIES) if done else []
         bot = self.bots.add(**fields)
         try:
             self.audit.write("bot_created", bot=bot["id"], name=bot["name"], role=bot["role"],
