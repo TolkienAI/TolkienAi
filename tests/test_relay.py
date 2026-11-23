@@ -145,6 +145,17 @@ class RelayTests(unittest.TestCase):
         mine = next(n for n in nodes if n["name"] == "Some other device")
         self.assertNotIn("relay", mine["capabilities"])
 
+    def test_calls_log_accepts_with_relay_auth_and_refuses_without_it(self):
+        rig = rig_on()
+        token = relay_token(rig)
+        payload = {"entries": [{"device_call_id": "c-1", "number": "+15555550123",
+                                 "direction": "outgoing", "duration_seconds": 42, "at": "2026-11-23T00:00:00Z"}]}
+        done = rig.ok("POST", "/relay/v1/calls/log", payload, token=token)
+        self.assertEqual(done["accepted"], 1)
+        self.assertEqual(rig.err("POST", "/relay/v1/calls/log", payload, token=None), (401, "unauthorized"))
+        self.assertEqual(rig.err("POST", "/relay/v1/calls/log", payload, token="not-a-real-token"),
+                         (401, "unauthorized"))
+
     def test_everything_is_refused_while_the_plugin_is_off(self):
         rig = rig_on()
         token = relay_token(rig)
