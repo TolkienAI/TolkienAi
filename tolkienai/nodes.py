@@ -33,7 +33,11 @@ from . import paths
 from .audit import AuditLog
 from .storage import locked, read_json, write_json
 
-CAPABILITIES = ("chat", "approvals", "status")
+CAPABILITIES = ("chat", "approvals", "status", "relay")
+# What a plain `tolkienai pair` (no --capabilities) grants. "relay" is never a default: it is only for
+# the Android relay app, given explicitly (`tolkienai pair --capabilities relay`) so an ordinary paired
+# device (phone/desktop web UI) never gets it by accident.
+DEFAULT_CAPABILITIES = ("chat", "approvals", "status")
 PLATFORMS = ("web", "android", "windows")
 CODE_TTL_S = 600
 MAX_NODES = 32
@@ -104,7 +108,7 @@ class NodeStore:
                  ttl_s: float = CODE_TTL_S) -> dict:
         """Make a one-time pairing code. Returns {'code', 'expires_at', ...}; the
         code itself is returned once and never stored."""
-        caps = list(CAPABILITIES if capabilities is None else capabilities)
+        caps = list(DEFAULT_CAPABILITIES if capabilities is None else capabilities)
         bad = [cap for cap in caps if cap not in CAPABILITIES]
         if bad or not caps:
             raise NodeError(f"capabilities are chosen from: {', '.join(CAPABILITIES)}")

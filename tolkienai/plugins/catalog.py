@@ -7,12 +7,17 @@ from __future__ import annotations
 def builtins() -> list:
     from .artifacts import Artifacts
     from .browser import Browser
+    from .calendar import Calendar
     from .delegation import Delegation
     from .discord import DiscordPlugin
+    from .drive import Drive
     from .gmail import Gmail
     from .importers import Importers
     from .mcp import McpServer
     from .music import Music
     from .projects import Projects
+    from .relay import Relay
     from .scheduler import Scheduler
-    return [Importers, Delegation, Scheduler, Artifacts, Projects, DiscordPlugin, Music, Browser, McpServer, Gmail]
+    from .slack import Slack
+    return [Importers, Delegation, Scheduler, Artifacts, Projects, DiscordPlugin, Music, Browser, McpServer,
+            Gmail, Calendar, Drive, Slack, Relay]

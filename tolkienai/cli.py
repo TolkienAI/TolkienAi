@@ -39,7 +39,7 @@ from .approvals import ApprovalError, ApprovalQueue, describe
 from .audit import AuditError, AuditLog
 from .brains import BrainError
 from .config import ConfigError, load_config
-from .nodes import CAPABILITIES, NodeError, NodeStore
+from .nodes import CAPABILITIES, DEFAULT_CAPABILITIES, NodeError, NodeStore
 from .safety import BrainBlocked
 from .sessions import SessionError
 from .storage import StorageError
@@ -919,8 +919,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("pair", help="make a one-time code to pair a browser, phone or desktop app")
     p.add_argument("--name", default="", help='a name for the device, e.g. "laptop browser"')
-    p.add_argument("--capabilities", default=",".join(CAPABILITIES), metavar="LIST",
-                   help=f"what the device may do, comma-separated (default: {','.join(CAPABILITIES)})")
+    p.add_argument("--capabilities", default=",".join(DEFAULT_CAPABILITIES), metavar="LIST",
+                   help=f"what the device may do, comma-separated (default: {','.join(DEFAULT_CAPABILITIES)}; "
+                        f"all choices: {','.join(CAPABILITIES)} — add 'relay' only for the Android relay app)")
     p.add_argument("--no-qr", action="store_true", help="no QR code: print the code and the pairing URL as text")
     p.add_argument("--address", metavar="URL", default="",
                    help="the address the QR code points at (default: this machine's Tailscale Serve URL), "

@@ -1054,3 +1054,67 @@ Needs `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` in `secrets.env`. Code: `tolki
   `POST /api/v1/gmail/complete` `{"code"}` (a bare code or the whole redirected address) → `{"ok", "gmail"}`;
   `POST /api/v1/gmail/disconnect` → `{"ok", "gmail"}`. Without the secrets: `409 conflict`.
 - Tokens: `~/.tolkienai/gmail-token.json`, mode 600. Whatever the read tools return goes to the brain.
+
+## 26. Calendar — plugin `calendar` (agent tools + setup routes) **(added)**
+
+Same Google OAuth client as Gmail (`GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET` in `secrets.env`). Code:
+`tolkienai/plugins/calendar.py`; tests: `tests/test_calendar.py`; guide: `docs/CALENDAR-SETUP.md`.
+Scopes: `calendar.readonly`, `calendar.events`.
+
+- Tools (offered while on AND connected): `list_events {calendar_id?, max_results?}`, `search_events
+  {query, calendar_id?, max_results?}`, `create_event {summary, start, end, ...}`, `update_event {id,
+  ...}`, `delete_event {id}`. The three writes each ask the owner first; the action text carries the
+  whole event, and a mismatch changes nothing.
+- `GET /api/v1/calendar` (`chat`) → `{"ok", "state", "detail", "connected", "scopes", "redirect_uri"}`.
+- `POST /api/v1/calendar/authorize` (`approvals`) → `{"ok", "auth_url", "scopes", "redirect_uri", "next"}`;
+  `POST /api/v1/calendar/complete` `{"code"}` → `{"ok", "calendar"}`; `POST /api/v1/calendar/disconnect`
+  → `{"ok", "calendar"}`. Without the secrets: `409 conflict`.
+- Tokens: `~/.tolkienai/calendar-token.json`, mode 600.
+
+## 27. Drive — plugin `drive` (agent tools + setup routes) **(added)**
+
+Same Google OAuth client as Gmail/Calendar. Code: `tolkienai/plugins/drive.py`; tests:
+`tests/test_drive.py`; guide: `docs/DRIVE-SETUP.md`. Scopes: `drive.readonly`, `drive.file` (never the
+rest of the owner's Drive for writes — only files this app created).
+
+- Tools (offered while on AND connected): `list_files {folder_id?, max_results?}`, `search_files {query,
+  max_results?}`, `read_file {id}` (text and Google Docs/Sheets/Slides exports only), `upload_file {name,
+  content, folder_id?, mime_type?, reason?}`. `upload_file` always asks the owner first, showing the
+  whole name and content; a mismatch creates nothing.
+- `GET /api/v1/drive` (`chat`) → `{"ok", "state", "detail", "connected", "scopes", "redirect_uri"}`.
+- `POST /api/v1/drive/authorize` (`approvals`) → `{"ok", "auth_url", "scopes", "redirect_uri", "next"}`;
+  `POST /api/v1/drive/complete` `{"code"}` → `{"ok", "drive"}`; `POST /api/v1/drive/disconnect` →
+  `{"ok", "drive"}`. Without the secrets: `409 conflict`.
+- Tokens: `~/.tolkienai/drive-token.json`, mode 600.
+
+## 28. Slack — plugin `slack` (agent tools + setup routes) **(added)**
+
+Bot token (`xoxb-...`) in `secrets.env` as `SLACK_BOT_TOKEN`; the connector only reads it, never writes
+it. Code: `tolkienai/plugins/slack.py`; tests: `tests/test_slack.py`; guide: `docs/SLACK-SETUP.md`.
+Scopes: `channels:read`, `channels:history`, `chat:write`.
+
+- Tools (offered while on AND connected): `list_channels {max_results?}`, `read_messages {channel,
+  max_results?}`, `post_message {channel, text, reason?}`. `post_message` always asks the owner first,
+  showing the exact channel and text; a mismatch posts nothing.
+- `GET /api/v1/slack` (`chat`) → verifies the configured token and returns `{"ok", "state", "detail",
+  "connected", "team"}`. `POST /api/v1/slack/disconnect` (`approvals`) → `{"ok", "slack", "note"}` (the
+  token itself is only removed by editing `secrets.env` and restarting).
+
+## 29. Phone (SMS & calls) — plugin `phone` (agent tools + owner route; relay routes documented in
+`docs/PHONE-SETUP.md`, not under `/api/`) **(added)**
+
+The service never touches the phone directly; it bridges to a paired Android relay device. Code:
+`tolkienai/plugins/relay.py`; tests: `tests/test_relay.py`; guide: `docs/PHONE-SETUP.md`. No OAuth —
+the relay authenticates as an ordinary paired device (`nodes.py`) holding the `relay` capability, which
+`tolkienai pair --capabilities relay` grants explicitly (never the pairing default).
+
+- Tools (offered while on; crew bots never get these): `list_messages {max_results?}`, `send_sms {to,
+  body, reason?}`, `place_call {to, reason?}`. The writes always ask the owner first, showing the exact
+  number and (for SMS) body; approval only queues a job — nothing sends/dials until the relay reports it
+  did. A tampered or replayed result cannot mark an unapproved job done.
+- `GET /api/v1/phone` (`chat`) → `{"ok", "state", "detail", "pending_sms", "pending_calls"}` — counts
+  only, never content.
+- Relay-only (capability `relay`, outside `/api/`): `GET /relay/v1/sms/pending`,
+  `POST /relay/v1/sms/inbound`, `GET /relay/v1/calls/pending`,
+  `POST /relay/v1/jobs/{job_id}/result`, `POST /relay/v1/calls/log`. SMS bodies, numbers and call content
+  never reach the audit log — only job/message ids, statuses and counts.

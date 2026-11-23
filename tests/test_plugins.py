@@ -221,8 +221,10 @@ class ContractTests(unittest.TestCase):
         from tolkienai.web.plugin_routes import CORE_ROUTES
         from tolkienai.web.settings_routes import SETTINGS_ROUTES
         doc = (paths.REPO_ROOT / "docs" / "API-CONTRACT.md").read_text(encoding="utf-8")
-        written = {re.sub(r"\{[^}]*\}", "{}", m) for m in re.findall(r"`((?:GET|POST|PUT|PATCH|DELETE) /api/[^`\s\[?]+)",
-                                                                     doc)}
+        # /relay/v1/... is the Android relay's own namespace (outside /api/, see docs/PHONE-SETUP.md and
+        # the §29 contract entry) — included here too so every registered route is still checked.
+        written = {re.sub(r"\{[^}]*\}", "{}", m)
+                   for m in re.findall(r"`((?:GET|POST|PUT|PATCH|DELETE) (?:/api|/relay)/[^`\s\[?]+)", doc)}
         rig = SettingsRig()
         table = list(CORE_ROUTES) + list(SETTINGS_ROUTES)
         for cls in catalog.builtins():
