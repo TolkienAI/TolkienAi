@@ -22,7 +22,7 @@ from .brains.providers import ProviderRegistry, resolve_backup
 from .config import load_config
 from .injection_guard import neutralise, screen
 from .router import DecisionLayer, Router
-from .prompts import bot_system_prompt, standing_prompt, system_prompt
+from .prompts import bot_system_prompt, standing_prompt, system_prompt, PRIVATE_IDENTITY
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
 from .secrets import Secrets
 from .sessions import SessionStore
@@ -280,7 +280,7 @@ class Agent:
         bucket = bot_id if narrowed else None   # the chief's bucket is what no bot spent
         standing_extra = ""
         if private:
-            system = ""
+            system = PRIVATE_IDENTITY
         elif self.standing is not None and door_cfg.get("domain", "private") == "private":
             # The owner's standing context (soul, memory, skills) joins private doors only: a public door
             # (a guest on Discord) never carries the owner's data.

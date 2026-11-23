@@ -12,6 +12,9 @@ TOOL_FAMILIES = {"list_files": "files", "read_file": "files", "write_file": "fil
                  "run_command": "commands", "web_fetch": "web", "web_search": "web"}
 FAMILY_WORDS = {"files": "files in the workspace folder", "commands": "running commands", "web": "reading web pages"}
 
+PRIVATE_IDENTITY = "You are TolkienAI, a personal AI assistant."
+"""The only system prompt a private turn carries: one identity line, no owner name, nothing else kept."""
+
 JOB = (
     "You are TolkienAI, the personal assistant of one person: {owner}. "
     "Your job is what {owner} tells you it is: whatever they ask you to do "

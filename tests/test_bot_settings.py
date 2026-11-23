@@ -405,7 +405,9 @@ class StandingContextTests(unittest.TestCase):
         self.assertEqual((answer["private"], answer["text"], answer["brain"]), (True, "q&a answer", "gemini"))
         self.assertNotIn("task", answer)                                       # no hand-over: Q&A only
         seen = rig.brain.seen[-1]
-        self.assertEqual((seen["system"], seen["tools"], seen["texts"]), ("", [], ["ask Wren what 2+2 is"]))
+        self.assertEqual((seen["system"], seen["tools"], seen["texts"]),
+                          ("You are TolkienAI, a personal AI assistant.", [], ["ask Wren what 2+2 is"]))
+        self.assertNotIn("Errin", seen["system"])                              # no owner name in private mode
         self.assertEqual(answer["counter"]["turn"]["total_tokens"], 110)        # still counted
         history = rig.ok("GET", "/api/v1/chat/history?session_id=windows-p")["messages"]
         self.assertEqual([m["text"] for m in history], ["remember the plan", "remembered"])
