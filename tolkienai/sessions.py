@@ -201,6 +201,10 @@ class SessionStore:
             for stray in self.dir.glob(f"{session_id}.json.*.tmp"):
                 stray.unlink(missing_ok=True)
             path.with_name(path.name + ".lock").unlink(missing_ok=True)
+            attachments_dir = self.dir / f"{session_id}.attachments"       # item #55: cascade with the session
+            if attachments_dir.is_dir():
+                import shutil
+                shutil.rmtree(attachments_dir, ignore_errors=True)
         return meta
 
     def set_title(self, session_id: str, title: str, *, door: str = "", domain: str = "private") -> str:

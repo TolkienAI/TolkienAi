@@ -638,6 +638,11 @@ class WebApp:
         if brain is not None and brain not in self.agent.brains:
             raise ApiError(400, "bad_request", f"Unknown brain {brain!r}. Available: "
                            + (", ".join(self.agent.brains) or "none"))
+        from .. import attachments as attach
+        try:
+            checked = attach.validate(body.get("attachments"))
+        except attach.AttachmentError as exc:
+            raise ApiError(400, "bad_request", str(exc)) from None
         if session_id.startswith("crew-"):
             # A bot's thread is that bot's conversation: a message sent here as plain chat would be
             # answered by the chief, with the chief's tools, inside the bot's history.
@@ -662,9 +667,10 @@ class WebApp:
             if len(self._in_flight) >= MAX_TURNS_IN_FLIGHT:
                 raise ApiError(429, "rate_limited", "Too many turns are running at once; try again in a moment.")
             self._in_flight.add(session_id)
+        turn_text = text + attach.text_context(checked)       # a text attachment's content, bounded
         try:
-            result = self.agent.turn(session_id=session_id, text=text, brain=brain, door=door, door_name=door.name,
-                                     private=private)
+            result = self.agent.turn(session_id=session_id, text=turn_text, brain=brain, door=door,
+                                     door_name=door.name, private=private)
         except SessionError as exc:
             raise ApiError(400, "bad_request", str(exc)) from None
         except BrainBlocked as exc:
@@ -679,9 +685,23 @@ class WebApp:
         finally:
             with self._turns:
                 self._in_flight.discard(session_id)
+        stored_attachments: list[dict] = []
+        if checked and not private:
+            # #55: attachments live beside the session, keyed by the turn that carried them; a private
+            # turn keeps the same "nothing kept" guarantee as its text -- nothing is written for it.
+            stored_attachments = attach.store(self.agent.sessions.dir, session_id, result.turn_id, checked)
+            self._record("attachments_received", node, session=shown, turn=result.turn_id,
+                         attachments=stored_attachments)
+        note = result.note
+        if checked:
+            extra = attach.unsupported_note(checked)
+            if extra:
+                note = (note + " " if note else "") + extra
         payload = {"ok": True, "turn_id": result.turn_id, "session_id": shown, "brain": result.brain,
-                   "model": result.model, "text": result.display_text, "status": result.status, "note": result.note,
+                   "model": result.model, "text": result.display_text, "status": result.status, "note": note,
                    "tools_used": result.tools_used, "counter": result.counter}
+        if stored_attachments:
+            payload["attachments"] = stored_attachments
         if result.switched_to:
             payload["switched_to"] = result.switched_to
         if result.route_note:
@@ -821,6 +841,12 @@ class WebApp:
             raise ApiError(400, "bad_request", "Nothing to do: `text` is empty.")
         if len(text) > MAX_TEXT_CHARS:
             raise ApiError(400, "bad_request", f"That task is longer than {MAX_TEXT_CHARS:,} characters.")
+        from .. import attachments as attach
+        try:
+            checked = attach.validate(body.get("attachments"))
+        except attach.AttachmentError as exc:
+            raise ApiError(400, "bad_request", str(exc)) from None
+        text = text + attach.text_context(checked)
         for key in ("session_id", "thread"):
             if body.get(key) is not None and not isinstance(body[key], str):
                 raise ApiError(400, "bad_request", f"`{key}` must be text.")
@@ -847,8 +873,21 @@ class WebApp:
                                      by=f"node:{node['id']}", door=self.door_for(node), origin_session=origin,
                                      thread=body.get("thread") or None,
                                      confirm_warning=body.get("confirm_warning") is True)
-        return _json(200, {"ok": True, "task": self._task_view(task), "chief": said,
-                           "bot": self._bot_card(self.crew.card(task["bot"]))})
+        stored_attachments: list[dict] = []
+        if checked:
+            # Kept beside the task's own thread session (never a shared pool), by name/size/type only in
+            # the audit log -- same guarantee as a chat attachment (#55).
+            stored_attachments = attach.store(self.agent.sessions.dir, task.get("thread") or task["id"],
+                                              task["id"], checked)
+            self._record("attachments_received", node, task=task["id"], attachments=stored_attachments)
+            extra = attach.unsupported_note(checked)
+            if extra:
+                said = (said + " " if said else "") + extra
+        payload = {"ok": True, "task": self._task_view(task), "chief": said,
+                   "bot": self._bot_card(self.crew.card(task["bot"]))}
+        if stored_attachments:
+            payload["attachments"] = stored_attachments
+        return _json(200, payload)
 
     def _handoff(self, routed, session_id: str, node: dict, door: WebDoor, shown: str | None = None) -> Response:
         task, said = self._crew_call(self.crew.handoff, routed, session_id=session_id, door=door.name,
