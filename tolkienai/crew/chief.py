@@ -45,7 +45,8 @@ from ..sessions import SessionError
 from ..storage import StorageError
 from ..usage import bot_buckets, zero_bucket
 from . import tasks as T
-from .bots import CHIEF_ID, CHIEF_NAME, TOOL_NAMES, BotStore, can_use, parse_tools, tools_words
+from .bots import (CHIEF_ID, CHIEF_NAME, TOOL_NAMES, BotStore, can_use, parse_tools, tools_words,
+                   abilities_state)
 from ..router import RoomStore, extract as extract_messages, route_message
 from .routines import RoutineError, RoutineStore
 from .settings import BotFiles, SettingsError, default_settings
@@ -786,11 +787,13 @@ class Crew:
                 "group": bot.get("group", ""), "is_chief": bot["is_chief"], "status": status,
                 "brain": bot.get("brain"), "brain_effective": brain,
                 "brain_kind": getattr(self.agent.brains.get(brain), "kind", None),
-                "tools": bot["tools"], "personality": bot.get("personality", ""),
+                "tools": bot["tools"], "abilities": abilities_state(bot["tools"]),
+                "personality": bot.get("personality", ""),
                 "created_at": bot.get("created_at"), "updated_at": bot.get("updated_at"),
                 "last_activity": preview,
                 "thread_count": len({t["thread"] for t in mine}),
                 "tasks": {s: sum(1 for t in mine if t["status"] == s) for s in T.STATUSES},
+                "first_run": not mine and not bot["is_chief"],
                 "usage": {"since_reset": since.get(bot["id"], zero_bucket()),
                           "all_time": ever.get(bot["id"], zero_bucket())},
             })

@@ -94,17 +94,18 @@ BOT_PERSONALITY = (
 )
 
 _BOT_NOT_GIVEN = (
-    "   You were NOT given: {missing}. If the task needs one of those, do not pretend, do not improvise a "
-    "substitute and do not ask for a tool you were not offered: say exactly what you would need "
-    "(for a command: the exact command line) and ask {owner} to either allow you that tool or hand the "
-    "step to the chief.\n"
+    "   Not enabled for you yet: {missing}. These abilities exist for bots on this service but are OFF "
+    "for you — {owner} can turn them on in your bot settings. If the task needs one of those, do not "
+    "pretend and do not improvise a substitute: say plainly that the ability is not enabled for you yet "
+    "and that {owner} can switch it on in your settings, or hand the step to the chief.\n"
 )
 
 _BOT_CHAT_ONLY = (
-    "5. You are a chat-only bot: you have no tools. You cannot run commands, read or change files, or "
-    "read web pages. If the task needs one of those, do not pretend and do not make up a result: say "
-    "exactly what you would need (for a command: the exact command line) and ask {owner} to either "
-    "allow you that tool or hand the step to the chief.\n"
+    "5. You have no tools enabled right now: running commands, reading or changing files, and reading "
+    "web pages (including web search) all exist as abilities on this service, but every one of them is "
+    "OFF for you by default. If the task needs one, do not pretend and do not make up a result: say "
+    "plainly that the ability is not enabled for you — not that it doesn't exist — and that "
+    "{owner} can switch it on for you in your bot settings, or hand the step to the chief.\n"
     "   You cannot send messages on your own or remember things between conversations yet."
 )
 

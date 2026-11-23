@@ -443,10 +443,47 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertIn("never the rules below", system)                       # a personality is a voice, not a rule
         self.assertIn("say plainly that it is unclear and ask", system)       # no confident invention
         self.assertIn("Never refuse a piece of writing", system)              # the owner is never refused on scope
-        self.assertIn("chat-only bot: you have no tools", system)
+        self.assertIn("no tools enabled right now", system)
+        self.assertIn("not enabled for you", system)
+        self.assertIn("your bot settings", system)
+        self.assertNotIn("you have no tools", system)
         self.assertNotEqual(system, system_prompt("Errin Tolkien"))
         self.assertNotIn("{owner}", system)
         self.assertNotIn("{missing}", bot_system_prompt("O", name="A", role="r", offered_tools=["read_file"]))
+
+    def test_a_bots_refusal_for_an_un_enabled_ability_points_at_settings_not_nonexistence(self):
+        # Item 12/13: a bot with web_search OFF (the default) must never be told its tools don't
+        # exist at all — it must be told the ability is not enabled, and where to enable it.
+        rig = CrewRig(["no web for me"])
+        rig.bot("H4XoR", "a bottle")                      # no tools given: chat-only, every ability off
+        rig.do("search the web for something", bot="h4xor")
+        system = rig.brain.seen[0]["system"]
+        self.assertNotIn("I do not have a web search tool", system)
+        self.assertIn("not enabled for you", system)
+        self.assertIn("your bot settings", system)
+        from tolkienai.crew.bots import BASIC_ABILITIES, abilities_state
+        self.assertIn("web_search", BASIC_ABILITIES)
+        self.assertEqual(abilities_state([])["web_search"], False)
+
+    def test_a_directly_messaged_bot_with_web_search_turned_on_gets_it_offered(self):
+        rig = CrewRig(["searched"])
+        rig.bot("H4XoR", "a bottle", tools="web")          # the owner switched the web family on
+        rig.do("search the web for something", bot="h4xor")
+        self.assertIn("web_search", rig.brain.seen[0]["tools"])
+        from tolkienai.crew.bots import abilities_state
+        self.assertEqual(abilities_state(["web_search", "web_fetch"])["web_search"], True)
+
+    def test_the_abilities_toggle_is_one_call_and_shows_on_the_bots_card(self):
+        rig = CrewRig(["ok"])
+        rig.bot("H4XoR", "a bottle")
+        before = rig.crew.card("h4xor")
+        self.assertEqual(before["abilities"], {"web_search": False, "web_fetch": False})
+        self.assertTrue(before["first_run"])
+        rig.crew.edit_bot("h4xor", {"tools": ["web_search"]}, by="test-owner")   # one call turns it on
+        after = rig.crew.card("h4xor")
+        self.assertEqual(after["abilities"], {"web_search": True, "web_fetch": False})
+        rig.do("hi", bot="h4xor")
+        self.assertFalse(rig.crew.card("h4xor")["first_run"])          # a bot that has run once is past first-run
 
     def test_a_bot_is_offered_only_the_tools_it_was_given(self):
         rig = CrewRig(["a", "b", "c", "d"])
@@ -458,8 +495,8 @@ class BotAtWorkTests(unittest.TestCase):
         offered = [sorted(seen["tools"]) for seen in rig.brain.seen]
         self.assertEqual(offered, [[], ["list_files", "read_file", "write_file"], ["run_command", "web_fetch", "web_search"],
                                    sorted(TOOL_NAMES)])
-        self.assertIn("You were NOT given: running commands, reading web pages", rig.brain.seen[1]["system"])
-        self.assertIn("You were NOT given: files in the workspace folder", rig.brain.seen[2]["system"])
+        self.assertIn("Not enabled for you yet: running commands, reading web pages", rig.brain.seen[1]["system"])
+        self.assertIn("Not enabled for you yet: files in the workspace folder", rig.brain.seen[2]["system"])
         self.assertEqual(rig.brain.seen[3]["system"], system_prompt("Errin Tolkien", tools=True))   # the chief, unchanged
 
     def test_a_chat_only_bot_cannot_run_a_command_it_asks_instead(self):

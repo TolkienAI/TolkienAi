@@ -36,6 +36,13 @@ TOOL_NAMES = tuple(spec.name for spec in SPECS)
 # Friendly words for the CLI and the app: a family of tools, or all / none.
 TOOL_FAMILIES = {family: tuple(name for name in TOOL_NAMES if _FAMILY_OF.get(name) == family)
                  for family in ("files", "commands", "web")}
+# The "basic abilities" a bot can switch on for itself in its own settings (item 13): the web family, one-click, OFF by default like every other tool. More abilities join this list as they ship.
+BASIC_ABILITIES = TOOL_FAMILIES["web"]
+
+
+def abilities_state(tools: list[str]) -> dict:
+    """Which basic abilities are on for a bot, by name — for the first-run creation card and the settings toggle."""
+    return {name: name in tools for name in BASIC_ABILITIES}
 _NONE_WORDS = ("", "none", "chat", "chat-only", "chatonly")
 # Our own palette (the app's dark theme; sage is the chief's). Nothing borrowed.
 PALETTE = ("#6fb39f", "#d98c5f", "#7aa2d6", "#c58fc9", "#d9c35f", "#8fc97a", "#d97a8c", "#5fc9c3",
