@@ -877,6 +877,17 @@ class CrewApiTests(unittest.TestCase):
         self.assertEqual([(e["event"], e["decided_by"]) for e in rig.events() if e["event"].startswith("bot_")],
                          [("bot_created", f"node:{node}"), ("bot_edited", f"node:{node}")])
 
+    def test_task_events_stream_is_not_yet_built(self):
+        # Item #47: no server-push primitive exists in this HTTP layer yet (Response.body is one
+        # complete bytes object, not a stream), so this route is an honest 501, not a silent gap.
+        rig = self.rig
+        rig.bot()
+        sent = rig.call("POST", "/api/v1/bots/wren/tasks", {"text": "draft the post", "session_id": "android-main"})
+        task_id = sent.json()["task"]["id"]
+        resp = rig.call("GET", f"/api/v1/tasks/{task_id}/events")
+        self.assertEqual(resp.status, 501)
+        self.assertEqual(resp.json()["code"], "not_implemented")
+
     def test_assign_a_task_from_the_app_end_to_end(self):
         rig = self.rig
         rig.bot()

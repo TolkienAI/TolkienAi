@@ -108,6 +108,7 @@ _APPROVAL_PATH = re.compile(r"^/api/v1/approvals/(a-[0-9a-f]{4,32})/(approve|den
 _BUILD_PATH = re.compile(r"^/api/v1/builds/(build-\d{8}-[a-z0-9][a-z0-9.\-]{0,40})$")
 _BOT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})$")
 _BOT_TASKS_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/tasks$")
+_TASK_EVENTS_PATH = re.compile(r"^/api/v1/tasks/([^/]+)/events$")
 _BOT_PART_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/(usage|history|skills|skills/import|avatar|memory|"
                             r"memory/topics|memory/logs|memory/changes)$")
 _BOT_SKILL_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/skills/([a-z0-9][a-z0-9._-]{0,47})$")
@@ -420,6 +421,9 @@ class WebApp:
         match = _BOT_TASKS_PATH.match(path)
         if match and method == "POST":
             return self._bot_task(req, self._node(req, "chat"), match.group(1))
+        match = _TASK_EVENTS_PATH.match(path)
+        if match and method == "GET":
+            return self._task_events(req, self._node(req, "chat"), match.group(1))
         if path == "/api/v1/review" and method == "GET":
             self._node(req, "approvals")
             waiting = self._crew_call(self.crew.review)
@@ -833,6 +837,19 @@ class WebApp:
     def _bot_delete(self, req: Request, node: dict, bot_id: str) -> Response:
         removed = self._crew_call(self.crew.remove_bot, bot_id, by=f"node:{node['id']}")
         return _json(200, {"ok": True, "deleted": removed["id"]})
+
+    def _task_events(self, req: Request, node: dict, task_id: str) -> Response:
+        """Item #47: a live task-progress stream. Checked against the task model (TaskStore.progress()
+        already keeps a capped, timestamped note list per task -- the data a stream would push exists), but
+        this service's HTTP layer answers each request with one complete body (`Response.body: bytes`); there
+        is no chunked/streaming primitive anywhere in `handle()`/`_route()` for an actual SSE push. Building
+        that is a change to the request-handling pipeline itself, not to this route -- out of reach for this
+        pass. 501, matching the client's documented fallback, rather than a route that silently never streams."""
+        raise ApiError(501, "not_implemented",
+                       "Live task events (server-push) aren't built yet -- this service answers each HTTP "
+                       "request with one complete response, not a stream. Poll the task instead: its "
+                       "progress notes are returned with the task itself (POST .../tasks and the chief's own "
+                       "task calls both return the task's current `progress` list).")
 
     def _bot_task(self, req: Request, node: dict, bot_id: str) -> Response:
         body = self._body(req)

@@ -968,6 +968,11 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   "methods", "private_addresses", "timeout_s", "max_bytes", "max_redirects", "browser_plugin"}}`.
   `PUT /api/v1/settings/web` (`approvals`) `{"web_fetch": false|true}` — switches web fetch AND the browser tool
   off (or back on); a switched-off tool is neither offered nor run. The owner-linked rule is fixed on.
+- `GET /api/v1/tasks/{id}/events` -- item #47 (live task progress). Not built: this service answers
+  each HTTP request with one complete response, there is no chunked/streaming primitive in the request
+  pipeline for a server push. Always 501 `not_implemented`. Poll instead: a task's `progress` notes come
+  back with the task itself (POST .../tasks and the chief's own task calls both return the task's current
+  `progress` list), matching the client's documented fallback.
 - `GET /api/v1/settings/walkthrough` (`status`) → `{"ok", "walkthrough": {"completed"}, "note"}`. `completed`
   gates a new bot's starting tools (item #53): false = every new bot (the chief included) starts chat-only;
   true = a new bot starts with the basic read-only abilities on.
