@@ -281,7 +281,7 @@ def _sms_inbound(app, req, node, match):
     body = app._body(req)
     frm, text, device_id = body.get("from"), body.get("body"), body.get("device_message_id")
     if not isinstance(frm, str) or not frm or not isinstance(text, str) or not device_id:
-        from .app import ApiError
+        from ..web.app import ApiError
         raise ApiError(400, "invalid_payload", "`from`, `body` and `device_message_id` are required.")
     plugin = _p(app)
     store = read_json(plugin.inbound_file, {"messages": []})
@@ -293,12 +293,12 @@ def _sms_inbound(app, req, node, match):
                               "received_at": body.get("received_at") or "", "device_message_id": device_id})
     with locked(plugin.inbound_file):
         write_json(plugin.inbound_file, store)
-    app.audit.write("phone_sms_inbound", message_id=message_id)   # never the number or body
+    app.agent.tools.audit.write("phone_sms_inbound", message_id=message_id)   # never the number or body
     return {"status": "accepted", "message_id": message_id}
 
 
 def _job_result(app, req, node, match):
-    from .app import ApiError
+    from ..web.app import ApiError
     plugin = _p(app)
     job_id = match.group(1)
     body = app._body(req)
@@ -324,12 +324,12 @@ def _job_result(app, req, node, match):
     job.update(status=status, error=str(body.get("error") or "")[:300] or None,
               completed_at=body.get("completed_at") or "")
     plugin._save_jobs(jobs)
-    app.audit.write("phone_job_result", job_id=job_id, status=status)   # never the number or body/error detail
+    app.agent.tools.audit.write("phone_job_result", job_id=job_id, status=status)   # never the number or body/error detail
     return {"status": "acknowledged"}
 
 
 def _calls_log(app, req, node, match):
-    from .app import ApiError
+    from ..web.app import ApiError
     plugin = _p(app)
     body = app._body(req)
     entries = body.get("entries")
@@ -350,5 +350,5 @@ def _calls_log(app, req, node, match):
         accepted += 1
     with locked(plugin.calllog_file):
         write_json(plugin.calllog_file, store)
-    app.audit.write("phone_calllog_received", accepted=accepted)   # never numbers
+    app.agent.tools.audit.write("phone_calllog_received", accepted=accepted)   # never numbers
     return {"accepted": accepted}

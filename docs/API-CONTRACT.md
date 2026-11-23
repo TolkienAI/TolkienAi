@@ -1077,8 +1077,8 @@ Same Google OAuth client as Gmail/Calendar. Code: `tolkienai/plugins/drive.py`; 
 `tests/test_drive.py`; guide: `docs/DRIVE-SETUP.md`. Scopes: `drive.readonly`, `drive.file` (never the
 rest of the owner's Drive for writes — only files this app created).
 
-- Tools (offered while on AND connected): `list_files {folder_id?, max_results?}`, `search_files {query,
-  max_results?}`, `read_file {id}` (text and Google Docs/Sheets/Slides exports only), `upload_file {name,
+- Tools (offered while on AND connected): `drive_list_files {folder_id?, max_results?}`, `search_files {query,
+  max_results?}`, `drive_read_file {id}` (text and Google Docs/Sheets/Slides exports only), `upload_file {name,
   content, folder_id?, mime_type?, reason?}`. `upload_file` always asks the owner first, showing the
   whole name and content; a mismatch creates nothing.
 - `GET /api/v1/drive` (`chat`) → `{"ok", "state", "detail", "connected", "scopes", "redirect_uri"}`.
