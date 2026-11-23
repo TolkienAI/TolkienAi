@@ -968,6 +968,18 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   "methods", "private_addresses", "timeout_s", "max_bytes", "max_redirects", "browser_plugin"}}`.
   `PUT /api/v1/settings/web` (`approvals`) `{"web_fetch": false|true}` — switches web fetch AND the browser tool
   off (or back on); a switched-off tool is neither offered nor run. The owner-linked rule is fixed on.
+- `GET /api/v1/settings/walkthrough` (`status`) → `{"ok", "walkthrough": {"completed"}, "note"}`. `completed`
+  gates a new bot's starting tools (item #53): false = every new bot (the chief included) starts chat-only;
+  true = a new bot starts with the basic read-only abilities on.
+  `PUT /api/v1/settings/walkthrough` (`approvals`) `{"completed": true}` marks it done. One-way: `completed`
+  can never be set back to false here -- a bot's tools are switched off in its own settings instead.
+- `GET /api/v1/settings/second-look` (`status`) → `{"ok", "second_look": {"enabled", "checker_brain"}, "note"}`.
+  "Second look" (item #57) is a second brain that checks a finished answer against the request before it
+  ships (up to 3 checks, 2 fixes), off by default; empty `checker_brain` uses the free-tier default. A bot's
+  own `second_look` field (true/false/null) overrides this default for that bot; it never runs in private
+  mode, whatever either setting says.
+  `PUT /api/v1/settings/second-look` (`approvals`) `{"enabled"?: bool, "checker_brain"?: string}`.
+
 - `GET /api/v1/settings/backup-model` (`status`) → `{"ok", "backup_model": {"enabled", "provider", "model", "picked",
   "default": "gemini", "rule", "saved": {"enabled"?, "provider"?, "model"?}, "providers": [{"id", "label", "status",
   "detail", "models": [...]}]}}` — the backup brain (config shape `agent.backup`). `provider`/`model` are what is in

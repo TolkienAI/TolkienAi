@@ -47,6 +47,10 @@ DEFAULTS = {
     # finishing the walkthrough again does not clear it; a bot's tools are then only switched off in its
     # own settings, never by clearing this flag.
     "walkthrough": {"completed": False},
+    # "Second look" (item #57): an answer-verification pass, OFF by default. A bot's own setting (None here
+    # = follow this default) can turn it on or off for just that bot. `checker_brain` empty = the free-tier
+    # default (mirrors backup_model's own default pick). Never runs in private mode, whatever this says.
+    "second_look": {"enabled": False, "checker_brain": ""},
 }
 
 
@@ -89,6 +93,16 @@ class OwnerSettings:
         return self.all()[section]
 
     # -- checks: what each section accepts ------------------------------------------
+    @staticmethod
+    def _check_second_look(changes: dict, agent) -> dict:
+        if "enabled" in changes and not isinstance(changes["enabled"], bool):
+            raise SettingsError("`enabled` is true or false.")
+        if "checker_brain" in changes:
+            v = changes["checker_brain"]
+            if v not in (None, "") and v not in agent.brains:
+                raise SettingsError(f"Unknown brain {v!r}. Available: " + (", ".join(agent.brains) or "none"))
+        return changes
+
     @staticmethod
     def _check_walkthrough(changes: dict, agent) -> dict:
         if "completed" in changes:
@@ -200,6 +214,7 @@ def allowlist_rows(agent) -> list[dict]:
 def apply(settings: dict, agent) -> None:
     """Put the owner's settings into the running gate. Always the narrower of the config and the choice."""
     apply_backup(settings, agent)
+    apply_second_look(settings, agent)
     gate, policy = agent.tools, agent.cfg["policy"]
     safety = settings["safety"]
     on = bool(policy.get("command_execution_enabled")) and bool(safety["commands_enabled"])
@@ -221,3 +236,10 @@ def apply_backup(settings: dict, agent) -> None:
     live = copy.deepcopy(getattr(agent, "backup_base", None) or {})
     live.update(chosen)
     agent.cfg.setdefault("agent", {})["backup"] = live
+
+
+def apply_second_look(settings: dict, agent) -> None:
+    """Lay the owner's Second look default over live agent state (agent.cfg["agent"]["second_look"]), so
+    Agent.turn() reads the current choice without a restart."""
+    agent.cfg.setdefault("agent", {})["second_look"] = dict(settings.get("second_look")
+                                                             or {"enabled": False, "checker_brain": ""})

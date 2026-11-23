@@ -69,6 +69,7 @@ class BotContext:
     task_id: str = ""
     is_chief: bool = False              # the chief working a task itself: nothing is narrowed
     ask_first: frozenset = frozenset()  # tools the owner wants to approve on every use (bot-settings slice)
+    second_look: bool | None = None     # True/False overrides the owner's global Second look default (#57)
 
 
 def _history(stored: list[dict], limit: int) -> list[Message]:
@@ -447,6 +448,13 @@ class Agent:
             self._audit_failover(session_id, turn_id, door_name, failover)
 
         if not private:
+            # "Second look" (item #57): a second brain checks the finished answer against the request
+            # before it ships. Never runs in private mode -- a check would send the request and answer to
+            # a second brain, which breaks the "goes to the brain alone" promise. No toggle overrides this.
+            final = self._second_look(request_text=text, final=final, chosen=chosen, session_id=session_id,
+                                      turn_id=turn_id, door_name=door_name, bucket=bucket, bot=bot)
+
+        if not private:
             self.sessions.append_turn(session, turn_id=turn_id, brain=chosen.name, user_text=text,
                                       reply_text=final.text, status=final.status, tools=tools_used)
         counter = self.ledger.record(session_id=session_id, turn_id=turn_id, brain=chosen.name,
@@ -494,6 +502,104 @@ class Agent:
                 audit.write("brain_failover", session=session_id, turn_id=turn_id, door=door_name, **failover)
         except Exception as exc:                     # the record is a duty, but a full disk never strands the owner
             log.error("failover_audit_unavailable", extra={"turn_id": turn_id, "error": str(exc)[:300]})
+
+    def _second_look(self, *, request_text: str, final: Completed, chosen: Brain, session_id: str, turn_id: str,
+                     door_name: str, bucket: str | None, bot: "BotContext | None") -> Completed:
+        """The check/fix loop for item #57. Off unless the bot's own setting (or, absent that, the owner's
+        global default) turns it on. Up to 3 checks, up to 2 fixes; a checker that isn't ready ships the
+        answer unchecked with a one-line note rather than skipping silently or blocking."""
+        cfg = (self.cfg.get("agent") or {}).get("second_look") or {}
+        override = bot.second_look if bot is not None else None
+        on = override if override is not None else bool(cfg.get("enabled"))
+        if not on:
+            return final
+        checker_name = cfg.get("checker_brain") or "gemini"
+        checker = self.brains.get(checker_name)
+        if checker is None or checker.status().state != "ready":
+            final.note = (final.note + " " if final.note else "") + \
+                f"Second look skipped: the checker brain ({checker_name}) isn't ready, so this answer ships unchecked."
+            self._audit_second_look(session_id, turn_id, door_name, {"ran": False, "reason": "checker_not_ready"})
+            return final
+        current, checks, fixes = final, 0, 0
+        while checks < 3:
+            checks += 1
+            try:
+                verdict, why = self._ask_checker(checker, request_text, current.text, session_id, turn_id,
+                                                 checks, bucket)
+            except BrainError as exc:
+                current.note = (current.note + " " if current.note else "") + \
+                    f"Second look skipped: the checker brain failed ({exc}), so this answer ships unchecked."
+                self._audit_second_look(session_id, turn_id, door_name, {"ran": False, "reason": "checker_failed"})
+                return current
+            if verdict == "pass":
+                self._audit_second_look(session_id, turn_id, door_name,
+                                        {"ran": True, "checks": checks, "fixes": fixes, "result": "pass"})
+                return current
+            if fixes >= 2:
+                break
+            fixes += 1
+            try:
+                fixed_text = self._ask_fix(chosen, request_text, current.text, why, session_id, turn_id,
+                                           fixes, bucket)
+            except BrainError:
+                break                                  # the fix attempt itself failed: ship the best we have
+            current = Completed(text=fixed_text, usage=current.usage, model=current.model,
+                                status=current.status, note=current.note)
+        current.note = (current.note + " " if current.note else "") + \
+            "This answer did not pass Second look verification."
+        self._audit_second_look(session_id, turn_id, door_name,
+                                {"ran": True, "checks": checks, "fixes": fixes, "result": "fail"})
+        return current
+
+    def _ask_checker(self, checker: Brain, request_text: str, answer_text: str, session_id: str, turn_id: str,
+                     n: int, bucket: str | None) -> tuple[str, str]:
+        """One checker brain call. Returns ("pass", "") or ("fail", why). Its own token spend is recorded
+        under this turn's id with a '-check<n>' suffix, so the client can show check/fix cost separately."""
+        msg = Message(role="user", text=(
+            f"Request:\n{request_text}\n\nAnswer to check:\n{answer_text}\n\n"
+            "Does this answer correctly and completely address the request? Reply with exactly one line: "
+            "either \"PASS\" or \"FAIL: <what's wrong, briefly>\"."))
+        final = None
+        for event in checker.send([msg], "You are a terse answer-verification checker. Reply PASS or "
+                                         "FAIL plus one short reason, nothing else."):
+            if isinstance(event, Completed):
+                final = event
+        if final is None:
+            raise BrainError("The checker brain ended without a final answer.")
+        self.ledger.record(session_id=session_id, turn_id=f"{turn_id}-check{n}", brain=checker.name,
+                           model=final.model, usage=final.usage, pricing=checker.pricing, bot=bucket)
+        text = (final.text or "").strip()
+        if text.upper().startswith("PASS"):
+            return "pass", ""
+        why = text[4:].strip(" :-\n") if text.upper().startswith("FAIL") else text
+        return "fail", why or "the checker did not say what was wrong"
+
+    def _ask_fix(self, brain: Brain, request_text: str, answer_text: str, why: str, session_id: str,
+                turn_id: str, n: int, bucket: str | None) -> str:
+        """One revision call on the ORIGINAL brain, given the checker's note. Recorded under this turn's
+        id with a '-fix<n>' suffix."""
+        msg = Message(role="user", text=(
+            f"Your answer to:\n{request_text}\n\nwas:\n{answer_text}\n\n"
+            f"A reviewer found a problem with it: {why}\n\nGive a corrected answer. Reply with the "
+            "corrected answer only, nothing about the review."))
+        final = None
+        for event in brain.send([msg], "Revise your previous answer to fix the reviewer's note."):
+            if isinstance(event, Completed):
+                final = event
+        if final is None:
+            raise BrainError("The brain ended the fix attempt without a final answer.")
+        self.ledger.record(session_id=session_id, turn_id=f"{turn_id}-fix{n}", brain=brain.name,
+                           model=final.model, usage=final.usage, pricing=brain.pricing, bot=bucket)
+        return final.text
+
+    def _audit_second_look(self, session_id: str, turn_id: str, door_name: str, info: dict) -> None:
+        """Pass/fail and fix count only -- never the answer content, per item #57's audit rule."""
+        audit = getattr(self.tools, "audit", None)
+        try:
+            if audit is not None:
+                audit.write("second_look", session=session_id, turn_id=turn_id, door=door_name, **info)
+        except Exception as exc:
+            log.error("second_look_audit_unavailable", extra={"turn_id": turn_id, "error": str(exc)[:300]})
 
     def status(self) -> dict:
         """Readiness of each brain, checked without spending tokens."""

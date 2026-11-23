@@ -208,9 +208,10 @@ class AllowlistTests(unittest.TestCase):
     @needs_command_sandbox
     def test_policy_file_matches_the_approved_document(self):
         self.assertIsNone(self.allow.problem)
-        self.assertEqual(self.allow.recorded, 28)
-        prefix = "W" if WINDOWS else "L"                              # each platform runs its own 14 forms
-        self.assertEqual([f.id for f in self.allow.forms], [f"{prefix}{i:02d}" for i in range(1, 15)])
+        prefix = "W" if WINDOWS else "L"             # Linux has one extra form, L15 (item #53: ip neigh show)
+        self.assertEqual(self.allow.recorded, 28 if WINDOWS else 29)
+        self.assertEqual([f.id for f in self.allow.forms],
+                         [f"{prefix}{i:02d}" for i in range(1, 15 if WINDOWS else 16)])
         self.assertEqual(self.allow.unusable, {})
 
     @linux_only("the exact forms tested are the Linux ones (uname, df, ls, cat /etc/os-release); the Windows forms are in test_windows_host.py")

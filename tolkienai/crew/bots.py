@@ -49,7 +49,7 @@ PALETTE = ("#6fb39f", "#d98c5f", "#7aa2d6", "#c58fc9", "#d9c35f", "#8fc97a", "#d
            "#b3a16f", "#9a8fd9", "#d9a05f", "#6f9fb3")
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _RESERVED = {CHIEF_ID, "tolkienai", "everyone", "all", "team", "bot", "bots", "tasks", "review", "default"}
-EDITABLE = ("name", "role", "avatar", "personality", "brain", "tools", "group")
+EDITABLE = ("name", "role", "avatar", "personality", "brain", "tools", "group", "second_look")
 # The personality is the bot's soul: standing instructions with room for a whole document.
 _LIMITS = {"name": 32, "role": 120, "personality": 20_000, "group": 40}
 
@@ -259,6 +259,9 @@ class BotStore:
                    "avatar": _avatar(avatar, clean, fallback),
                    "personality": self._personality(personality), "brain": self._brain(brain),
                    "tools": parse_tools(tools), "group": _line(group, "group"),
+                   # Second look (item #57): None = follow the owner's global default; true/false overrides
+                   # it for this bot only.
+                   "second_look": None,
                    "created_at": now, "updated_at": now}
             data["bots"].append(bot)
             self._save(data)
@@ -308,6 +311,11 @@ class BotStore:
                 bot["tools"] = parse_tools(changes["tools"])
             if "group" in changes:
                 bot["group"] = _line(changes["group"], "group")
+            if "second_look" in changes:
+                v = changes["second_look"]
+                if v is not None and not isinstance(v, bool):
+                    raise BotError("`second_look` is true, false, or null (to follow the owner's default).")
+                bot["second_look"] = v
             changed = [k for k in EDITABLE if bot.get(k) != before[k]]
             if changed:
                 bot["updated_at"] = _now()

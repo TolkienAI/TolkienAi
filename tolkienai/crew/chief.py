@@ -591,7 +591,7 @@ class Crew:
                                           f"{plan['instructions']}")
             context = BotContext(id=bot["id"], name=bot["name"], role=bot["role"], personality=personality,
                                  tools=tools, task_id=task_id, is_chief=bot["is_chief"],
-                                 ask_first=ask_first & tools)
+                                 ask_first=ask_first & tools, second_look=bot.get("second_look"))
             result = self.agent.turn(
                 session_id=task["thread"], text=task["text"], brain=brain.name if pinned else None,
                 door=CrewDoor(self, task),

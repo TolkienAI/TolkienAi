@@ -151,7 +151,7 @@ def _save(app, req, node, section: str) -> dict:
 def _settings_all(app, req, node, match):
     return {"settings": _owner(app).all(),
             "sections": ["notifications", "safety", "workspace", "web", "sessions", "gateway", "backup",
-                         "backup_model", "decision", "walkthrough"],
+                         "backup_model", "decision", "walkthrough", "second_look"],
             "client_half": CLIENT_HALF}
 
 
@@ -162,6 +162,17 @@ def _walkthrough(app, req, node, match):
             "note": "Before this is true, every bot (the chief included) starts and stays chat-only. Once "
                     "true, new bots start with the basic read-only abilities on; it never goes back to "
                     "false — switch tools off for one bot in its own settings instead."}
+
+
+def _second_look(app, req, node, match):
+    if req.method.upper() == "PUT":
+        return {"second_look": _save(app, req, node, "second_look")}
+    return {"second_look": _owner(app).all()["second_look"],
+            "note": "\"Second look\" has a second brain check each finished answer before it ships (up to 3 "
+                    "checks, 2 fixes) -- off by default, and it multiplies the cost of a turn when it runs. "
+                    "A bot's own setting overrides this default for that bot. It never runs in private mode, "
+                    "whatever this says. Empty `checker_brain` uses the free-tier default (same brain as the "
+                    "backup default)."}
 
 
 def _notifications(app, req, node, match):
@@ -379,6 +390,8 @@ SETTINGS_ROUTES += [
     route("PUT", r"/api/v1/settings/backup-model", "approvals", _backup_model, "turn the backup on/off, pick its provider and model"),
     route("GET", r"/api/v1/settings/walkthrough", "status", _walkthrough, "has the first-run walkthrough finished"),
     route("PUT", r"/api/v1/settings/walkthrough", "approvals", _walkthrough, "mark the walkthrough finished (one-way)"),
+    route("GET", r"/api/v1/settings/second-look", "status", _second_look, "the owner's Second look default"),
+    route("PUT", r"/api/v1/settings/second-look", "approvals", _second_look, "change the owner's Second look default"),
     route("GET", r"/api/v1/sessions", "chat", _sessions_list, "your conversations"),
     route("POST", r"/api/v1/sessions/" + _SESSION_ID + r"/close", "approvals", _session_close,
           "close a conversation (kept)"),
