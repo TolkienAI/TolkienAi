@@ -661,7 +661,7 @@ def cmd_vault_migrate(args) -> int:
         print(f"Already in the vault (left as they were): {', '.join(result['already_in_vault'])}")
     print(f"\nYour keys are now encrypted in {vault.path}.\n"
           f"NEXT STEP (yours — TolkienAI will not do it): once you have unlocked the vault in the app and checked "
-          f"your brains are Ready, delete the plaintext file:\n    rm {secrets.path}")
+          f"your brains are Ready, delete the plaintext file:\n    rm {secrets.display_path}")
     return 0
 
 
@@ -717,7 +717,7 @@ def cmd_connect(args, *, opener=None, tunnel=None) -> int:
         if args.mode in ("local", "remote"):
             url = f"http://127.0.0.1:{args.remote_port}" if args.mode == "local" else (args.target or "")
             if not url.startswith(("http://", "https://")):
-                print("Give the backend's address, e.g. https://inspiron.tail1234.ts.net or http://100.98.1.2:8787")
+                print("Give the backend's address, e.g. https://yourhost.tail1234.ts.net or http://100.98.1.2:8787")
                 return 2
             health = check(url)
             print(f"TolkienAI {health.get('version')} answers at {url}.")

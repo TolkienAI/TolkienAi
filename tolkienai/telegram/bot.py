@@ -72,7 +72,7 @@ COMMANDS = [{"command": "brain", "description": "Show or switch the brain"},
             {"command": "save", "description": "Export this conversation (md, json, html)"},
             {"command": "help", "description": "What I can do here"}]
 PAIR_TEXT = ("TolkienAI is not paired with anyone yet.\n\n"
-             "A one-time pairing code has been written to the service log on the server "
+             "A one-time pairing code has been written to the service log on the machine running the service "
              "(logs/tolkienai.log, the line marked telegram_pairing_code). Send that code here within "
              "10 minutes and this bot will answer only this account.")
 TEXT_ONLY = ("I can only read text messages here for now. I can't see photos, voice notes, files or stickers, "
@@ -105,11 +105,11 @@ def approval_card(req: dict) -> tuple[str, bool]:
     lines.append(f"Expires {str(req.get('expires_at') or '')[11:19]} — no answer counts as NO.")
     if kind == MERGE_KIND:
         job = (req.get("meta") or {}).get("job_id") or "<id>"
-        lines.append(f"A merge restarts the service, so say yes in a terminal on the server:  "
+        lines.append(f"A merge restarts the service, so say yes in a terminal on the machine running the service:  "
                      f"tolkienai builds approve {job}   — you can deny it here.")
         return "\n".join(lines), False
     if not whole:
-        lines.append(f"Read it and decide on the server:  tolkienai approvals   — you can deny it here.")
+        lines.append(f"Read it and decide on the machine running the service:  tolkienai approvals   — you can deny it here.")
     return "\n".join(lines), whole
 
 
@@ -316,7 +316,7 @@ class TelegramBot:
             if self.pairing.confirm(user_id, text):
                 self.say(user_id, "Paired. This bot now answers only this account.\n\n" + HELP)
             elif self.pairing.waiting(user_id) and not self.pairing.throttled():
-                self.say(user_id, "That code does not match. Read it again in the log on the server and send it here.")
+                self.say(user_id, "That code does not match. Read it again in the log on the machine running the service and send it here.")
             else:
                 self._ignored("pairing refused (wrong codes)", user_id, chat)
         else:
@@ -402,7 +402,7 @@ class TelegramBot:
             reply.finish(f"Not sent: {_short(exc, 300)}")
         except Exception as exc:                     # say so, keep the door open, never leak a traceback
             log.error("telegram_turn_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
-            reply.finish("Something went wrong inside the service; the details are in its log on the server.")
+            reply.finish("Something went wrong inside the service; the details are in its log on the machine running the service.")
         else:
             final = result.display_text
             if result.switched_to:
@@ -440,7 +440,7 @@ class TelegramBot:
         try:
             current = approvals.get(approval_id)
             if approve and current.get("kind") == MERGE_KIND:
-                return self._answer(callback_id, "A build merge is approved in a terminal on the server. "
+                return self._answer(callback_id, "A build merge is approved in a terminal on the machine running the service. "
                                                  "Nothing was recorded.", alert=True)
             card_text, here = approval_card(current)
             if approve and (not here or self._redact(card_text) != card_text):
@@ -472,7 +472,7 @@ class TelegramBot:
             text, here = approval_card(req)
             if self._redact(text) != text:           # a secret value is in it: not sent, so not decidable here
                 text = self._redact(text) + ("\nPart of this action is a secret value, which is never sent to "
-                                             "Telegram. Read it and decide on the server:  tolkienai approvals")
+                                             "Telegram. Read it and decide on the machine running the service:  tolkienai approvals")
                 here = False
             yes, no = ("✅ Approve", f"ap:{req['id']}:y"), ("❌ Deny", f"ap:{req['id']}:n")
             try:
@@ -584,7 +584,7 @@ class TelegramBot:
             except TelegramError as exc:
                 if exc.code in (401, 404):           # the token is wrong or revoked: retrying cannot help
                     log.error("telegram_token_rejected", extra={
-                        "owner_action": "Check TELEGRAM_BOT_TOKEN in ~/.tolkienai/secrets.env on the server "
+                        "owner_action": "Check TELEGRAM_BOT_TOKEN in ~/.tolkienai/secrets.env on the machine running the service "
                                         "(BotFather → /mybots → API Token), then restart the service."})
                     return
                 log.warning("telegram_poll_failed", extra={"error": str(exc)[:200], "retry_in_s": wait})

@@ -522,7 +522,7 @@ class WebApp:
         node = self.nodes.authenticate(self._token(req))
         if node is None:
             raise ApiError(401, "unauthorized", "This device is not paired (missing or unknown token). "
-                           "Pair it with a code from the server:  tolkienai pair --name NAME")
+                           "Pair it with a code from the machine running the service:  tolkienai pair --name NAME")
         if capability and capability not in (node.get("capabilities") or []):
             raise ApiError(403, "forbidden", f"This device was not given the {capability!r} capability.")
         return node
@@ -1032,7 +1032,7 @@ class WebApp:
         if "access" in body:
             if chief:
                 raise ApiError(400, "bad_request", "The chief is reached through every door that is switched on in the "
-                                                   "service's settings; those are changed on the server, not here.")
+                                                   "service's settings; those are changed on the machine running the service, not here.")
             sections["access"] = self._call(bot_settings.clean_access, body["access"], current["access"])
         if "voice" in body:
             sections["voice"] = self._call(bot_settings.clean_voice, body["voice"], current["voice"])
@@ -1308,7 +1308,7 @@ class WebApp:
             except OSError:
                 item["updated_at"] = None
         return _json(200, {"ok": True, "root": "workspace", "files": files, "folders": folders, "truncated": truncated,
-                           "how": "The workspace folder on the server: the only place the chief and bots with the "
+                           "how": "The workspace folder on the machine running the service: the only place the chief and bots with the "
                                   "file tools can read or write. Shared by all of them."})
 
     def _library_file(self, rel: str) -> Response:
@@ -1328,7 +1328,7 @@ class WebApp:
     def _routine_engine(self) -> dict:
         return {"running": self.crew.enabled,
                 "how": "The crew loop checks every few seconds and hands a due routine's task to its bot, like a task "
-                       "you gave it. Times are the server's clock. A routine missed while the service was off runs "
+                       "you gave it. Times are the service's clock. A routine missed while the service was off runs "
                        "once when it is back." if self.crew.enabled else
                        "The crew is switched off in the settings (crew.enabled), so no routine runs."}
 
@@ -1447,7 +1447,7 @@ class WebApp:
                 else "this request names no build"
             if problem:
                 raise ApiError(409, "conflict", f"This merge cannot be started from here ({problem}). Approve it "
-                               f"in a terminal on the server:  tolkienai builds approve {job_id or '<id>'}   "
+                               f"in a terminal on the machine running the service:  tolkienai builds approve {job_id or '<id>'}   "
                                "Nothing was recorded; you can still deny it from here.")
         try:
             decided = queue.decide(approval_id, approve, by=f"node:{node['id']}", note=note)
@@ -1470,7 +1470,7 @@ class WebApp:
                 # The yes stands in the queue but nothing is carrying it out. Say so, plainly.
                 payload["merge"] = {"started": False, "job_id": job_id, "error": str(exc)[:300],
                                     "note": "Your yes is recorded but the merge did NOT start. Nothing was merged. "
-                                            f"To carry it out, run on the server:  {how}"}
+                                            f"To carry it out, run on the machine running the service:  {how}"}
                 self.agent.tools.audit.write("build_merge_handover_failed", approval_id=approval_id, job_id=job_id,
                                              error=str(exc)[:300], decided_by=f"node:{node['id']}")
         return _json(200, payload)

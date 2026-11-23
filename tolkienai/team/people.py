@@ -8,7 +8,7 @@ invite. Rules:
 * The owner invites by email. The invite carries a one-time code the owner hands over (the service sends
   no email itself). The invitee, on a device the owner already paired for them, accepts with the code AND
   the email it was made for. Wrong tries are counted and throttled.
-* Whoever pairs a device on the server is the owner. So a device the team does not know is the owner's
+* Whoever pairs a device on the machine running the service is the owner. So a device the team does not know is the owner's
   (which keeps every existing device working), and a device linked to a member is that member's, whatever
   capabilities it was paired with. A removed member's devices are denied, never handed back to the owner.
   Member devices should be paired chat-only (`tolkienai pair --name NAME`, then trim to `chat`): an
@@ -115,7 +115,7 @@ class TeamStore:
 
     def identity(self, node_id: str) -> tuple[str, dict | None]:
         """Who a paired device is: ("member", person), ("removed", None) or ("owner", owner person). A device
-        the team does not know was paired on the server by the owner, so it is the owner's."""
+        the team does not know was paired on the machine running the service by the owner, so it is the owner's."""
         with locked(self.path):
             data = self._load()
         for member in data["members"]:

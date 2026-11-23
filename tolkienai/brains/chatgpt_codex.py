@@ -40,7 +40,7 @@ DISABLED_FEATURES = (
     "daemon_auto_start",
 )
 
-LOGIN_HINT = "Run on the server:  tolkienai login chatgpt   (one-time 'Sign in with ChatGPT')"
+LOGIN_HINT = "Run on the machine running the service:  tolkienai login chatgpt   (one-time 'Sign in with ChatGPT')"
 
 
 class ChatGPTCodexBrain(Brain):

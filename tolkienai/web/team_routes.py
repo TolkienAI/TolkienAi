@@ -17,7 +17,7 @@
 
 Every route needs a paired device with the route's capability, and every handler then asks WHO the device is:
 a device linked to a member is that member; a device the team does not know was paired by the owner on the
-server, so it is the owner's — unless it is chat-only, in which case it must accept its invite first. A
+machine running the service, so it is the owner's — unless it is chat-only, in which case it must accept its invite first. A
 removed member's device is refused everywhere. Owner-only means the owner PERSON, not just a capability.
 """
 

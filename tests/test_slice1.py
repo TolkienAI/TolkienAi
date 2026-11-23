@@ -412,7 +412,7 @@ class PairingFlow(unittest.TestCase):
         self.assertEqual(lines[0].telegram_id, OWNER)
         self.assertEqual(len(rig.api.texts()), 1)
         self.assertNotIn(code, rig.api.texts()[0])                     # the code is in the log, never in the chat
-        self.assertIn("log on the server", rig.api.texts()[0])
+        self.assertIn("log on the machine running the service", rig.api.texts()[0])
         self.assertIsNone(rig.pairing.owner_id())
         self.assertNotIn(code, json.dumps(rig.events()))               # nor in the audit log
 

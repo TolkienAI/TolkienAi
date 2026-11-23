@@ -31,7 +31,8 @@ class CompressTests(unittest.TestCase):
         self.assertEqual((msgs[0]["role"], msgs[0]["kind"]), ("user", "summary"))
         self.assertIn("the owner asked six questions", msgs[0]["text"])
         sent = rig.brain.seen[-1]
-        self.assertEqual((sent["system"], sent["tools"], len(sent["texts"])), ("", [], 1))   # private: only this
+        self.assertEqual((sent["system"], sent["tools"], len(sent["texts"])),
+                          ("You are TolkienAI, a personal AI assistant.", [], 1))   # private: only this
         self.assertIn("OWNER: question 1", sent["texts"][0])
         self.assertNotIn("question 5", sent["texts"][0])
         kept = rig.agent.sessions.get("web")["compressions"][-1]

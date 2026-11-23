@@ -4,7 +4,7 @@ The owner's Telegram user id is a config value (`telegram.owner_id` in
 ~/.tolkienai/config.json). It starts empty and is set exactly once, by pairing:
 
 1. Someone sends /start to the bot while no owner is set.
-2. The service writes a one-time code to its log on the server — never to
+2. The service writes a one-time code to its log on the machine running the service — never to
    Telegram. Only a person who can read that machine's log can know it.
 3. That same Telegram account sends the code to the bot. The id is locked in.
 

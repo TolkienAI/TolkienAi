@@ -173,7 +173,7 @@ class NodeStore:
                 self.audit.write("node_pair_failed", why="wrong, used or expired code", platform=platform,
                                  peer=peer or None)
                 raise NodeError("That pairing code is wrong, already used or expired. Make a new one on the "
-                                "server:  tolkienai pair --name NAME", "unauthorized")
+                                "the machine running the service:  tolkienai pair --name NAME", "unauthorized")
             match["used_at"] = _iso(now)
             token = _random.token_urlsafe(32)
             node = {"id": "n-" + _random.token_hex(4), "name": clean_name(device_name or match.get("name")),
