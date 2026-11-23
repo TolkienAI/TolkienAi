@@ -20,6 +20,7 @@ from . import logs
 from .brains import Brain, BrainError, Completed, Delta, Message, ToolResult, Usage, build_brains
 from .brains.providers import ProviderRegistry, resolve_backup
 from .config import load_config
+from .injection_guard import neutralise, screen
 from .router import DecisionLayer, Router
 from .prompts import bot_system_prompt, standing_prompt, system_prompt
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
@@ -78,10 +79,11 @@ def _history(stored: list[dict], limit: int) -> list[Message]:
     for m in stored[-limit:]:
         if not m.get("text"):
             continue
+        text = neutralise(m["text"], stored=True)[0] if m["role"] == "user" else m["text"]
         if out and out[-1].role == m["role"]:
-            out[-1] = Message(m["role"], out[-1].text + "\n\n" + m["text"])
+            out[-1] = Message(m["role"], out[-1].text + "\n\n" + text)
         else:
-            out.append(Message(m["role"], m["text"]))
+            out.append(Message(m["role"], text))
     return out
 
 
@@ -239,15 +241,24 @@ class Agent:
         turn_id = turn_id or uuid.uuid4().hex
         steered: list[str] = []
         early = [] if private else self.take_steer(session_id)   # sent with /steer while nothing was running
+        # The injection guard (fix pass Nov 22): what the brain sees of this message has app-only markup escaped
+        # and, when it tries to override the rules or speak as the platform, a note from the app in front. The
+        # conversation keeps the words exactly as typed. A private (Q&A-only) message goes through untouched.
+        screened = None if private else screen(text)
+        brain_text = screened.text if screened is not None else text
+        if screened is not None and screened.guarded:
+            log.info("injection_guard", extra={"session": session_id, "flags": screened.flags[:6],
+                                               "escaped": screened.neutralised})
         if early:
             steered += early
-            text = text + "\n\n" + "\n".join(f"(Added by the owner with /steer: {s})" for s in early)
+            note = "\n\n" + "\n".join(f"(Added by the owner with /steer: {s})" for s in early)
+            text, brain_text = text + note, brain_text + note
         limit = int(self.cfg["agent"].get("max_history_messages", 40))
         history = [] if private else _history(session["messages"], limit)
         if history and history[-1].role == "user":
-            history[-1] = Message("user", history[-1].text + "\n\n" + text)
+            history[-1] = Message("user", history[-1].text + "\n\n" + brain_text)
         else:
-            history.append(Message("user", text))
+            history.append(Message("user", brain_text))
 
         # Tools are offered only on a private door that allows them, to a brain that can call them.
         specs = self.tools.specs() if (door_cfg.get("tools") and door_cfg.get("domain") == "private"
