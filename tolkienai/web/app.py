@@ -352,6 +352,8 @@ class WebApp:
             return self._bot_edit(req, self._node(req, "approvals"), match.group(1))
         if match and method == "PUT":
             return self._bot_settings_put(req, self._node(req, "approvals"), match.group(1))
+        if match and method == "DELETE":
+            return self._bot_delete(req, self._node(req, "approvals"), match.group(1))
         match = _BOT_PART_PATH.match(path)
         if match:
             return self._bot_part(req, method, match.group(1), match.group(2))
@@ -807,6 +809,10 @@ class WebApp:
         bot, changed = self._crew_call(self.crew.edit_bot, bot_id, fields, by=f"node:{node['id']}")
         return _json(200, {"ok": True, "changed": changed,
                            "bot": self._bot_card(self.crew.card(bot["id"]), detail=True)})
+
+    def _bot_delete(self, req: Request, node: dict, bot_id: str) -> Response:
+        removed = self._crew_call(self.crew.remove_bot, bot_id, by=f"node:{node['id']}")
+        return _json(200, {"ok": True, "deleted": removed["id"]})
 
     def _bot_task(self, req: Request, node: dict, bot_id: str) -> Response:
         body = self._body(req)

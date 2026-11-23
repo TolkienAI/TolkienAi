@@ -416,7 +416,7 @@ class BotStore:
             data = self._load()
             key = str(ref or "").strip().lstrip("@").casefold()
             if key in (CHIEF_ID, CHIEF_NAME.casefold(), chief_bot(data["chief"])["name"].casefold()):
-                raise BotError("The chief cannot be removed: it is TolkienAI itself.")
+                raise BotError("The chief cannot be removed: it is TolkienAI itself.", "forbidden")
             bot = next((b for b in data["bots"] if key in (b["id"], b["name"].casefold())), None)
             if bot is None:
                 raise BotError(f"There is no bot called {str(ref)!r}.", "not_found")
