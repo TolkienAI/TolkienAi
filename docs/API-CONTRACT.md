@@ -984,6 +984,11 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   own `second_look` field (true/false/null) overrides this default for that bot; it never runs in private
   mode, whatever either setting says.
   `PUT /api/v1/settings/second-look` (`approvals`) `{"enabled"?: bool, "checker_brain"?: string}`.
+- `GET /api/v1/settings/reasoning` (`status`) → `{"ok", "reasoning": {"default_level"}, "note"}` — the owner-wide
+  default for how hard a brain thinks before it answers (item #0). Levels: `off`, `low`, `medium` (default),
+  `high`, `max`. A bot's own `reasoning_level`, a conversation's override, or a task's own level each narrow
+  this further, in that order.
+  `PUT /api/v1/settings/reasoning` (`approvals`) `{"default_level"?: "off"|"low"|"medium"|"high"|"max"}`.
 
 - `GET /api/v1/settings/backup-model` (`status`) → `{"ok", "backup_model": {"enabled", "provider", "model", "picked",
   "default": "gemini", "rule", "saved": {"enabled"?, "provider"?, "model"?}, "providers": [{"id", "label", "status",
@@ -1013,6 +1018,12 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   `session_deleted` with the id, domain, door and who — never message content.
   All three: unknown id → 404 `not_found`; a bad id (or a crew thread) → 400; a turn running in that
   conversation → 409 `conflict`.
+  `GET /api/v1/sessions/{id}/reasoning` (`chat`) → `{"ok", "session", "reasoning_level", "fast_mode"}` — this
+  conversation's own override (item #0, layer 3): `null` follows the bot's own setting, or failing that the
+  owner's global default.
+  `PUT /api/v1/sessions/{id}/reasoning` (`approvals`) `{"level"?: "off"|"low"|"medium"|"high"|"max"|null,
+  "fast_mode"?: bool|null}` — same response shape; a crew thread (bot-owned) is refused, same as the other
+  session routes above.
 
 ### Decision layer (router, extraction, Auto rooms)
 

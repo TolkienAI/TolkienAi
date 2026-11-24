@@ -91,7 +91,7 @@ class FakeBrain(Brain):
     def status(self):
         return BrainStatus("ready")
 
-    def send(self, messages, system, tools=None):
+    def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
         self.calls += 1
         self.seen_tools = tools
         step = self.steps.pop(0) if self.steps else f"answer from {self.name}"

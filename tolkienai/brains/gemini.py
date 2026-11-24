@@ -17,6 +17,16 @@ from .base import (Brain, BrainError, BrainNotReady, BrainStatus, Completed, Del
 
 KEY_NAME = "GEMINI_API_KEY"
 
+# Reasoning levels (item #0) -> Gemini's own thinking-token budget. `fast` always forces 0, whatever
+# the level says -- it means "answer quickly", not "think hard but briefly".
+_THINKING_BUDGETS = {"off": 0, "low": 1024, "medium": 8192, "high": 24576, "max": 32768}
+
+
+def _thinking_budget(reasoning: str, fast: bool) -> int:
+    if fast:
+        return 0
+    return _THINKING_BUDGETS.get(reasoning, _THINKING_BUDGETS["medium"])
+
 
 def _schema(node):
     """Our small JSON-schema objects -> Gemini's schema (upper-case type names)."""
@@ -57,13 +67,14 @@ class GeminiBrain(Brain):
                                f"Add {KEY_NAME}=... to {self._secrets.display_path} (mode 600).")
         return BrainStatus("ready", f"key present; model {self.model}")
 
-    def send(self, messages: list[Message], system: str,
-             tools: list[ToolSpec] | None = None) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str, tools: list[ToolSpec] | None = None, *,
+             reasoning: str = "medium", fast: bool = False) -> Iterator[Delta | Completed]:
         key = self._secrets.get(KEY_NAME)
         if not key:
             st = self.status()
             raise BrainNotReady(st.detail, st.owner_action)
-        body = {"contents": [_content(m) for m in messages]}
+        body = {"contents": [_content(m) for m in messages],
+                "generationConfig": {"thinkingConfig": {"thinkingBudget": _thinking_budget(reasoning, fast)}}}
         if system:                                   # private (Q&A-only) turns send no system prompt at all
             body["systemInstruction"] = {"parts": [{"text": system}]}
         if tools:

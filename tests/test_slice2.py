@@ -738,7 +738,7 @@ class ToolBrain(Brain):
     def status(self):
         return BrainStatus("ready")
 
-    def send(self, messages, system, tools=None):
+    def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
         self.seen.append({"messages": list(messages), "system": system, "tools": tools})
         step = self.steps.pop(0) if self.steps else "done"
         if isinstance(step, Exception):
@@ -824,7 +824,7 @@ class AgentToolLoopTests(unittest.TestCase):
         class NoTools(ToolBrain):
             supports_tools = False
 
-            def send(self, messages, system):          # the Slice 0 signature: no tools argument at all
+            def send(self, messages, system, *, reasoning="medium", fast=False):  # the Slice 0 signature
                 yield Completed("ok", Usage(1, 1, 2, True), "fake-1")
 
         self.assertEqual(make_agent(NoTools([]), rig).turn(session_id="s2", text="hi", brain="gemini").text, "ok")

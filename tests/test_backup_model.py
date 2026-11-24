@@ -26,7 +26,7 @@ class Partial(FakeBrain):
         super().__init__(**kw)
         self.error = error
 
-    def send(self, messages, system, tools=None):
+    def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
         self.calls += 1
         yield Delta("half an answer")
         raise self.error
@@ -190,7 +190,7 @@ class NoToolsOnTheBackup(unittest.TestCase):
         class Plain(FakeBrain):
             supports_tools = False
 
-            def send(self, messages, system, tools=None):
+            def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
                 seen["system"], seen["tools"] = system, tools
                 yield from super().send(messages, system)
 

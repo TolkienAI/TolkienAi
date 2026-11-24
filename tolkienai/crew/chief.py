@@ -431,7 +431,8 @@ class Crew:
     # ------------------------------------------------------------ assignment
     def assign(self, text: str, *, bot: str | dict | None = None, by: str = "owner", door: str = "cli",
                origin_session: str | None = None, thread: str | None = None, confirm_warning: bool = False,
-               how: str | None = None, why: str | None = None) -> tuple[dict, str]:
+               how: str | None = None, why: str | None = None, reasoning_level: str | None = None,
+               fast_mode: bool | None = None) -> tuple[dict, str]:
         """Queue a task for one bot. Returns (the task, what the chief says about it).
         `bot=None` lets the chief pick by role match."""
         if not self.enabled:
@@ -458,7 +459,7 @@ class Crew:
         task = self.tasks.add(bot=record, text=text, by=by, how=how, routing=why, door=door,
                               origin_session=origin_session, thread=thread,
                               warning_confirmed=brain.kind == "abliterated" and bool(confirm_warning),
-                              delegation=delegation)
+                              delegation=delegation, reasoning_level=reasoning_level, fast_mode=fast_mode)
         try:
             self.audit.write("task_assigned", task_id=task["id"], bot=record["id"], title=task["title"],
                              how=how, why=why, decided_by=by, door=door, session=task["thread"],
@@ -589,9 +590,13 @@ class Crew:
                     lead = personality + "\n\n" if personality else ""
                     personality = lead + (f"For this task you work as the {plan['profile']} profile: "
                                           f"{plan['instructions']}")
+            task_reasoning = task.get("reasoning_level") or bot.get("reasoning_level")
+            task_fast = (task.get("fast_mode") if task.get("fast_mode") is not None
+                        else bot.get("fast_mode"))
             context = BotContext(id=bot["id"], name=bot["name"], role=bot["role"], personality=personality,
                                  tools=tools, task_id=task_id, is_chief=bot["is_chief"],
-                                 ask_first=ask_first & tools, second_look=bot.get("second_look"))
+                                 ask_first=ask_first & tools, second_look=bot.get("second_look"),
+                                 reasoning_level=task_reasoning, fast_mode=task_fast)
             result = self.agent.turn(
                 session_id=task["thread"], text=task["text"], brain=brain.name if pinned else None,
                 door=CrewDoor(self, task),

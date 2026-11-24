@@ -83,7 +83,7 @@ class SteeringBrain(RecordingBrain):
         self.agent_ref = agent_ref
         self.messages = []
 
-    def send(self, messages, system, tools=None):
+    def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
         self.messages.append(messages)
         self.calls += 1
         if self.calls == 1:

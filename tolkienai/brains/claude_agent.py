@@ -107,7 +107,10 @@ class ClaudeAgentBrain(Brain):
         return sdk.ClaudeAgentOptions(**kwargs)
 
     # -- one turn --------------------------------------------------------------
-    def send(self, messages: list[Message], system: str, tools: list[ToolSpec] | None = None) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str, tools: list[ToolSpec] | None = None, *,
+             reasoning: str = "medium", fast: bool = False) -> Iterator[Delta | Completed]:
+        # No native reasoning/effort parameter on this route (checked: build_options() below sets none) --
+        # Agent.turn() already gates the turn itself (tool-round budget, system-prompt line).
         st = self.status()
         if st.state != "ready":
             raise BrainNotReady(st.detail, st.owner_action)

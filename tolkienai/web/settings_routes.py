@@ -19,6 +19,7 @@ from pathlib import Path
 
 from ..checkpoints import CheckpointError, Snapshots
 from ..plugins import PluginError, Raw, route
+from ..reasoning import LEVELS
 
 UPLOAD_MAX = 200 * 1024 * 1024
 _UPLOAD = re.compile(r"^up-[0-9a-f]{12}$")
@@ -151,7 +152,7 @@ def _save(app, req, node, section: str) -> dict:
 def _settings_all(app, req, node, match):
     return {"settings": _owner(app).all(),
             "sections": ["notifications", "safety", "workspace", "web", "sessions", "gateway", "backup",
-                         "backup_model", "decision", "walkthrough", "second_look"],
+                         "backup_model", "decision", "walkthrough", "second_look", "reasoning"],
             "client_half": CLIENT_HALF}
 
 
@@ -173,6 +174,15 @@ def _second_look(app, req, node, match):
                     "A bot's own setting overrides this default for that bot. It never runs in private mode, "
                     "whatever this says. Empty `checker_brain` uses the free-tier default (same brain as the "
                     "backup default)."}
+
+
+def _reasoning(app, req, node, match):
+    if req.method.upper() == "PUT":
+        return {"reasoning": _save(app, req, node, "reasoning")}
+    return {"reasoning": _owner(app).all()["reasoning"],
+            "note": f"How hard a brain thinks before it answers, owner-wide default. Levels: "
+                    f"{', '.join(LEVELS)}. A bot's own `reasoning_level`, a conversation's override, or a "
+                    f"task's own level each narrow this further, in that order."}
 
 
 def _notifications(app, req, node, match):
@@ -297,6 +307,31 @@ def _sessions_list(app, req, node, match):
     return {"sessions": [s for s in items if not s["id"].startswith("crew-")][:500]}
 
 
+def _session_reasoning(app, req, node, match):
+    """This conversation's own reasoning-level override (item #0, layer 3): `null` follows the bot's own
+    setting, or failing that the owner's global default. PUT with an empty body just reads it back."""
+    session_id = _session_target(app, match.group(1))
+    if req.method.upper() == "PUT":
+        body = app._body(req)
+        unknown = sorted(set(body) - {"level", "fast_mode"})
+        if unknown:
+            raise PluginError(f"Not a reasoning setting: {', '.join(unknown)}. Settings: level, fast_mode.")
+        if "level" in body:
+            level = body["level"]
+            if level is not None and level not in LEVELS:
+                raise PluginError(f"`level` is one of: {', '.join(LEVELS)}, or null to follow the bot/owner "
+                                  "default.")
+            _session_op(app, session_id, lambda: app.agent.sessions.set_flag(session_id, "reasoning_level", level))
+        if "fast_mode" in body:
+            fast = body["fast_mode"]
+            if fast is not None and not isinstance(fast, bool):
+                raise PluginError("`fast_mode` is true, false, or null.")
+            _session_op(app, session_id, lambda: app.agent.sessions.set_flag(session_id, "fast_mode", fast))
+    data = _session_op(app, session_id, lambda: app.agent.sessions.get(session_id))
+    return {"session": session_id, "reasoning_level": data.get("reasoning_level"),
+            "fast_mode": data.get("fast_mode")}
+
+
 def _session_target(app, session_id: str) -> str:
     from ..sessions import valid_id
     if not valid_id(session_id):
@@ -392,6 +427,8 @@ SETTINGS_ROUTES += [
     route("PUT", r"/api/v1/settings/walkthrough", "approvals", _walkthrough, "mark the walkthrough finished (one-way)"),
     route("GET", r"/api/v1/settings/second-look", "status", _second_look, "the owner's Second look default"),
     route("PUT", r"/api/v1/settings/second-look", "approvals", _second_look, "change the owner's Second look default"),
+    route("GET", r"/api/v1/settings/reasoning", "status", _reasoning, "the owner's reasoning-level default"),
+    route("PUT", r"/api/v1/settings/reasoning", "approvals", _reasoning, "change the owner's reasoning-level default"),
     route("GET", r"/api/v1/sessions", "chat", _sessions_list, "your conversations"),
     route("POST", r"/api/v1/sessions/" + _SESSION_ID + r"/close", "approvals", _session_close,
           "close a conversation (kept)"),
@@ -399,4 +436,8 @@ SETTINGS_ROUTES += [
           "reopen a closed conversation"),
     route("DELETE", r"/api/v1/sessions/" + _SESSION_ID, "approvals", _session_delete,
           "delete a conversation for good"),
+    route("GET", r"/api/v1/sessions/" + _SESSION_ID + r"/reasoning", "chat", _session_reasoning,
+          "this conversation's own reasoning-level override"),
+    route("PUT", r"/api/v1/sessions/" + _SESSION_ID + r"/reasoning", "approvals", _session_reasoning,
+          "set this conversation's reasoning-level override"),
 ]

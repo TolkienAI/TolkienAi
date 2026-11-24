@@ -40,10 +40,11 @@ class RecordingBrain(FakeBrain):
         self.pricing = pricing or {}
         self.seen = []      # one dict per call: system prompt, offered tool names, the messages
 
-    def send(self, messages, system, tools=None):
+    def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
         self.seen.append({"system": system, "tools": [t.name for t in (tools or [])],
-                          "texts": [m.text for m in messages], "roles": [m.role for m in messages]})
-        yield from super().send(messages, system, tools)
+                          "texts": [m.text for m in messages], "roles": [m.role for m in messages],
+                          "reasoning": reasoning, "fast": fast})
+        yield from super().send(messages, system, tools, reasoning=reasoning, fast=fast)
 
 
 class HeldBrain(RecordingBrain):
@@ -54,11 +55,11 @@ class HeldBrain(RecordingBrain):
         self.started = threading.Semaphore(0)
         self.release = threading.Event()
 
-    def send(self, messages, system, tools=None):
+    def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
         self.started.release()
         if not self.release.wait(10):
             raise BrainError("the test never released the brain")
-        yield from super().send(messages, system, tools)
+        yield from super().send(messages, system, tools, reasoning=reasoning, fast=fast)
 
 
 class CrewRig(Rig):

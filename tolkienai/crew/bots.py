@@ -23,6 +23,7 @@ import unicodedata
 from pathlib import Path
 
 from .. import paths
+from ..reasoning import LEVELS
 from ..prompts import TOOL_FAMILIES as _FAMILY_OF
 from ..storage import locked, read_json, write_json
 from ..tools import SPECS
@@ -49,7 +50,8 @@ PALETTE = ("#6fb39f", "#d98c5f", "#7aa2d6", "#c58fc9", "#d9c35f", "#8fc97a", "#d
            "#b3a16f", "#9a8fd9", "#d9a05f", "#6f9fb3")
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _RESERVED = {CHIEF_ID, "tolkienai", "everyone", "all", "team", "bot", "bots", "tasks", "review", "default"}
-EDITABLE = ("name", "role", "avatar", "personality", "brain", "tools", "group", "second_look")
+EDITABLE = ("name", "role", "avatar", "personality", "brain", "tools", "group", "second_look",
+            "reasoning_level", "fast_mode")
 # The personality is the bot's soul: standing instructions with room for a whole document.
 _LIMITS = {"name": 32, "role": 120, "personality": 20_000, "group": 40}
 
@@ -262,6 +264,10 @@ class BotStore:
                    # Second look (item #57): None = follow the owner's global default; true/false overrides
                    # it for this bot only.
                    "second_look": None,
+                   # Reasoning level (item #0): None = follow the owner's global default; a level (or
+                   # fast_mode true/false) overrides it for this bot only. A session or task can narrow
+                   # it further still.
+                   "reasoning_level": None, "fast_mode": None,
                    "created_at": now, "updated_at": now}
             data["bots"].append(bot)
             self._save(data)
@@ -316,6 +322,17 @@ class BotStore:
                 if v is not None and not isinstance(v, bool):
                     raise BotError("`second_look` is true, false, or null (to follow the owner's default).")
                 bot["second_look"] = v
+            if "reasoning_level" in changes:
+                v = changes["reasoning_level"]
+                if v is not None and v not in LEVELS:
+                    raise BotError(f"`reasoning_level` is one of: {', '.join(LEVELS)}, or null (to follow "
+                                   "the owner's default).")
+                bot["reasoning_level"] = v
+            if "fast_mode" in changes:
+                v = changes["fast_mode"]
+                if v is not None and not isinstance(v, bool):
+                    raise BotError("`fast_mode` is true, false, or null.")
+                bot["fast_mode"] = v
             changed = [k for k in EDITABLE if bot.get(k) != before[k]]
             if changed:
                 bot["updated_at"] = _now()

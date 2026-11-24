@@ -15,6 +15,7 @@ import urllib.request
 import uuid
 from typing import Iterator
 
+from ..reasoning import effort_3way
 from .base import (Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, ToolCall,
                    ToolSpec, Usage)
 
@@ -102,14 +103,14 @@ class OpenAICompatBrain(Brain):
         return {"Content-Type": "application/json", "Authorization": f"Bearer {key}",
                 "User-Agent": "TolkienAI/0 (personal agent)"}
 
-    def send(self, messages: list[Message], system: str,
-             tools: list[ToolSpec] | None = None) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str, tools: list[ToolSpec] | None = None, *,
+             reasoning: str = "medium", fast: bool = False) -> Iterator[Delta | Completed]:
         st = self.status()
         if st.state != "ready":
             raise BrainNotReady(st.detail, st.owner_action)
         key = self._secrets.get(self.key_name)
         body: dict = {"model": self.model, "messages": to_chat_messages(messages, system), "stream": True,
-                      "stream_options": {"include_usage": True}}
+                      "stream_options": {"include_usage": True}, "reasoning_effort": effort_3way(reasoning, fast)}
         if tools:
             body["tools"] = [{"type": "function", "function": {"name": t.name, "description": t.description,
                                                                "parameters": t.parameters}} for t in tools]

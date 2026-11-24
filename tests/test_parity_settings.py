@@ -116,7 +116,7 @@ class WorkspaceAndWebTests(unittest.TestCase):
         self.assertIn("keyboard shortcuts", everything["client_half"])
         self.assertEqual(set(everything["settings"]),
                          {"notifications", "safety", "web", "backup_model", "decision", "walkthrough",
-                          "second_look"})
+                          "second_look", "reasoning"})
 
 
 class SessionTests(unittest.TestCase):

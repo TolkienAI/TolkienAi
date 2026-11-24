@@ -149,7 +149,10 @@ class ChatGPTCodexBrain(Brain):
         cmd.append("-")  # the conversation goes in on stdin, not on the command line
         return cmd
 
-    def send(self, messages: list[Message], system: str) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str, *,
+             reasoning: str = "medium", fast: bool = False) -> Iterator[Delta | Completed]:
+        # No confirmed native reasoning-effort override on this CLI route -- Agent.turn() already gates
+        # the turn itself (this brain never offers tools, so only the system-prompt line applies here).
         st = self.status()
         if st.state != "ready":
             raise BrainNotReady(st.detail, st.owner_action)

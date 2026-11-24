@@ -23,6 +23,7 @@ from .config import load_config
 from .injection_guard import neutralise, screen
 from .router import DecisionLayer, Router
 from .prompts import bot_system_prompt, standing_prompt, system_prompt, PRIVATE_IDENTITY
+from .reasoning import clamp, reasoning_prompt, rounds_for
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
 from .secrets import Secrets
 from .sessions import SessionStore
@@ -70,6 +71,8 @@ class BotContext:
     is_chief: bool = False              # the chief working a task itself: nothing is narrowed
     ask_first: frozenset = frozenset()  # tools the owner wants to approve on every use (bot-settings slice)
     second_look: bool | None = None     # True/False overrides the owner's global Second look default (#57)
+    reasoning_level: str | None = None  # overrides the owner's/bot's reasoning-level default for this turn (#0)
+    fast_mode: bool | None = None       # overrides the owner's/bot's fast-mode default for this turn (#0)
 
 
 def _history(stored: list[dict], limit: int) -> list[Message]:
@@ -239,6 +242,7 @@ class Agent:
             self.gate.before_turn(session_id=session_id, brain=chosen.name, kind=chosen.kind, door=door)
 
         session = self.sessions.load(session_id, door=door_name, domain=door_cfg.get("domain", "private"))
+        resolved = self._resolve_reasoning(session=session, bot=bot)
         turn_id = turn_id or uuid.uuid4().hex
         steered: list[str] = []
         early = [] if private else self.take_steer(session_id)   # sent with /steer while nothing was running
@@ -295,6 +299,10 @@ class Agent:
                 if extra:
                     standing_extra = extra
                     system = system + "\n\n" + extra
+        if not private:
+            extra_level = reasoning_prompt(resolved["level"], resolved["fast"])
+            if extra_level:
+                system = system + "\n\n" + extra_level
         # A bot that asks for a tool it was never offered is not just ignored: the ask goes to
         # the gate, which refuses it, writes it to the audit log and tells the bot to ask the owner.
         restricted = narrowed or chief_tools is not None
@@ -305,7 +313,8 @@ class Agent:
         owner_texts = [m["text"] for m in session["messages"]
                        if m.get("role") == "user" and m.get("text") and m.get("kind") != "summary"]
         owner_texts.append(text)
-        max_rounds = int((self.cfg.get("tools") or {}).get("max_rounds_per_turn", 6))
+        max_rounds = rounds_for(int((self.cfg.get("tools") or {}).get("max_rounds_per_turn", 6)),
+                                resolved["level"], resolved["fast"])
 
         started = time.monotonic()
         usage, calls, model = Usage(), 0, chosen.model
@@ -321,7 +330,10 @@ class Agent:
                 final: Completed | None = None
                 delivered = False                  # did this call produce anything at all?
                 try:
-                    stream = chosen.send(history, system, tools=specs) if specs else chosen.send(history, system)
+                    stream = (chosen.send(history, system, tools=specs, reasoning=resolved["level"],
+                                         fast=resolved["fast"])
+                             if specs else chosen.send(history, system, reasoning=resolved["level"],
+                                                        fast=resolved["fast"]))
                     for event in stream:
                         if isinstance(event, Delta):
                             delivered = True
@@ -502,6 +514,17 @@ class Agent:
                 audit.write("brain_failover", session=session_id, turn_id=turn_id, door=door_name, **failover)
         except Exception as exc:                     # the record is a duty, but a full disk never strands the owner
             log.error("failover_audit_unavailable", extra={"turn_id": turn_id, "error": str(exc)[:300]})
+
+    def _resolve_reasoning(self, *, session: dict, bot: "BotContext | None") -> dict:
+        """How hard this turn thinks (item #0). Precedence, closest-to-the-turn wins: this conversation's
+        own override, then the bot's own setting, then the owner's global default -- same shape as
+        Second look (#57), just with one more layer (a session can narrow a bot's own choice)."""
+        cfg = (self.cfg.get("agent") or {}).get("reasoning") or {}
+        bot_level = bot.reasoning_level if bot is not None else None
+        level = session.get("reasoning_level") or bot_level or cfg.get("default_level")
+        bot_fast = bool(bot.fast_mode) if bot is not None and bot.fast_mode is not None else False
+        fast = bool(session.get("fast_mode")) or bot_fast
+        return {"level": clamp(level), "fast": fast}
 
     def _second_look(self, *, request_text: str, final: Completed, chosen: Brain, session_id: str, turn_id: str,
                      door_name: str, bucket: str | None, bot: "BotContext | None") -> Completed:

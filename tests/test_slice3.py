@@ -65,7 +65,7 @@ class FakeBrain(Brain):
     def status(self):
         return BrainStatus("ready")
 
-    def send(self, messages, system, tools=None):
+    def send(self, messages, system, tools=None, *, reasoning="medium", fast=False):
         self.calls += 1
         step = self.steps.pop(0) if self.steps else "ok"
         if isinstance(step, Exception):

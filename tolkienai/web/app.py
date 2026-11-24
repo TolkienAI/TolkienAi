@@ -889,7 +889,9 @@ class WebApp:
         task, said = self._crew_call(self.crew.assign, text, bot=None if delegate else bot,
                                      by=f"node:{node['id']}", door=self.door_for(node), origin_session=origin,
                                      thread=body.get("thread") or None,
-                                     confirm_warning=body.get("confirm_warning") is True)
+                                     confirm_warning=body.get("confirm_warning") is True,
+                                     reasoning_level=body.get("reasoning_level"),
+                                     fast_mode=body.get("fast_mode"))
         stored_attachments: list[dict] = []
         if checked:
             # Kept beside the task's own thread session (never a shared pool), by name/size/type only in

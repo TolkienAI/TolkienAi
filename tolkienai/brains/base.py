@@ -135,7 +135,11 @@ class Brain:
     def status(self) -> BrainStatus:
         raise NotImplementedError
 
-    def send(self, messages: list[Message], system: str) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str, tools: list["ToolSpec"] | None = None, *,
+             reasoning: str = "medium", fast: bool = False) -> Iterator[Delta | Completed]:
         """Yield Delta events as text arrives, then exactly one Completed.
-        Brains with `supports_tools` also accept `tools=[ToolSpec, ...]`."""
+        Brains with `supports_tools` also accept `tools=[ToolSpec, ...]`.
+        `reasoning` (item #0): off/low/medium/high/max -- mapped to this brain's own effort/thinking-budget
+        parameter where one exists; otherwise ignored here (Agent.turn() still gates the turn centrally).
+        `fast` always means "answer quickly", overriding whatever `reasoning` says."""
         raise NotImplementedError

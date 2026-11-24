@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Callable
 
 from .. import paths
+from ..reasoning import LEVELS
 from ..approvals import _process_start
 from ..storage import locked, read_json, write_json
 
@@ -117,12 +118,17 @@ class TaskStore:
     # -- making and reading ------------------------------------------------
     def add(self, *, bot: dict, text: str, by: str = "owner", how: str = "explicit", routing: str = "",
             door: str = "", origin_session: str | None = None, thread: str | None = None,
-            warning_confirmed: bool = False, delegation: dict | None = None) -> dict:
+            warning_confirmed: bool = False, delegation: dict | None = None,
+            reasoning_level: str | None = None, fast_mode: bool | None = None) -> dict:
         text = str(text or "").strip()
         if not text:
             raise TaskError("Nothing to do: the task is empty.")
         if len(text) > MAX_TEXT_CHARS:
             raise TaskError(f"That task is longer than {MAX_TEXT_CHARS:,} characters.")
+        if reasoning_level is not None and reasoning_level not in LEVELS:
+            raise TaskError(f"`reasoning_level` is one of: {', '.join(LEVELS)}, or null.")
+        if fast_mode is not None and not isinstance(fast_mode, bool):
+            raise TaskError("`fast_mode` is true, false, or null.")
         now = self._clock()
         task_id = "t-" + _random.token_hex(4)
         task = {
@@ -143,6 +149,9 @@ class TaskStore:
             "tools_used": [], "total_tokens": None,
             "report": None, "reported_at": None,
             "warning_confirmed": bool(warning_confirmed),
+            # Reasoning level (item #0, layer 4): this task's own override; None = the bot's own
+            # setting, or the owner's global default below that. Same for fast_mode.
+            "reasoning_level": reasoning_level, "fast_mode": fast_mode,
         }
         if delegation:                        # Advanced Delegation: the model route / profile the chief chose
             task["delegation"] = dict(delegation)

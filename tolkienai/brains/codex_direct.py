@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from typing import Iterator
 
+from ..reasoning import effort_3way
 from .base import BrainError, BrainNotReady, Completed, Delta, Message, Usage
 from .openai_compat import OpenAICompatBrain
 
@@ -28,11 +29,13 @@ class CodexDirectBrain(OpenAICompatBrain):
         return [{"role": "assistant" if m.role == "assistant" else "user", "content": m.text}
                 for m in messages if m.role in ("user", "assistant")]
 
-    def send(self, messages: list[Message], system: str, tools=None) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str, tools=None, *,
+             reasoning: str = "medium", fast: bool = False) -> Iterator[Delta | Completed]:
         st = self.status()
         if st.state != "ready":
             raise BrainNotReady(st.detail, st.owner_action)
-        body: dict = {"model": self.model, "input": self.to_input(messages), "stream": True, "store": False}
+        body: dict = {"model": self.model, "input": self.to_input(messages), "stream": True, "store": False,
+                      "reasoning": {"effort": effort_3way(reasoning, fast)}}
         if system:
             body["instructions"] = system
         request = urllib.request.Request(self.base_url + "/responses", data=json.dumps(body).encode("utf-8"),

@@ -43,7 +43,7 @@ class FakeBrain(Brain):
     def status(self):
         return BrainStatus("ready")
 
-    def send(self, messages, system):
+    def send(self, messages, system, *, reasoning="medium", fast=False):
         self.seen.append(list(messages))
         yield Delta("four")
         yield Completed("four", self.usage, "fake-1")

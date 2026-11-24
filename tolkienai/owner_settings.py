@@ -25,6 +25,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+from .reasoning import LEVELS
 from .storage import locked, read_json, write_json
 
 SOUND_PRESETS = ("none", "soft-chime", "three-note", "bell", "pop", "wood-block")
@@ -51,6 +52,9 @@ DEFAULTS = {
     # = follow this default) can turn it on or off for just that bot. `checker_brain` empty = the free-tier
     # default (mirrors backup_model's own default pick). Never runs in private mode, whatever this says.
     "second_look": {"enabled": False, "checker_brain": ""},
+    # Reasoning level (item #0): the owner-wide default; a bot, a conversation, or a task can
+    # narrow it further still.
+    "reasoning": {"default_level": "medium"},
 }
 
 
@@ -93,6 +97,12 @@ class OwnerSettings:
         return self.all()[section]
 
     # -- checks: what each section accepts ------------------------------------------
+    @staticmethod
+    def _check_reasoning(changes: dict, agent) -> dict:
+        if "default_level" in changes and changes["default_level"] not in LEVELS:
+            raise SettingsError(f"`default_level` is one of: {', '.join(LEVELS)}.")
+        return changes
+
     @staticmethod
     def _check_second_look(changes: dict, agent) -> dict:
         if "enabled" in changes and not isinstance(changes["enabled"], bool):
@@ -215,6 +225,7 @@ def apply(settings: dict, agent) -> None:
     """Put the owner's settings into the running gate. Always the narrower of the config and the choice."""
     apply_backup(settings, agent)
     apply_second_look(settings, agent)
+    apply_reasoning(settings, agent)
     gate, policy = agent.tools, agent.cfg["policy"]
     safety = settings["safety"]
     on = bool(policy.get("command_execution_enabled")) and bool(safety["commands_enabled"])
@@ -243,3 +254,10 @@ def apply_second_look(settings: dict, agent) -> None:
     Agent.turn() reads the current choice without a restart."""
     agent.cfg.setdefault("agent", {})["second_look"] = dict(settings.get("second_look")
                                                              or {"enabled": False, "checker_brain": ""})
+
+
+def apply_reasoning(settings: dict, agent) -> None:
+    """Lay the owner's reasoning-level default over live agent state (agent.cfg["agent"]["reasoning"]), so
+    Agent.turn() reads the current choice without a restart."""
+    agent.cfg.setdefault("agent", {})["reasoning"] = dict(settings.get("reasoning")
+                                                          or {"default_level": "medium"})

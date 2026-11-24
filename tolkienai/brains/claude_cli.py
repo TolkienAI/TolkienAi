@@ -100,7 +100,10 @@ class ClaudeCLIBrain(Brain):
             cmd += ["--model", self.cfg["model"]]
         return cmd
 
-    def send(self, messages: list[Message], system: str) -> Iterator[Delta | Completed]:
+    def send(self, messages: list[Message], system: str, *,
+             reasoning: str = "medium", fast: bool = False) -> Iterator[Delta | Completed]:
+        # No native reasoning/effort flag on this CLI route -- Agent.turn() already gates the turn
+        # itself (this brain never offers tools, so only the system-prompt line applies here).
         st = self.status()
         if st.state != "ready":
             raise BrainNotReady(st.detail, st.owner_action)
