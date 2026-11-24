@@ -137,10 +137,14 @@ class ToolGate:
         # Tools the owner switched off in Settings (Hermes parity): not offered and not run. Only narrows.
         self.switched_off: set[str] = set()
 
-    def register(self, spec: ToolSpec, handler, *, allowed: set, required: set, action, active) -> None:
-        """handler(gate, args, ctx, base, extra) -> (status, content); action(args) -> the exact action text."""
+    def register(self, spec: ToolSpec, handler, *, allowed: set, required: set, action, active,
+                 loggable=None) -> None:
+        """handler(gate, args, ctx, base, extra) -> (status, content); action(args) -> the exact action
+        text. loggable(args), if given, replaces the default audit-log redaction of this tool's args with
+        a tool-specific one (e.g. a phone number and SMS body should never land in the audit log at all,
+        redacted or not, the way `write_file`'s content does via a size/hash)."""
         self._extra[spec.name] = {"spec": spec, "handler": handler, "args": (set(allowed), set(required)),
-                                  "action": action, "active": active}
+                                  "action": action, "active": active, "loggable": loggable}
 
     def unregister(self, name: str) -> None:
         """A removed plugin's tool: no longer offered or run."""
@@ -303,8 +307,13 @@ class ToolGate:
                 return f"{name} (could not describe)"
         return f"{name} (unknown tool)"
 
-    @staticmethod
-    def _loggable(name: str, args: dict) -> dict:
+    def _loggable(self, name: str, args: dict) -> dict:
+        custom = self._extra.get(name, {}).get("loggable")
+        if custom is not None:
+            try:
+                return custom(args)
+            except Exception:
+                return {"error": "could not build a redacted log entry"}
         out = {}
         for key, value in args.items():
             if key == "content" and isinstance(value, str):  # file contents stay out of the log

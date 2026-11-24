@@ -1,4 +1,4 @@
-"""Phone/Relay connector: SMS and calls bridged to a paired Android device through a detached-approval
+﻿"""Phone/Relay connector: SMS and calls bridged to a paired Android device through a detached-approval
 job queue. No real phone: the relay's own HTTP calls stand in for it.
 
 Run:  python3 -m unittest tests.test_relay -v
@@ -177,19 +177,57 @@ class RelayTests(unittest.TestCase):
         self.assertNotIn("+15555550199", str(events[0]))
 
     def test_sms_bodies_and_numbers_never_reach_the_audit_log(self):
+        """The full flow — request, approve, relay fetch, result — then EVERY audit record
+        produced along the way (tool_call, approval_requested, approval_decided, tool_result,
+        approval_consumed, the plugin's own phone_* events) is scanned for the leak."""
         rig = rig_on()
         thread, box = use_in_background(rig, "send_sms", {"to": "+15555550123", "body": "a very private body"})
         decide_when_asked(rig, True)
         thread.join(5)
+        self.assertEqual(box["status"], "ok", box.get("content"))
         job_id = box["content"]["job_id"]
         token = relay_token(rig)
         approval_id = rig.ok("GET", "/relay/v1/sms/pending", token=token)["jobs"][0]["approval_id"]
         rig.ok("POST", f"/relay/v1/jobs/{job_id}/result", {"approval_id": approval_id, "status": "sent"},
               token=token)
-        job_events = [r for r in rig.audit.records() if r["event"] in ("phone_job_queued", "phone_job_result")]
-        self.assertTrue(job_events)
-        self.assertNotIn("a very private body", str(job_events))
-        self.assertNotIn("+15555550123", str(job_events))
+        blob = str(rig.audit.records())
+        self.assertNotIn("+15555550123", blob)
+        self.assertNotIn("a very private body", blob)
+
+    def test_an_approved_job_past_its_time_limit_is_expired_and_never_dispatched(self):
+        rig = rig_on()
+        thread, box = use_in_background(rig, "send_sms", {"to": "+15555550123", "body": "hi"})
+        asked = decide_when_asked(rig, True)
+        thread.join(5)
+        job_id, approval_id = box["content"]["job_id"], asked["id"]
+        rig.phone.clock = lambda: time.time() + rig.phone.sms_expiry_s + 1
+        token = relay_token(rig)
+        self.assertEqual(rig.ok("GET", "/relay/v1/sms/pending", token=token)["jobs"], [])
+        job = next(j for j in rig.phone._jobs() if j["job_id"] == job_id)
+        self.assertEqual(job["status"], "expired")
+        self.assertEqual(rig.err("POST", f"/relay/v1/jobs/{job_id}/result",
+                                 {"approval_id": approval_id, "status": "sent"}, token=token),
+                         (409, "approval_mismatch"))
+
+    def test_a_job_is_dispatched_only_once_and_a_result_from_another_node_is_refused(self):
+        rig = rig_on()
+        thread, box = use_in_background(rig, "send_sms", {"to": "+15555550123", "body": "hi"})
+        decide_when_asked(rig, True)
+        thread.join(5)
+        job_id = box["content"]["job_id"]
+        token_a = relay_token(rig, name="phone A")
+        first = rig.ok("GET", "/relay/v1/sms/pending", token=token_a)["jobs"]
+        self.assertEqual(len(first), 1)
+        second = rig.ok("GET", "/relay/v1/sms/pending", token=token_a)["jobs"]
+        self.assertEqual(second, [])          # the second fetch never sees the already-dispatched job again
+        approval_id = first[0]["approval_id"]
+        token_b = relay_token(rig, name="phone B")
+        self.assertEqual(rig.err("POST", f"/relay/v1/jobs/{job_id}/result",
+                                 {"approval_id": approval_id, "status": "sent"}, token=token_b),
+                         (409, "approval_mismatch"))
+        done = rig.ok("POST", f"/relay/v1/jobs/{job_id}/result",
+                      {"approval_id": approval_id, "status": "sent"}, token=token_a)
+        self.assertEqual(done["status"], "acknowledged")
 
 
 if __name__ == "__main__":

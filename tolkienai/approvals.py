@@ -94,8 +94,8 @@ class ApprovalQueue:
     def _close(self, req: dict, status: str, *, by: str, note: str = "") -> None:
         event = {EXPIRED: "approval_expired", ABANDONED: "approval_abandoned"}.get(status, "approval_decided")
         self.audit.write(event, approval_id=req["id"], decision=status, decided_by=by, note=note or None,
-                         kind=req["kind"], action=req["action"], session=req.get("session"),
-                         turn_id=req.get("turn_id"), call_id=req.get("call_id"))
+                         kind=req["kind"], action=req.get("audit_action", req["action"]),
+                         session=req.get("session"), turn_id=req.get("turn_id"), call_id=req.get("call_id"))
         req.update(status=status, decided_at=_iso(self._clock()), decided_by=by, decision_note=note)
 
     @staticmethod
@@ -108,14 +108,19 @@ class ApprovalQueue:
     # -- the asking side (the tool gate) ---------------------------------
     def request(self, *, kind: str, action: str, why: str, agent_reason: str = "", effects: str = "",
                 timeout_s: float = MAX_TIMEOUT_S, session: str = "", turn_id: str = "", call_id: str = "",
-                door: str = "", brain: str = "", detached: bool = False, meta: dict | None = None) -> dict:
+                door: str = "", brain: str = "", detached: bool = False, meta: dict | None = None,
+                audit_action: str | None = None) -> dict:
+        """`audit_action`, if given, is what the audit log shows instead of `action` (e.g. a redacted
+        form) — the record itself (`req["action"]`, what the owner sees to decide) is always the full text."""
         timeout_s = max(1.0, min(float(timeout_s), MAX_TIMEOUT_S))
         now = self._clock()
+        audit_text = action if audit_action is None else audit_action
         req = {
             "id": "a-" + _random.token_hex(4),
             "status": PENDING,
             "kind": kind,
             "action": action,                # the exact thing that would happen, nothing else
+            "audit_action": audit_text,      # what the audit log writes for this request, at every stage
             "why_asked": why,                # the gate's reason
             "agent_reason": agent_reason,    # what the brain said it wants it for — unverified
             "effects": effects,              # how it would run
@@ -131,7 +136,7 @@ class ApprovalQueue:
             req["meta"] = dict(meta)
         with locked(self.path):
             data = self._load()
-            self.audit.write("approval_requested", approval_id=req["id"], kind=kind, action=action,
+            self.audit.write("approval_requested", approval_id=req["id"], kind=kind, action=audit_text,
                              why_asked=why, agent_reason=agent_reason or None, effects=effects or None,
                              expires_at=req["expires_at"], timeout_s=timeout_s, session=session,
                              turn_id=turn_id, call_id=call_id, door=door, brain=brain,
@@ -153,7 +158,7 @@ class ApprovalQueue:
                     if (req.get("requester") or {}).get("pid") != os.getpid():
                         raise ApprovalError("This approval belongs to a different turn.")
                     self.audit.write("approval_consumed", approval_id=req["id"], kind=req["kind"],
-                                     action=req["action"], session=req.get("session"),
+                                     action=req.get("audit_action", req["action"]), session=req.get("session"),
                                      turn_id=req.get("turn_id"), call_id=req.get("call_id"))
                     req["status"] = RUNNING
                     changed = True
@@ -176,7 +181,7 @@ class ApprovalQueue:
                 if req["status"] != APPROVED:
                     raise ApprovalError(f"Request {request_id} is {req['status']}, not approved — nothing will run.")
                 self.audit.write("approval_consumed", approval_id=req["id"], kind=req["kind"],
-                                 action=req["action"], session=req.get("session"))
+                                 action=req.get("audit_action", req["action"]), session=req.get("session"))
                 req["status"] = RUNNING
                 changed = True
                 return dict(req)
