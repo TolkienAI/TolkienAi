@@ -23,6 +23,7 @@ Who may call what:
     approvals   POST /api/v1/plugins/<id>/enable|disable · POST /api/v1/skills/<name>/install
   the crew (Crew slice):
     chat        GET /api/v1/bots · GET /api/v1/bots/<id> · POST /api/v1/bots/<id>/tasks
+                POST /api/v1/bots/<id>/consult
     approvals   POST /api/v1/bots · PATCH /api/v1/bots/<id> · GET /api/v1/review
   a bot's settings and files, commands, library, routines (bot-settings slice):
     chat        GET /api/v1/bots/<id>/{usage,history,skills,skills/<name>,avatar,memory,memory/topics,
@@ -110,6 +111,7 @@ _APPROVAL_PATH = re.compile(r"^/api/v1/approvals/(a-[0-9a-f]{4,32})/(approve|den
 _BUILD_PATH = re.compile(r"^/api/v1/builds/(build-\d{8}-[a-z0-9][a-z0-9.\-]{0,40})$")
 _BOT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})$")
 _BOT_TASKS_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/tasks$")
+_BOT_CONSULT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/consult$")
 _TASK_EVENTS_PATH = re.compile(r"^/api/v1/tasks/([^/]+)/events$")
 _BOT_PART_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/(usage|history|skills|skills/import|avatar|memory|"
                             r"memory/topics|memory/logs|memory/changes)$")
@@ -423,6 +425,9 @@ class WebApp:
         match = _BOT_TASKS_PATH.match(path)
         if match and method == "POST":
             return self._bot_task(req, self._node(req, "chat"), match.group(1))
+        match = _BOT_CONSULT_PATH.match(path)
+        if match and method == "POST":
+            return self._bot_consult(req, self._node(req, "chat"), match.group(1))
         match = _TASK_EVENTS_PATH.match(path)
         if match and method == "GET":
             return self._task_events(req, self._node(req, "chat"), match.group(1))
@@ -436,7 +441,7 @@ class WebApp:
         if path.startswith("/api/") and self.router.knows(path):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         if path.startswith("/api/") and any(path == known or _APPROVAL_PATH.match(path) or _BUILD_PATH.match(path)
-                                            or _BOT_PATH.match(path) or _BOT_TASKS_PATH.match(path)
+                                            or _BOT_PATH.match(path) or _BOT_TASKS_PATH.match(path) or _BOT_CONSULT_PATH.match(path)
                                             or _BOT_PART_PATH.match(path) or _BOT_SKILL_PATH.match(path)
                                             or _BOT_TOPIC_PATH.match(path) or _BOT_UNDO_PATH.match(path)
                                             or _COMMAND_PATH.match(path) or _ROUTINE_PATH.match(path)
@@ -907,6 +912,23 @@ class WebApp:
         if stored_attachments:
             payload["attachments"] = stored_attachments
         return _json(200, payload)
+
+    def _bot_consult(self, req: Request, node: dict, bot_id: str) -> Response:
+        """Item #1: ask a teammate for advice. No task is queued -- the answer comes back on this
+        same request, nothing is written to any conversation, and it is never reported."""
+        body = self._body(req)
+        question = body.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise ApiError(400, "bad_request", "Nothing to ask: `question` is empty.")
+        from ..crew.chief import MAX_CONSULT_CHARS
+        if len(question) > MAX_CONSULT_CHARS:
+            raise ApiError(400, "bad_request",
+                           f"That question is longer than {MAX_CONSULT_CHARS:,} characters. "
+                           "A consult is a quick question, not a task brief.")
+        self._crew_call(self.crew.bots.get, bot_id)       # 404s cleanly if there is no such bot
+        answer = self._crew_call(self.crew.consult, bot_id, question, by=f"node:{node['id']}",
+                                 door=self.door_for(node))
+        return _json(200, {"ok": True, "consulted": answer})
 
     def _handoff(self, routed, session_id: str, node: dict, door: WebDoor, shown: str | None = None) -> Response:
         task, said = self._crew_call(self.crew.handoff, routed, session_id=session_id, door=door.name,

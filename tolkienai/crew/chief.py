@@ -41,7 +41,7 @@ from ..agent import BotContext
 from ..audit import AuditError
 from ..brains import BrainError
 from ..safety import BrainBlocked
-from ..sessions import SessionError
+from ..sessions import SessionError, new_session_id
 from ..storage import StorageError
 from ..usage import bot_buckets, zero_bucket
 from . import tasks as T
@@ -56,6 +56,7 @@ log = logs.get("crew")
 
 DOOR = "crew"                       # the door a bot's turn is taken through (config: doors.crew)
 REPORT_KIND = "crew_report"
+MAX_CONSULT_CHARS = 4000            # a consult is a question, not a task brief
 
 _STOP = frozenset("""
 a an and are as at be been but by can could did do does for from get give had has have her him his how
@@ -470,6 +471,49 @@ class Crew:
         log.info("task_assigned", extra={"task": task["id"], "bot": record["id"], "how": how, "door": door})
         self._wake.set()
         return task, self._statement(task, record, brain)
+
+    # ------------------------------------------------------------- consult-only (item #1)
+    def consult(self, bot_ref: str, question: str, *, by: str = "owner", door: str = "cli") -> dict:
+        """Ask a teammate for advice and get its answer back, with nothing queued: no task, no
+        assignment, no `waiting` state. The exchange is not written into any conversation and is
+        never reported -- it is a read, not work handed over. A bot on an abliterated brain is not
+        consulted this way (its warning needs a real task to confirm against); and the answer runs
+        with no tools, so a consult can never itself trigger an approval and block on it."""
+        if not self.enabled:
+            raise CrewError("The crew is switched off in the settings (crew.enabled).", "conflict")
+        question = str(question or "").strip()
+        if not question:
+            raise CrewError("Nothing to ask: the question is empty.")
+        if len(question) > MAX_CONSULT_CHARS:
+            raise CrewError(f"That question is longer than {MAX_CONSULT_CHARS:,} characters. A consult is "
+                            "a quick question, not a task brief.", "bad_request")
+        bot = self.bots.get(bot_ref)
+        self.check_access(bot, door, by)
+        brain = self.brain_for(bot)
+        if brain.kind == "abliterated":
+            raise CrewError(f"{bot['name']} runs on an abliterated brain; that needs a real task so the "
+                            "warning can be shown and confirmed, not a consult.", "conflict")
+        ask_first = frozenset() if bot["is_chief"] else \
+            frozenset(self.files.settings(bot["id"])["permissions"]["ask_first"]) & frozenset(bot["tools"])
+        context = BotContext(id=bot["id"], name=bot["name"], role=bot["role"], personality=bot["personality"],
+                             tools=frozenset(bot["tools"]), is_chief=bot["is_chief"], ask_first=ask_first)
+        session_id = new_session_id("consult", bot["id"])
+        self.audit.write("consult_asked", bot=bot["id"], asked_by=by, door=door, chars=len(question))
+        try:
+            result = self.agent.turn(session_id=session_id, text=question, brain=brain.name, door=None,
+                                     door_name=DOOR, turn_id=f"consult-{session_id}", bot=context, no_tools=True)
+        finally:
+            try:
+                self.agent.sessions.delete(session_id)   # a consult leaves no conversation behind
+            except SessionError:
+                pass
+        try:
+            self.audit.write("consult_answered", bot=bot["id"], asked_by=by, door=door,
+                             chars=len(result.text or ""))
+        except AuditError:
+            pass
+        log.info("consult", extra={"bot": bot["id"], "by": by})
+        return {"bot": bot["id"], "name": bot["name"], "question": question, "answer": result.text}
 
     def handoff(self, routed: Routed, *, session_id: str, door: str, by: str = "owner",
                 confirm_warning: bool = False) -> tuple[dict, str]:

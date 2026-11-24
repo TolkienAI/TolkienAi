@@ -230,6 +230,26 @@ STRICT allowlist, the approval queue, the sandbox and the audit log are the chie
   To let the chief choose the bot by role match, post to the chief with `"delegate": true`
   (`POST /api/v1/bots/chief/tasks`); `chief` then says which bot it picked and why, and `task.bot` is that
   bot. Without `delegate`, a task posted to the chief is the chief's own.
+- `POST /api/v1/bots/{id}/consult` (`chat`) — ask that bot for advice without handing it work (item #1):
+  no task is created, nothing is assigned, and there is no `waiting` state to poll. Body:
+
+  ```json
+  {"question": "should the launch post go out Monday or Wednesday?"}
+  ```
+
+  `question` ≤ 4,000 characters (a quick question, not a task brief). → the answer on this same
+  response, at once:
+
+  ```json
+  {"ok": true, "consulted": {"bot": "wren", "name": "Wren", "question": "…", "answer": "the bot's advice"}}
+  ```
+
+  The exchange is not written into any conversation and is never reported — there is nothing to poll
+  and nothing shows up in that bot's history. It runs with no tools offered (advice only, so it can
+  never itself wait on an approval) and is refused the same way a task would be: an unknown bot is
+  `404`; a bot this device may not use, or whose Access settings close the `chat` door to it, is
+  `403`; a bot on an abliterated brain is `409` (consult a bot on a plain brain, or give it the
+  question as a real task so the warning can be shown and confirmed).
 - `GET /api/v1/review` (`approvals`) → `{"ok": true, "count": 1, "review": [approval + "bot" + "task", …]}`
   — every pending approval across the whole crew. Each item is an approval exactly as in section 5, plus
   `"bot": {id, name, avatar, is_chief}` (who asked — the chief for its own asks and for build merges) and
