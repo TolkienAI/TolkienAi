@@ -647,14 +647,17 @@ class PageAndSocket(unittest.TestCase):
         html = page.body.decode()
         self.assertEqual((page.status, page.content_type), (200, "text/html; charset=utf-8"))
         csp = page.headers["Content-Security-Policy"]
-        for rule in ("default-src 'none'", "script-src 'self'", "frame-ancestors 'none'", "form-action 'none'"):
+        for rule in ("default-src 'none'", "script-src 'self'", "frame-ancestors 'none'", "form-action 'none'",
+                     "media-src 'self'"):
             self.assertIn(rule, csp)
         self.assertNotIn("unsafe", csp)
         self.assertEqual(page.headers["X-Content-Type-Options"], "nosniff")
         self.assertIn("Dreamed by Tolkien · Coded by Muse & Claude.", html)
         for panel in ('id="tab-chat"', 'id="tab-approvals"', 'id="tab-usage"', 'id="tab-audit"', 'id="counter"',
-                      'id="pair-form"'):
+                      'id="pair-form"', 'id="onboarding"', 'id="onboarding-video"', 'id="onboarding-skip"'):
             self.assertIn(panel, html)
+        # the onboarding video is the only video on the page, served from this origin, muted
+        self.assertEqual(re.findall(r"<video[^>]*>", html), ['<video id="onboarding-video" src="/onboarding.mp4" muted playsinline preload="auto">'])
         # nothing inline: every script is a file of ours, no on* handlers, nothing from another site
         self.assertEqual(re.findall(r"<script[^>]*>", html), ['<script src="/app.js">'])
         self.assertIsNone(re.search(r"\son[a-z]+\s*=", html))
@@ -723,6 +726,17 @@ class PageAndSocket(unittest.TestCase):
     def test_static_files_exist_and_carry_the_credit_line(self):
         for name in ("index.html", "app.js", "app.css"):
             self.assertIn("Dreamed by Tolkien · Coded by Muse & Claude", (paths.WEB_STATIC_DIR / name).read_text(encoding="utf-8"))
+
+    def test_the_onboarding_video_is_served_unauthenticated_at_the_right_size(self):
+        rig = Rig()
+        asset = rig.call("GET", "/onboarding.mp4", token=None, peer=TAILNET_PEER, host="example-server.tailnet.ts.net")
+        self.assertEqual(asset.status, 200)
+        self.assertEqual(asset.content_type, "video/mp4")
+        self.assertEqual(len(asset.body), 424_723)
+        on_disk = paths.WEB_STATIC_DIR / "tolkienai-onboarding.mp4"
+        self.assertTrue(on_disk.exists())
+        self.assertEqual(on_disk.stat().st_size, 424_723)
+        self.assertEqual(asset.body, on_disk.read_bytes())
 
 
 if __name__ == "__main__":

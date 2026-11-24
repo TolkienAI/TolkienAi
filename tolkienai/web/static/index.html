@@ -10,6 +10,13 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+  <div id="onboarding" class="onboarding" hidden role="dialog" aria-modal="true" aria-label="Welcome to TolkienAI">
+    <div class="onboarding-box">
+      <video id="onboarding-video" src="/onboarding.mp4" muted playsinline preload="auto"></video>
+      <button type="button" id="onboarding-play" class="onboarding-play" hidden>&#9658; Play the welcome video</button>
+      <button type="button" id="onboarding-skip" class="onboarding-skip">Skip</button>
+    </div>
+  </div>
   <header>
     <div class="bar">
       <h1>TolkienAI</h1>

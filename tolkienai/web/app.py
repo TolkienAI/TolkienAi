@@ -8,7 +8,7 @@ Who may call what:
   GET  /api/health                 anyone who can connect (no secrets in it)
   POST /api/v1/pair                anyone who can connect — swaps the owner's
                                    one-time code for a token; wrong codes are counted
-  GET  / · /app.js · /app.css      the dashboard page itself (it holds no data)
+  GET  / · /app.js · /app.css · /onboarding.mp4   the dashboard page itself (it holds no data)
   everything else                  a paired device's token (Authorization: Bearer …)
                                    and the capability the route needs:
     chat        POST /api/v1/chat · GET /api/v1/chat/history
@@ -96,13 +96,15 @@ MERGE_KIND = "build_merge"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/index.html": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/app.css": ("app.css", "text/css; charset=utf-8")}
+          "/app.css": ("app.css", "text/css; charset=utf-8"),
+          "/onboarding.mp4": ("tolkienai-onboarding.mp4", "video/mp4")}
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                                "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+                                "img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; "
+                                "frame-ancestors 'none'"),
 }
 _APPROVAL_PATH = re.compile(r"^/api/v1/approvals/(a-[0-9a-f]{4,32})/(approve|deny)$")
 _BUILD_PATH = re.compile(r"^/api/v1/builds/(build-\d{8}-[a-z0-9][a-z0-9.\-]{0,40})$")

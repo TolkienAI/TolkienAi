@@ -76,3 +76,14 @@ td.wrap { overflow-wrap: anywhere; font-family: var(--mono); font-size: .85em; }
 .state-ready { color: var(--ok); } .state-other { color: var(--warn); }
 footer { text-align: center; color: var(--muted); font-size: .8rem; padding: .8rem; }
 @media (max-width: 40rem) { nav { margin-left: 0; } .msg { max-width: 100%; } #chat-form { flex-direction: column; } }
+.onboarding { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .78);
+              display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.onboarding-box { position: relative; max-width: 42rem; width: 100%; background: #000; border-radius: 12px;
+                   overflow: hidden; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
+.onboarding-box video { display: block; width: 100%; max-height: 80vh; background: #000; }
+.onboarding-play { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+                    background: rgba(255, 255, 255, .92); color: #15171a; border: none; border-radius: 999px;
+                    padding: .7rem 1.3rem; font-size: 1rem; cursor: pointer; }
+.onboarding-skip { position: absolute; top: .6rem; right: .6rem; background: rgba(0, 0, 0, .55); color: #fff;
+                    border: 1px solid rgba(255, 255, 255, .4); border-radius: 999px; padding: .3rem .8rem; }
+.onboarding-skip:hover { border-color: #fff; }

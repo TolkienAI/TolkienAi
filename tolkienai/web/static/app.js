@@ -6,7 +6,8 @@
 "use strict";
 
 (function () {
-  const TOKEN_KEY = "tolkienai.token", SESSION_KEY = "tolkienai.session", BRAIN_KEY = "tolkienai.brain";
+  const TOKEN_KEY = "tolkienai.token", SESSION_KEY = "tolkienai.session", BRAIN_KEY = "tolkienai.brain",
+        ONBOARDING_KEY = "tolkienai.onboardingSeen";
   const $ = (id) => document.getElementById(id);
   const state = { token: localStorage.getItem(TOKEN_KEY) || "", tab: "chat", busy: false, brains: {},
                   lastCounter: null, usage: null, oldestSeq: 0, timers: [] };
@@ -482,8 +483,38 @@
     }
   }
 
+  // ---------------------------------------------------------------- onboarding (first visit only)
+  // One video, one role here: the launch graphic and the walkthrough in one. Muted, click-to-play
+  // if the browser blocks autoplay, a skip button, and no video at all (page works the same without
+  // it) on any failure. Never shown twice.
+  function dismissOnboarding() {
+    const video = $("onboarding-video");
+    try { video.pause(); } catch (err) { /* ignore */ }
+    $("onboarding").hidden = true;
+    localStorage.setItem(ONBOARDING_KEY, "1");
+  }
+
+  function showOnboarding() {
+    const overlay = $("onboarding"), video = $("onboarding-video"), play = $("onboarding-play");
+    overlay.hidden = false;
+    video.addEventListener("ended", dismissOnboarding);
+    video.addEventListener("error", dismissOnboarding);          // missing/broken file: page works without it
+    play.addEventListener("click", () => { play.hidden = true; video.play().catch(dismissOnboarding); });
+    $("onboarding-skip").addEventListener("click", dismissOnboarding);
+    const started = video.play();
+    if (started && typeof started.catch === "function") {
+      started.catch(() => { play.hidden = false; });              // autoplay blocked: offer click-to-play
+    }
+  }
+
+  function maybeShowOnboarding() {
+    if (localStorage.getItem(ONBOARDING_KEY)) return;
+    showOnboarding();
+  }
+
   $("pair-form").addEventListener("submit", pair);
   prefillPairing();
+  maybeShowOnboarding();
   $("chat-form").addEventListener("submit", onChatSubmit);
   $("chat-text").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); $("chat-form").requestSubmit(); }
