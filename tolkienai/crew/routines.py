@@ -1,15 +1,23 @@
 """Routines: tasks a bot is given on a schedule (bot-settings slice).
 
 A routine is a bot, the words of a task, and when: every day at a time, on
-some days of the week at a time, or every N hours. The crew loop checks for
-due routines on each pass and hands each one to its bot exactly as the owner
-would — `Crew.assign`, so the bot's access, the approval queue, the token
-counter and the audit log all apply. A routine never confirms anything for the
-owner: a bot on an abliterated brain cannot be run by a routine.
+some days of the week at a time, every N hours, once at a fixed time, once
+when a usage limit resets, or once when a condition becomes true (the bot
+checks and resolves it). The crew loop checks for due routines on each pass
+and hands each one to its bot exactly as the owner would — `Crew.assign`, so
+the bot's access, the approval queue, the token counter and the audit log all
+apply. A routine never confirms anything for the owner: a bot on an
+abliterated brain cannot be run by a routine.
 
 Times are the service machine's local time. A routine that came due while the
-service was stopped runs once when it is back, then keeps its schedule — there
-is no catching up on missed runs.
+service was stopped runs once when it is back, then keeps its schedule (for
+the recurring kinds) — there is no catching up on missed runs.
+
+The three one-shot kinds ("once", "limit_reset", "until") each run at most
+once: a run disables the routine instead of giving it a next run. "until"
+never fires on its own — the crew only hands it to its bot on each check-in
+interval so the bot can judge whether its condition is true yet; the bot
+calls `resolve` to stop the checks once it is.
 
 Stored in ~/.tolkienai/routines.json (mode 600): owner data, never in the repo.
 """
@@ -27,8 +35,12 @@ from ..storage import locked, read_json, write_json
 
 ID = re.compile(r"^r-[0-9a-f]{8}$")
 _TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+_DATETIME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T ]([01]?\d|2[0-3]):([0-5]\d)$")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-KINDS = ("daily", "weekly", "hourly")
+KINDS = ("daily", "weekly", "hourly", "once", "limit_reset", "until")
+ONE_SHOT_KINDS = ("once", "limit_reset", "until")
+MIN_UNTIL_MINUTES = 5
+MAX_UNTIL_MINUTES = 1440
 MAX_ROUTINES = 50
 TEXT_MAX = 4_000
 TITLE_MAX = 80
@@ -56,6 +68,33 @@ def clean_schedule(value: object) -> dict:
         if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 24:
             raise RoutineError("An hourly routine runs every 1 to 24 hours: give `hours`.")
         return {"kind": kind, "hours": hours}
+    if kind == "once":
+        at = str(value.get("at") or "")
+        match = _DATETIME.match(at)
+        if not match:
+            raise RoutineError('A one-off routine needs `at` as "YYYY-MM-DD HH:MM" (24-hour, local time).')
+        y, mo, d, h, mi = (int(g) for g in match.groups())
+        try:
+            at_epoch = time.mktime((y, mo, d, h, mi, 0, 0, 0, -1))
+        except (OverflowError, ValueError):
+            raise RoutineError("That date and time is not valid.") from None
+        return {"kind": kind, "at": f"{y:04d}-{mo:02d}-{d:02d} {h:02d}:{mi:02d}", "at_epoch": at_epoch}
+    if kind == "limit_reset":
+        brain = value.get("brain")
+        if brain is not None and not isinstance(brain, str):
+            raise RoutineError("`brain` must be text naming the provider, or left out for the engine's own limit.")
+        return {"kind": kind, "brain": brain or None}
+    if kind == "until":
+        condition = str(value.get("condition") or "").strip()
+        if not condition:
+            raise RoutineError("`until` needs `condition`: what the bot should check for.")
+        if len(condition) > TEXT_MAX:
+            raise RoutineError(f"The condition is too long ({len(condition):,} characters; at most {TEXT_MAX:,}).")
+        minutes = value.get("minutes", 30)
+        if not isinstance(minutes, int) or isinstance(minutes, bool) or not (
+                MIN_UNTIL_MINUTES <= minutes <= MAX_UNTIL_MINUTES):
+            raise RoutineError(f"`minutes` between checks is {MIN_UNTIL_MINUTES} to {MAX_UNTIL_MINUTES}.")
+        return {"kind": kind, "condition": condition, "minutes": minutes}
     at = str(value.get("at") or "")
     match = _TIME.match(at)
     if not match:
@@ -72,6 +111,13 @@ def clean_schedule(value: object) -> dict:
 def describe(schedule: dict) -> str:
     if schedule["kind"] == "hourly":
         return "every hour" if schedule["hours"] == 1 else f"every {schedule['hours']} hours"
+    if schedule["kind"] == "once":
+        return f"once, at {schedule['at']}"
+    if schedule["kind"] == "limit_reset":
+        return f"once, when {schedule['brain']}'s usage limit resets" if schedule.get("brain") \
+            else "once, when this engine's usage limit resets"
+    if schedule["kind"] == "until":
+        return f"every {schedule['minutes']} minutes, checking: {schedule['condition']}"
     if schedule["kind"] == "daily":
         return f"every day at {schedule['at']}"
     days = schedule["days"]
@@ -80,10 +126,20 @@ def describe(schedule: dict) -> str:
     return f"{words} at {schedule['at']}"
 
 
+AUTO_DISABLE_KINDS = ("once", "limit_reset")
+LIMIT_RESET_POLL_S = 120
+
+
 def next_run(schedule: dict, after: float) -> float:
     """The first time strictly after `after` that the schedule names (local time)."""
     if schedule["kind"] == "hourly":
         return after + schedule["hours"] * 3600
+    if schedule["kind"] == "once":
+        return schedule["at_epoch"]
+    if schedule["kind"] == "limit_reset":
+        return after + LIMIT_RESET_POLL_S
+    if schedule["kind"] == "until":
+        return after + schedule["minutes"] * 60
     hour, minute = (int(x) for x in schedule["at"].split(":"))
     t = time.localtime(after)
     for offset in range(0, 9):
@@ -96,9 +152,13 @@ def next_run(schedule: dict, after: float) -> float:
 
 
 class RoutineStore:
-    def __init__(self, path: Path | None = None, clock=time.time):
+    def __init__(self, path: Path | None = None, clock=time.time, limit_active=None):
         self.path = Path(path) if path else paths.routines_file()
         self.clock = clock
+        # Tells a `limit_reset` routine whether its brain (or the whole engine, when None) is still
+        # limited. Wired by the crew to the router's cooldown state; with none given, never limited,
+        # so a `limit_reset` routine simply fires on its first check.
+        self.limit_active = limit_active or (lambda brain: False)
 
     def _load(self) -> dict:
         data = read_json(self.path, None)
@@ -143,6 +203,8 @@ class RoutineStore:
         name = " ".join(str(title or "").split())[:TITLE_MAX] or " ".join(body.split())[:60]
         when = clean_schedule(schedule)
         now = self.clock()
+        if when["kind"] == "once" and when["at_epoch"] <= now:
+            raise RoutineError("That time has already passed. Give a time in the future.")
         with locked(self.path):
             data = self._load()
             if len(data["routines"]) >= MAX_ROUTINES:
@@ -181,20 +243,36 @@ class RoutineStore:
 
     def claim_due(self) -> list[dict]:
         """The routines due now, each moved on to its next run before it is handed out — so a routine
-        is never started twice for the same time, even if handing it over then fails."""
+        is never started twice for the same time, even if handing it over then fails. A `limit_reset`
+        routine that is still limited is quietly rescheduled instead of firing. The other one-shot
+        kinds (`once`, `limit_reset`) disable themselves once they do fire; `until` keeps recurring
+        until its bot calls `resolve`."""
         now = self.clock()
         due = []
         with locked(self.path):
             data = self._load()
             for routine in data["routines"]:
-                if routine.get("enabled") and (routine.get("next_run_epoch") or 0) <= now:
-                    routine["last_run_epoch"] = now
-                    routine["next_run_epoch"] = next_run(routine["schedule"], now)
-                    routine["runs"] = int(routine.get("runs") or 0) + 1
-                    due.append(dict(routine))
+                if not (routine.get("enabled") and (routine.get("next_run_epoch") or 0) <= now):
+                    continue
+                schedule = routine["schedule"]
+                if schedule["kind"] == "limit_reset" and self.limit_active(schedule.get("brain")):
+                    routine["next_run_epoch"] = next_run(schedule, now)
+                    continue
+                routine["last_run_epoch"] = now
+                routine["runs"] = int(routine.get("runs") or 0) + 1
+                if schedule["kind"] in AUTO_DISABLE_KINDS:
+                    routine["enabled"] = False
+                    routine["next_run_epoch"] = None
+                else:
+                    routine["next_run_epoch"] = next_run(schedule, now)
+                due.append(dict(routine))
             if due:
                 self._save(data)
         return due
+
+    def resolve(self, routine_id: str) -> dict:
+        """The bot running an `until` routine calls this once its condition is true, so the checks stop."""
+        return self.set_enabled(routine_id, False)
 
     def ran(self, routine_id: str, *, task_id: str | None = None, error: str | None = None) -> None:
         with locked(self.path):
