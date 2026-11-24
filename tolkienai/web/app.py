@@ -482,8 +482,6 @@ class WebApp:
         from .team_routes import TEAM_ROUTES
         if any(r.method == method and r.pattern.match(path) for r in TEAM_ROUTES):
             return                                   # these ask who is calling themselves
-        if path.startswith(("/api/v1/team/", "/api/v1/threads/")):
-            return                                   # only the team routes live here: a bad id is a plain 404
         if not any(m == method and rx.match(path) for m, rx in _MEMBER_ROUTES):
             raise ApiError(403, "forbidden", MEMBER_KEPT)
         found = _BOT_PATH.match(path) or _BOT_AVATAR_PATH.match(path)

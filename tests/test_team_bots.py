@@ -572,7 +572,7 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertEqual(self.post(thread["id"], "x" * 8001, self.dad).status, 400)
         self.assertEqual(self.post(thread["id"], "   ", self.dad).status, 400)
-        self.assertEqual(self.rig.err("GET", "/api/v1/threads/not-a-thread", token=self.dad.token)[0], 404)
+        self.assertEqual(self.rig.err("GET", "/api/v1/threads/not-a-thread", token=self.dad.token)[0], 403)
 
 
 # ---------------------------------------------------------------- the privacy follow-up (fix pass Nov 22)
@@ -652,6 +652,18 @@ class PrivacyTests(unittest.TestCase):
                              ("POST", "/api/v1/slash"), ("GET", "/api/v1/commands"), ("GET", "/api/v1/templates"),
                              ("GET", "/api/v1/usage"), ("GET", "/api/v1/builds")):
             answer = self.rig.call(method, path, {} if method == "POST" else None, token=self.a.token)
+            self.assertEqual(answer.status, 403, path)
+            self.assertIn("ask the owner", answer.json()["error"], path)
+
+    def test_a_route_not_on_the_team_routes_list_under_team_or_threads_defaults_deny_for_a_member(self):
+        """L1: _member_gate used to return early for any path starting with /api/v1/team/ or
+        /api/v1/threads/, before the TEAM_ROUTES allowlist and the default-deny ran. A route added later
+        under those prefixes (or a wrong method on an existing one) was then let through unchecked instead
+        of staying owner-only until explicitly shared with members, same shape as the Nov 21 hole."""
+        for method, path in (("PUT", "/api/v1/team/memory/tm-00000000"), ("GET", "/api/v1/team/nonexistent"),
+                             ("DELETE", "/api/v1/team"), ("PUT", "/api/v1/threads/th-00000000"),
+                             ("GET", "/api/v1/threads/th-00000000/nonexistent")):
+            answer = self.rig.call(method, path, {} if method in ("POST", "PUT") else None, token=self.a.token)
             self.assertEqual(answer.status, 403, path)
             self.assertIn("ask the owner", answer.json()["error"], path)
 
