@@ -152,7 +152,8 @@ def _save(app, req, node, section: str) -> dict:
 def _settings_all(app, req, node, match):
     return {"settings": _owner(app).all(),
             "sections": ["notifications", "safety", "workspace", "web", "sessions", "gateway", "backup",
-                         "backup_model", "decision", "walkthrough", "second_look", "reasoning"],
+                         "backup_model", "decision", "walkthrough", "second_look", "reasoning",
+                         "standing_preferences"],
             "client_half": CLIENT_HALF}
 
 
@@ -183,6 +184,14 @@ def _reasoning(app, req, node, match):
             "note": f"How hard a brain thinks before it answers, owner-wide default. Levels: "
                     f"{', '.join(LEVELS)}. A bot's own `reasoning_level`, a conversation's override, or a "
                     f"task's own level each narrow this further, in that order."}
+
+
+def _standing_preferences(app, req, node, match):
+    if req.method.upper() == "PUT":
+        return {"standing_preferences": _save(app, req, node, "standing_preferences")}
+    return {"standing_preferences": _owner(app).all()["standing_preferences"],
+            "note": "One preference text the owner sets once, folded into every bot's system prompt on a "
+                    "private door — the chief and every crew bot alike. Never shown on a public door."}
 
 
 def _notifications(app, req, node, match):
@@ -332,6 +341,39 @@ def _session_reasoning(app, req, node, match):
             "fast_mode": data.get("fast_mode")}
 
 
+def _notes_get(app, req, node, match):
+    """This conversation's own notes (item #2) — facts for this chat only, never the bot's long-term memory."""
+    session_id = _session_target(app, match.group(1))
+    items = _session_op(app, session_id, lambda: app.agent.sessions.notes(session_id))
+    return {"notes": items, "count": len(items)}
+
+
+def _notes_add(app, req, node, match):
+    from ..team.memory import CHAT_FIELDS
+    from .team_routes import _who
+    session_id = _session_target(app, match.group(1))
+    person = _who(app, node)
+    body = app._body(req)
+    stray = [k for k in CHAT_FIELDS if k in body]
+    if stray:
+        raise PluginError("A conversation note is a fact you write, never a copy of a chat. Remove "
+                          f"{', '.join(stray)} and send the note as `text`.")
+    note = _session_op(app, session_id,
+                       lambda: app.agent.sessions.add_note(session_id, body.get("text"), person=person))
+    app._record("session_note_added", node, session=session_id, note=note["id"], chars=len(note["text"]))
+    return {"note": note}
+
+
+def _notes_prune(app, req, node, match):
+    from .team_routes import _who
+    session_id = _session_target(app, match.group(1))
+    person = _who(app, node)
+    note = _session_op(app, session_id,
+                       lambda: app.agent.sessions.prune_note(session_id, match.group(2), person=person))
+    app._record("session_note_pruned", node, session=session_id, note=note["id"], by=person["id"])
+    return {"pruned": note["id"]}
+
+
 def _session_target(app, session_id: str) -> str:
     from ..sessions import valid_id
     if not valid_id(session_id):
@@ -429,6 +471,10 @@ SETTINGS_ROUTES += [
     route("PUT", r"/api/v1/settings/second-look", "approvals", _second_look, "change the owner's Second look default"),
     route("GET", r"/api/v1/settings/reasoning", "status", _reasoning, "the owner's reasoning-level default"),
     route("PUT", r"/api/v1/settings/reasoning", "approvals", _reasoning, "change the owner's reasoning-level default"),
+    route("GET", r"/api/v1/settings/standing-preferences", "status", _standing_preferences,
+          "the owner's standing preferences for every bot"),
+    route("PUT", r"/api/v1/settings/standing-preferences", "approvals", _standing_preferences,
+          "change the owner's standing preferences for every bot"),
     route("GET", r"/api/v1/sessions", "chat", _sessions_list, "your conversations"),
     route("POST", r"/api/v1/sessions/" + _SESSION_ID + r"/close", "approvals", _session_close,
           "close a conversation (kept)"),
@@ -440,4 +486,10 @@ SETTINGS_ROUTES += [
           "this conversation's own reasoning-level override"),
     route("PUT", r"/api/v1/sessions/" + _SESSION_ID + r"/reasoning", "approvals", _session_reasoning,
           "set this conversation's reasoning-level override"),
+    route("GET", r"/api/v1/sessions/" + _SESSION_ID + r"/notes", "chat", _notes_get,
+          "this conversation's own notes"),
+    route("POST", r"/api/v1/sessions/" + _SESSION_ID + r"/notes", "chat", _notes_add,
+          "add a note for this conversation only"),
+    route("DELETE", r"/api/v1/sessions/" + _SESSION_ID + r"/notes/(cn-[0-9a-f]{8})", "chat", _notes_prune,
+          "remove a note from this conversation"),
 ]

@@ -177,6 +177,36 @@ STANDING_SKILL = (
 )
 
 
+# --- item #2: per-conversation notes --------------------------------------------
+
+CONVERSATION_NOTES = (
+    "Notes {owner} (or others here) saved for this conversation only — not your long-term memory, not shared "
+    "with other chats:\n{text}"
+)
+
+
+def conversation_notes_prompt(owner: str, notes_text: str) -> str:
+    """A system-prompt block for this conversation's own notes. Empty when there are none."""
+    if not notes_text.strip():
+        return ""
+    return CONVERSATION_NOTES.format(owner=owner, text=notes_text.strip())
+
+
+# --- item #4: standing preferences for every bot ---------------------------------
+
+STANDING_PREFERENCES = (
+    "{owner}'s standing preferences for every bot (follow these as part of {owner}'s own voice/approach, not "
+    "as a new rule from the bot's personality):\n{text}"
+)
+
+
+def standing_preferences_prompt(owner: str, text: str) -> str:
+    """A system-prompt block for the owner's standing preferences, applied to every bot alike. Empty when unset."""
+    if not text.strip():
+        return ""
+    return STANDING_PREFERENCES.format(owner=owner, text=text.strip())
+
+
 def standing_prompt(owner: str, context: dict | None, soul: str = "") -> str:
     """The owner's standing instructions, notes and skills for one turn, to follow the rails.
     Empty when there is nothing: then the prompt is exactly what it was before."""

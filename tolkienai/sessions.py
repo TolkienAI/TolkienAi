@@ -8,13 +8,31 @@ nothing else — never a permission.
 from __future__ import annotations
 
 import re
+import secrets as _random
 import time
+import unicodedata
 from pathlib import Path
 
 from . import paths
 from .storage import locked, read_json, write_json
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+MAX_NOTES = 100
+MAX_NOTE_CHARS = 500
+
+
+def notes_block(items: list[dict], limit_chars: int = 1500) -> str:
+    """Conversation notes as lines a bot reads alongside everything else -- newest last, cut to fit.
+    Same shape as team memory's own `prompt_block`, scoped to one conversation instead of the whole team."""
+    lines, used = [], 0
+    for note in reversed(items):
+        line = f"- {note['text']}"
+        if used + len(line) > limit_chars:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return "\n".join(reversed(lines))
 
 
 class SessionError(Exception):
@@ -214,6 +232,54 @@ class SessionStore:
 
     def set_flag(self, session_id: str, key: str, value) -> None:
         self._change(session_id, lambda d: d.__setitem__(key, value))
+
+    # -- per-conversation notes (item #2): facts for this chat only, never the bot's long-term memory --------
+    def notes(self, session_id: str) -> list[dict]:
+        path = self._path(session_id)
+        with locked(path):
+            data = read_json(path, None) or {}
+        return [dict(n) for n in (data.get("notes") or [])]
+
+    def notes_prompt_block(self, session_id: str, limit_chars: int = 1500) -> str:
+        path = self._path(session_id)
+        with locked(path):
+            data = read_json(path, None) or {}
+        return notes_block(data.get("notes") or [], limit_chars)
+
+    def add_note(self, session_id: str, text: object, *, person: dict | None = None) -> dict:
+        note = " ".join(str(text or "").split())
+        note = "".join(c for c in note if unicodedata.category(c)[0] != "C")
+        if len(note) < 3:
+            raise SessionError("Write the note itself — at least a few words.")
+        if len(note) > MAX_NOTE_CHARS:
+            raise SessionError(f"That note is too long ({len(note)} characters; at most {MAX_NOTE_CHARS}). "
+                               "Conversation notes hold short facts, not documents.")
+
+        def go(d):
+            existing = d.setdefault("notes", [])
+            if any(n["text"].casefold() == note.casefold() for n in existing):
+                raise SessionError("This conversation already has that note.")
+            if len(existing) >= MAX_NOTES:
+                raise SessionError(f"This conversation's notes are full ({MAX_NOTES}). Prune one first.")
+            entry = {"id": "cn-" + _random.token_hex(4), "text": note,
+                     "by": person["id"] if person else "owner", "by_name": person["name"] if person else "",
+                     "created_at": _now()}
+            existing.append(entry)
+            return entry
+        return self._change(session_id, go)
+
+    def prune_note(self, session_id: str, note_id: str, *, person: dict | None = None) -> dict:
+        """The owner prunes any note in their own conversation; a non-owner participant only their own."""
+        def go(d):
+            existing = d.get("notes") or []
+            entry = next((n for n in existing if n["id"] == note_id), None)
+            if entry is None:
+                raise SessionError(f"There is no note {note_id!r} in this conversation.")
+            if person is not None and person.get("role") != "owner" and entry["by"] != person["id"]:
+                raise SessionError("Only the owner, or whoever added a note, can remove it.")
+            existing.remove(entry)
+            return entry
+        return self._change(session_id, go)
 
     def user_turns(self, session_id: str) -> list[tuple[int, str]]:
         """(message index, text) of each owner message, oldest first."""

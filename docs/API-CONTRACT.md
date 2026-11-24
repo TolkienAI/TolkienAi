@@ -989,6 +989,11 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   `high`, `max`. A bot's own `reasoning_level`, a conversation's override, or a task's own level each narrow
   this further, in that order.
   `PUT /api/v1/settings/reasoning` (`approvals`) `{"default_level"?: "off"|"low"|"medium"|"high"|"max"}`.
+- `GET /api/v1/settings/standing-preferences` (`status`) → `{"ok", "standing_preferences": {"text"}, "note"}`
+  — one preference text the owner sets once (item #4), folded into every bot's system prompt on a private
+  door alike (the chief and every crew bot), never shown on a public door.
+  `PUT /api/v1/settings/standing-preferences` (`approvals`) `{"text": string}` (at most 2000 characters) —
+  takes effect at once, no restart.
 
 - `GET /api/v1/settings/backup-model` (`status`) → `{"ok", "backup_model": {"enabled", "provider", "model", "picked",
   "default": "gemini", "rule", "saved": {"enabled"?, "provider"?, "model"?}, "providers": [{"id", "label", "status",
@@ -1024,6 +1029,14 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   `PUT /api/v1/sessions/{id}/reasoning` (`approvals`) `{"level"?: "off"|"low"|"medium"|"high"|"max"|null,
   "fast_mode"?: bool|null}` — same response shape; a crew thread (bot-owned) is refused, same as the other
   session routes above.
+  `GET /api/v1/sessions/{id}/notes` (`chat`) → `{"ok", "notes": [{"id", "text", "by", "by_name", "created_at"}],
+  "count"}` — facts kept for this conversation only (item #2), never the bot's long-term or team memory; an
+  id not yet used simply has none yet.
+  `POST /api/v1/sessions/{id}/notes` (`chat`) `{"text": string}` (3-500 characters, no duplicates, at most 100
+  per conversation) → `{"ok", "note"}`. Chat-message fields (`session`, `transcript`, ...) are refused — a note
+  is a fact you write, never a copy of a chat.
+  `DELETE /api/v1/sessions/{id}/notes/{note_id}` (`chat`) → `{"ok", "pruned"}` — the owner prunes any note in
+  their own conversation; a non-owner participant only their own.
 
 ### Decision layer (router, extraction, Auto rooms)
 

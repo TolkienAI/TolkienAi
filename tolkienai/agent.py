@@ -22,7 +22,8 @@ from .brains.providers import ProviderRegistry, resolve_backup
 from .config import load_config
 from .injection_guard import neutralise, screen
 from .router import DecisionLayer, Router
-from .prompts import bot_system_prompt, standing_prompt, system_prompt, PRIVATE_IDENTITY
+from .prompts import (bot_system_prompt, conversation_notes_prompt, standing_prompt, standing_preferences_prompt,
+                      system_prompt, PRIVATE_IDENTITY)
 from .reasoning import clamp, reasoning_prompt, rounds_for
 from .safety import AbliteratedGate, BrainBlocked, CommandPolicy, Door
 from .secrets import Secrets
@@ -299,6 +300,18 @@ class Agent:
                 if extra:
                     standing_extra = extra
                     system = system + "\n\n" + extra
+        if not private and door_cfg.get("domain", "private") == "private":
+            # Conversation notes (item #2) and standing preferences (item #4) are owner-linked data, so they
+            # join private doors only -- same gate as `standing_extra` -- but apply even with no crew wired
+            # (a minimal/test agent), unlike `standing_extra` which needs `self.standing` to be set.
+            notes_extra = conversation_notes_prompt(self.cfg["owner"]["name"],
+                                                    self.sessions.notes_prompt_block(session_id))
+            if notes_extra:
+                system = system + "\n\n" + notes_extra
+            prefs_text = (self.cfg.get("agent") or {}).get("standing_preferences") or ""
+            prefs_extra = standing_preferences_prompt(self.cfg["owner"]["name"], prefs_text)
+            if prefs_extra:
+                system = system + "\n\n" + prefs_extra
         if not private:
             extra_level = reasoning_prompt(resolved["level"], resolved["fast"])
             if extra_level:

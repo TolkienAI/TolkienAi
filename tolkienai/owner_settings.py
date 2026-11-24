@@ -23,11 +23,13 @@ Appearance, keyboard shortcuts, voice and the accent colour are the apps' own (c
 from __future__ import annotations
 
 import copy
+import unicodedata
 from pathlib import Path
 
 from .reasoning import LEVELS
 from .storage import locked, read_json, write_json
 
+MAX_STANDING_PREFERENCES_CHARS = 2000
 SOUND_PRESETS = ("none", "soft-chime", "three-note", "bell", "pop", "wood-block")
 ALERTS = ("approval_needed", "task_done", "task_failed", "turn_done", "job_done")
 DEFAULTS = {
@@ -55,6 +57,9 @@ DEFAULTS = {
     # Reasoning level (item #0): the owner-wide default; a bot, a conversation, or a task can
     # narrow it further still.
     "reasoning": {"default_level": "medium"},
+    # Standing preferences (item #4): one preference text the owner sets once, folded into every bot's
+    # system prompt on a private door -- the chief and every crew bot alike.
+    "standing_preferences": {"text": ""},
 }
 
 
@@ -111,6 +116,20 @@ class OwnerSettings:
             v = changes["checker_brain"]
             if v not in (None, "") and v not in agent.brains:
                 raise SettingsError(f"Unknown brain {v!r}. Available: " + (", ".join(agent.brains) or "none"))
+        return changes
+
+    @staticmethod
+    def _check_standing_preferences(changes: dict, agent) -> dict:
+        if "text" in changes:
+            text = changes["text"]
+            if not isinstance(text, str):
+                raise SettingsError("`text` is a string.")
+            text = "".join(c for c in text if unicodedata.category(c)[0] != "C" or c in "\n\t")
+            if len(text) > MAX_STANDING_PREFERENCES_CHARS:
+                raise SettingsError(f"That's too long ({len(text)} characters; at most "
+                                    f"{MAX_STANDING_PREFERENCES_CHARS}). Standing preferences are a few lines, "
+                                    "not a document.")
+            changes["text"] = text
         return changes
 
     @staticmethod
@@ -226,6 +245,7 @@ def apply(settings: dict, agent) -> None:
     apply_backup(settings, agent)
     apply_second_look(settings, agent)
     apply_reasoning(settings, agent)
+    apply_standing_preferences(settings, agent)
     gate, policy = agent.tools, agent.cfg["policy"]
     safety = settings["safety"]
     on = bool(policy.get("command_execution_enabled")) and bool(safety["commands_enabled"])
@@ -261,3 +281,10 @@ def apply_reasoning(settings: dict, agent) -> None:
     Agent.turn() reads the current choice without a restart."""
     agent.cfg.setdefault("agent", {})["reasoning"] = dict(settings.get("reasoning")
                                                           or {"default_level": "medium"})
+
+
+def apply_standing_preferences(settings: dict, agent) -> None:
+    """Lay the owner's standing preferences over live agent state
+    (agent.cfg["agent"]["standing_preferences"]), so Agent.turn() reads the current text without a restart."""
+    agent.cfg.setdefault("agent", {})["standing_preferences"] = (settings.get("standing_preferences")
+                                                                  or {"text": ""}).get("text", "")
