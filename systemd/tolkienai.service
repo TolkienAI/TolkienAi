@@ -1,11 +1,11 @@
 [Unit]
 Description=TolkienAI personal agent
-Documentation=file:///home/errin/tolkienai/SPEC.md
+Documentation=file://%h/tolkienai/SPEC.md
 After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/errin/tolkienai
+WorkingDirectory=%h/tolkienai
 ExecStart=/usr/bin/python3 -m tolkienai serve
 Restart=on-failure
 RestartSec=5
@@ -13,8 +13,8 @@ Environment=PYTHONUNBUFFERED=1
 UMask=0077
 NoNewPrivileges=yes
 # The structured log is logs/tolkienai.log; anything the process prints lands here.
-StandardOutput=append:/home/errin/tolkienai/logs/service.out.log
-StandardError=append:/home/errin/tolkienai/logs/service.out.log
+StandardOutput=append:%h/tolkienai/logs/service.out.log
+StandardError=append:%h/tolkienai/logs/service.out.log
 
 [Install]
 WantedBy=default.target

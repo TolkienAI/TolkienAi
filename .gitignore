@@ -29,3 +29,15 @@ workspace/*
 /docs/SLICE*-RESUME.md
 /docs/*-REPORT.md
 /scripts/slice*
+
+# Release scrub hardening: catch any secret material before it can be committed
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+.env.*
+!.env.example
+secrets.env
+.venv/
+venv/
+.DS_Store

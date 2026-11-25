@@ -93,21 +93,18 @@ repo, never in chat.
    `/brain` switches brains. (`tolkienai test-chat -m "hello"` sends one
    message and exits.) This runs without the service.
 2. Run it for real as a background service (systemd user service). The unit
-   file ships in the repo as `systemd/tolkienai.service`. **It has the
-   author's home folder (`/home/errin`) written into it** — in
-   `WorkingDirectory`, the two log paths and `Documentation=`. Install a copy
-   and point it at your own home before you enable it:
+   file ships in the repo as `systemd/tolkienai.service`, using systemd's
+   `%h` specifier (your home folder) in `WorkingDirectory`, the two log
+   paths, and `Documentation=`, so no path editing is needed. Install a copy:
 
    ```
    mkdir -p ~/.config/systemd/user
    cp systemd/tolkienai.service ~/.config/systemd/user/
-   sed -i "s|/home/errin|$HOME|g" ~/.config/systemd/user/tolkienai.service
-   grep -n "$HOME" ~/.config/systemd/user/tolkienai.service
    ```
 
-   The `grep` should show your paths. (Use double quotes in the `sed`, as
-   shown, so `$HOME` is filled in. This assumes the repo is at `~/tolkienai`,
-   as in the Install step; if you cloned elsewhere, edit the file by hand.)
+   (This assumes the repo is at `~/tolkienai`, as in the Install step; if
+   you cloned elsewhere, edit `WorkingDirectory=` and the log paths in the
+   copy by hand.)
 3. Enable and start it:
 
    ```
