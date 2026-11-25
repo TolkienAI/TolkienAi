@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 4: artifacts — files the agent makes, with the turn that made them.
+"""Phase 2, item 4: artifacts — files the agent makes, with the turn that made them.
 
 Run:  python3 -m unittest tests.test_parity_artifacts -v
 """

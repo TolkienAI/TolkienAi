@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 17: /journey (= /learning, /memory-graph).
+"""Phase 3, item 17: /journey (= /learning, /memory-graph).
 
 Owner decision (Nov 17 2026): until the memory slice, /journey shows the memory log — the change log of
 what the owner wrote into each bot's memory (bots/<id>/memory/changes.json, from the bot-settings slice).

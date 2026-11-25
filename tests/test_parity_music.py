@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 7: ElevenLabs Music (key-gated; no network — a stand-in plays ElevenLabs).
+"""Phase 2, item 7: ElevenLabs Music (key-gated; no network — a stand-in plays ElevenLabs).
 
 Run:  python3 -m unittest tests.test_parity_music -v
 """

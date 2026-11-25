@@ -1,4 +1,4 @@
-"""Terminal commands (Hermes-parity Phase 3, item 18): /redraw.
+"""Terminal commands (Phase 3, item 18): /redraw.
 
 /help (every door) lists the commands this door has.
 """

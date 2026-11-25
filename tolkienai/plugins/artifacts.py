@@ -1,4 +1,4 @@
-"""Artifacts: the files the agent makes, with where they came from (Hermes-parity Phase 2, item 4).
+"""Artifacts: the files the agent makes, with where they came from (Phase 2, item 4).
 
 While this plugin is on, every file the agent (or a bot) writes with the
 write_file tool is noted here: its name, its kind (code, document, image,

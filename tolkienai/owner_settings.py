@@ -1,4 +1,4 @@
-"""The owner's settings the apps edit (Hermes-parity Phase 3, item 21): <home>/settings.json.
+"""The owner's settings the apps edit (Phase 3, item 21): <home>/settings.json.
 
   notifications   mute interface sounds; the completion-sound preset; which alerts. The service only
                   stores the choice — each app plays (or does not play) the sound itself.

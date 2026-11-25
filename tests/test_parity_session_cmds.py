@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, items 10 + 18: the session commands (/new /reset /clear /history /save /retry /title
+"""Phase 3, items 10 + 18: the session commands (/new /reset /clear /history /save /retry /title
 /undo /rewind), /redraw, the slash API, and the session commands on the terminal, Telegram and Discord.
 
 Run:  python3 -m unittest tests.test_parity_session_cmds -v

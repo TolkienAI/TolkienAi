@@ -1,4 +1,4 @@
-"""Checkpoints and snapshots — one piece of code, every user of it (Hermes-parity Phase 3, item 12).
+"""Checkpoints and snapshots — one piece of code, every user of it (Phase 3, item 12).
 
 Two kinds:
 

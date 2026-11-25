@@ -1,4 +1,4 @@
-"""Connection modes — the Gateways picker's service half (Hermes-parity Phase 3, item 19).
+"""Connection modes — the Gateways picker's service half (Phase 3, item 19).
 
 How a client (the desktop app, the phone app, a terminal on another machine) reaches a TolkienAI backend:
 

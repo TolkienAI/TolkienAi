@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 19: connection modes (local, remote, SSH) — GET /api/v1/gateway and
+"""Phase 3, item 19: connection modes (local, remote, SSH) — GET /api/v1/gateway and
 `tolkienai connect`. No real network or SSH: stand-ins play the backend and the ssh program.
 
 Run:  python3 -m unittest tests.test_parity_gateway -v

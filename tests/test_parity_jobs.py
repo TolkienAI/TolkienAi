@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 3: scheduled jobs (cron schedules; chat jobs run on their own, act jobs need
+"""Phase 2, item 3: scheduled jobs (cron schedules; chat jobs run on their own, act jobs need
 the owner's yes through the normal approval queue).
 
 Run:  python3 -m unittest tests.test_parity_jobs -v

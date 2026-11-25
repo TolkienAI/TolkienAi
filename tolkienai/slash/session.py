@@ -1,4 +1,4 @@
-"""Session commands (Hermes-parity Phase 3, item 10):
+"""Session commands (Phase 3, item 10):
 /new /reset /clear /history /save /retry /title /undo /rewind.
 
 They work on the real conversation store (tolkienai/sessions.py). Nothing a

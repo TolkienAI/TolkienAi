@@ -1,4 +1,4 @@
-"""Scheduled jobs: a cron-like scheduler in the service (Hermes-parity Phase 2, item 3).
+"""Scheduled jobs: a cron-like scheduler in the service (Phase 2, item 3).
 
 A job is a prompt, a cron schedule, and a kind:
 

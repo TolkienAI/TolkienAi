@@ -1,4 +1,4 @@
-"""The Discord door (Hermes-parity Phase 2, item 6). Chat-only, to start.
+"""The Discord door (Phase 2, item 6). Chat-only, to start.
 
 Polling only, like the Telegram door: this service asks Discord's REST API for
 new messages in the channels it is allowed to read. No gateway socket, no

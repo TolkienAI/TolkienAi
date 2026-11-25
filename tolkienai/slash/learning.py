@@ -1,4 +1,4 @@
-"""Learning timeline (Hermes-parity Phase 3, item 17): /journey (= /learning, /memory-graph).
+"""Learning timeline (Phase 3, item 17): /journey (= /learning, /memory-graph).
 
 Owner decision (Nov 17 2026): until the memory slice (Slice 4) exists, /journey SHOWS THE MEMORY LOG —
 the change log of what the owner has written into each bot's memory. Nothing in TolkienAI learns by

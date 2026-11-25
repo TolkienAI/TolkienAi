@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 1: Agent Importers (move a bot here from another app).
+"""Phase 2, item 1: Agent Importers (move a bot here from another app).
 
 Run:  python3 -m unittest tests.test_parity_importers -v
 """

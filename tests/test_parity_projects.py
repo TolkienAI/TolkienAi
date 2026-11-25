@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 5: projects — group conversations and work by project.
+"""Phase 2, item 5: projects — group conversations and work by project.
 
 Run:  python3 -m unittest tests.test_parity_projects -v
 """

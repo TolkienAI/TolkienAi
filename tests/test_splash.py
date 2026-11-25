@@ -166,7 +166,7 @@ class WhenItShowsTests(unittest.TestCase):
 
     def test_interactive_test_chat_shows_it_but_scripted_chat_does_not(self):
         # The tool gate's listener lists are real lists (test-chat attaches the workspace checkpoint watcher
-        # to them since the Hermes-parity merge), as on the real agent.
+        # to them since the parity merge), as on the real agent.
         agent = mock.Mock(default_brain="gemini", brains={"gemini": object()}, ledger=mock.Mock(path="/x"),
                           tools=mock.Mock(before_listeners=[], listeners=[]))
         out = TTY()

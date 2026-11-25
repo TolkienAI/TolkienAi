@@ -1,4 +1,4 @@
-"""ElevenLabs Music: make a piece of music from a prompt (Hermes-parity Phase 2, item 7).
+"""ElevenLabs Music: make a piece of music from a prompt (Phase 2, item 7).
 
 Key-gated. The key is ELEVENLABS_API_KEY in ~/.tolkienai/secrets.env. Without
 it the plugin says "not configured" and every route answers 409 saying so — it

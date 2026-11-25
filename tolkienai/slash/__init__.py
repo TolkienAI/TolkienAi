@@ -1,4 +1,4 @@
-"""Slash commands (Hermes-parity Phase 3): one set of commands, every door.
+"""Slash commands (Phase 3): one set of commands, every door.
 
 A command is a name, its aliases, its usage line and a function. It never talks
 to a screen or a socket: it gets a SlashContext (the agent, the crew, the

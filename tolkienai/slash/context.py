@@ -1,4 +1,4 @@
-"""Context commands (Hermes-parity Phase 3, item 16): /compress (= /compact).
+"""Context commands (Phase 3, item 16): /compress (= /compact).
 
   /compress                   summarise everything but the last 4 of your turns into one message
   /compress here [N]          keep your last N turns as they are (default 4)

@@ -1,4 +1,4 @@
-"""Settings-page routes (Hermes-parity Phase 3, items 20 and 21): Backup & Transfer, and the settings the apps use.
+"""Settings-page routes (Phase 3, items 20 and 21): Backup & Transfer, and the settings the apps use.
 
   Backup & Transfer (item 20) — the snapshot code of tolkienai/checkpoints.py, as a portable file:
     status     GET  /api/v1/backup                 the snapshots on this server

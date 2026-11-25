@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 13: /worktree — isolated working trees, made the builder's way (standalone
+"""Phase 3, item 13: /worktree — isolated working trees, made the builder's way (standalone
 clones, never `git worktree`). Uses a throwaway git repo; the real repo is never touched.
 
 Run:  python3 -m unittest tests.test_parity_worktree -v

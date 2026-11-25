@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 9: the MCP server (JSON-RPC over the API, same device auth; never approvals).
+"""Phase 2, item 9: the MCP server (JSON-RPC over the API, same device auth; never approvals).
 
 Run:  python3 -m unittest tests.test_parity_mcp -v
 """

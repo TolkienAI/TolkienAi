@@ -1,4 +1,4 @@
-"""Background commands (Hermes-parity Phase 3, item 14): /bg, /stop, /agents (= /tasks).
+"""Background commands (Phase 3, item 14): /bg, /stop, /agents (= /tasks).
 
 /bg <prompt>   run the prompt as a turn in a new conversation of its own, in the background. The
                same door rules apply (its tools, the allowlist, the approval queue); when it ends, its

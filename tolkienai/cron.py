@@ -1,4 +1,4 @@
-"""Cron-style schedules, standard library only (Hermes-parity Phase 2, item 3).
+"""Cron-style schedules, standard library only (Phase 2, item 3).
 
 Five fields — minute hour day-of-month month day-of-week — each `*`, a number,
 a list (`1,15`), a range (`9-17`), a step (`*/15`, `9-17/2`), or a name for

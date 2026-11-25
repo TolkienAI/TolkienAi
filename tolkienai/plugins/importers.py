@@ -1,4 +1,4 @@
-"""Agent Importers: move a bot here from another app (Hermes-parity Phase 2, item 1).
+"""Agent Importers: move a bot here from another app (Phase 2, item 1).
 
 The flow the owner decided:
 

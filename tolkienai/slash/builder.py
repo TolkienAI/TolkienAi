@@ -1,4 +1,4 @@
-"""Builder commands (Hermes-parity Phase 3, item 13): /worktree.
+"""Builder commands (Phase 3, item 13): /worktree.
 
 An isolated working tree of this repo, for trying a change without touching the live code. It is
 made exactly the way the builder-driver makes a build's staging copy (tolkienai/builder/staging.py):

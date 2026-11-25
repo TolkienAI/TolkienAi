@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 15: /handoff, /branch (= /fork), and the doors picking a conversation up.
+"""Phase 3, item 15: /handoff, /branch (= /fork), and the doors picking a conversation up.
 
 Run:  python3 -m unittest tests.test_parity_handoff -v
 """

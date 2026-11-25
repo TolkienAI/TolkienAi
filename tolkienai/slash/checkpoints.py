@@ -1,4 +1,4 @@
-"""Checkpoint commands (Hermes-parity Phase 3, item 12): /rollback, /snapshot (= /snap).
+"""Checkpoint commands (Phase 3, item 12): /rollback, /snapshot (= /snap).
 
 The code is tolkienai/checkpoints.py — the same code Tech Support Mode's "restore point first" rule calls.
 """

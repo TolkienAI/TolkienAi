@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 20: Backup & Transfer — a portable file of settings and state, made with the
+"""Phase 3, item 20: Backup & Transfer — a portable file of settings and state, made with the
 snapshot code; restoring never overwrites without a yes.
 
 Run:  python3 -m unittest tests.test_parity_backup -v

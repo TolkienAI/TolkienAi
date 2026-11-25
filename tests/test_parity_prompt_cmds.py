@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 11: /prompt (= /compose), /queue (= /q), /steer, /aside.
+"""Phase 3, item 11: /prompt (= /compose), /queue (= /q), /steer, /aside.
 
 Run:  python3 -m unittest tests.test_parity_prompt_cmds -v
 """

@@ -1,4 +1,4 @@
-"""Advanced Delegation: model routes and profile routes for the crew (Hermes-parity Phase 2, item 2).
+"""Advanced Delegation: model routes and profile routes for the crew (Phase 2, item 2).
 
 The chief's plain word-match routing (which bot gets a task) stays the default
 and is not changed. On top of it, the owner can switch on two extra modes:

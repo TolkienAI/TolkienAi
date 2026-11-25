@@ -560,7 +560,7 @@ the top of `tolkienai/crew/templates.py`. All answers carry `"ok": true`.
 ## 11. Plugins and skills — branch `hermes-parity` **(all added)**
 
 Code: `tolkienai/plugins/` (registry, skill library, one module per built-in plugin),
-`tolkienai/web/plugin_routes.py`. Tests: `tests/test_plugins.py`. Every Hermes-parity feature is a
+`tolkienai/web/plugin_routes.py`. Tests: `tests/test_plugins.py`. Every built-in feature is a
 plugin; its routes (sections 12 onward) answer only while it is switched on — while it is off they answer
 `409 conflict` naming the plugin and how to switch it on. A plugin can never add a route that skips the
 paired-device check.

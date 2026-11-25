@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 21: the settings APIs — notifications/sounds, safety (only ever tighter), the
+"""Phase 3, item 21: the settings APIs — notifications/sounds, safety (only ever tighter), the
 workspace (read-only), web access, and sessions (list / close).
 
 Run:  python3 -m unittest tests.test_parity_settings -v

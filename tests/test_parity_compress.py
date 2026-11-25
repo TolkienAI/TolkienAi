@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 16: /compress (= /compact).
+"""Phase 3, item 16: /compress (= /compact).
 
 Run:  python3 -m unittest tests.test_parity_compress -v
 """

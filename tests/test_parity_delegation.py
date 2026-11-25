@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 2: Advanced Delegation (model routes + profile routes).
+"""Phase 2, item 2: Advanced Delegation (model routes + profile routes).
 
 Run:  python3 -m unittest tests.test_parity_delegation -v
 """

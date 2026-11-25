@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 6: the Discord door (chat-only; owner DMs private, everyone else a guest on a
+"""Phase 2, item 6: the Discord door (chat-only; owner DMs private, everyone else a guest on a
 public door, 30 turns an hour). No network: a scripted stand-in plays Discord's REST API.
 
 Run:  python3 -m unittest tests.test_parity_discord -v

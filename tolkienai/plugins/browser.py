@@ -1,4 +1,4 @@
-"""Browser: a plain text browser the agent can drive (Hermes-parity Phase 2, item 8).
+"""Browser: a plain text browser the agent can drive (Phase 2, item 8).
 
 One tool, `browser`, offered to the chief while this plugin is on (never to a
 crew bot — a bot's tool list only names the built-in tools). It works like a

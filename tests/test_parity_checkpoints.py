@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 12: workspace checkpoints (/rollback), state snapshots (/snapshot, /snap), and the
+"""Phase 3, item 12: workspace checkpoints (/rollback), state snapshots (/snapshot, /snap), and the
 shared restore_point() that Tech Support Mode's "restore point first" rule calls.
 
 Run:  python3 -m unittest tests.test_parity_checkpoints -v

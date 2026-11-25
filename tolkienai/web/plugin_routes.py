@@ -1,4 +1,4 @@
-"""The routes plugins answer, and the plugin/skill routes themselves (Hermes-parity Phase 1).
+"""The routes plugins answer, and the plugin/skill routes themselves (Phase 1).
 
   chat       GET /api/v1/plugins · GET /api/v1/plugins/<id>
              GET /api/v1/skills[?bot=<id>] · GET /api/v1/skills/<name>

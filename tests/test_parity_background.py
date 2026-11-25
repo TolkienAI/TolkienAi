@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 14: /bg, /stop, /agents (= /tasks).
+"""Phase 3, item 14: /bg, /stop, /agents (= /tasks).
 
 Run:  python3 -m unittest tests.test_parity_background -v
 """

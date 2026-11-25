@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 1 tests: the plugin registry (load, list, switch on/off), local data-only
+"""Phase 1 tests: the plugin registry (load, list, switch on/off), local data-only
 plugins, the skill library, and the API routes for both.
 
 No real brain, no network, no owner data: everything lives in a temporary folder.

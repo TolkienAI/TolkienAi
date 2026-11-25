@@ -1,4 +1,4 @@
-"""What a plugin is (Hermes-parity Phase 1).
+"""What a plugin is (Phase 1).
 
 A plugin is one feature the owner can switch on and off: its own routes in the
 API, its own slash commands, its own background loop and its own skills. It is

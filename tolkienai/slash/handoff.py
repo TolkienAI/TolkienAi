@@ -1,4 +1,4 @@
-"""Handoff commands (Hermes-parity Phase 3, item 15): /handoff, /branch (= /fork).
+"""Handoff commands (Phase 3, item 15): /handoff, /branch (= /fork).
 
 /handoff <telegram|discord>   carry on this conversation in that messaging door: the door switches the
                               owner's chat to it and says so. This conversation is not changed.

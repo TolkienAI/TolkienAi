@@ -1,4 +1,4 @@
-"""The built-in plugins, in the order the owner sees them. Each Hermes-parity
+"""The built-in plugins, in the order the owner sees them. Each built-in
 feature ships as one plugin; adding one is a line here, not a change to the core."""
 
 from __future__ import annotations

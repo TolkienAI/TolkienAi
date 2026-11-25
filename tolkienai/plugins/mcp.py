@@ -1,4 +1,4 @@
-"""MCP server: TolkienAI's API over the Model Context Protocol (Hermes-parity Phase 2, item 9).
+"""MCP server: TolkienAI's API over the Model Context Protocol (Phase 2, item 9).
 
 Standard library only. Transport: MCP's Streamable HTTP, as plain JSON — one
 JSON-RPC 2.0 message per `POST /api/v1/mcp`, answered with one JSON response

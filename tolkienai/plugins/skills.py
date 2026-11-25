@@ -1,4 +1,4 @@
-"""The skill library: skills as data files the service loads (Hermes-parity Phase 1).
+"""The skill library: skills as data files the service loads (Phase 1).
 
 A skill is a folder with a SKILL.md (front matter `name:` / `description:`,
 then the know-how in markdown) — the same format a bot's own skills already

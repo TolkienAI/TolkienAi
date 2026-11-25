@@ -1,4 +1,4 @@
-"""Projects: group conversations and work by project (Hermes-parity Phase 2, item 5).
+"""Projects: group conversations and work by project (Phase 2, item 5).
 
 A project is a name, a line on what it is, and the things that belong to it:
 

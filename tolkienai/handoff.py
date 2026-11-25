@@ -1,4 +1,4 @@
-"""The handoff inbox (Hermes-parity Phase 3, item 15): carry a conversation over to a messaging door.
+"""The handoff inbox (Phase 3, item 15): carry a conversation over to a messaging door.
 
 /handoff and /branch can be typed anywhere — the terminal is even a different process from the
 service — so they do not reach into a door. They leave a note in <home>/state/handoffs.json:

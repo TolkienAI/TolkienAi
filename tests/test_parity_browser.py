@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 2, item 8: the browser tool (plain text browser; opens follow web_fetch's rule, every
+"""Phase 2, item 8: the browser tool (plain text browser; opens follow web_fetch's rule, every
 form submission asks the owner). No network: a stand-in transport plays the websites.
 
 Run:  python3 -m unittest tests.test_parity_browser -v
