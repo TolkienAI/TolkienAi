@@ -7,6 +7,7 @@ from .base import (Brain, BrainError, BrainNotReady, BrainStatus, Completed, Del
 from .chatgpt_codex import ChatGPTCodexBrain
 from .claude_agent import ClaudeAgentBrain
 from .claude_cli import ClaudeCLIBrain
+from .claude_router import ClaudeRouter
 from .codex_direct import CodexDirectBrain
 from .gemini import GeminiBrain
 from .openai_compat import GrokBrain, KimiBrain, OpenAICompatBrain
@@ -26,7 +27,7 @@ _FACTORIES = {
     "grok": GrokBrain,
     "kimi": KimiBrain,
     "codex_direct": CodexDirectBrain,
-    "claude": ClaudeCLIBrain,
+    "claude": ClaudeRouter,
     "claude_agent": ClaudeAgentBrain,
     "openai_compat": _openai_compat,
 }

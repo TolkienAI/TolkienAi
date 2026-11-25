@@ -113,6 +113,26 @@ def builder_usage_file() -> Path:
     return state_dir() / "builder-usage.json"
 
 
+# --- Claude router brain: two legs, one shared pool --------------------------
+
+def claude_router_file() -> Path:
+    """Router state: leg health, cooldowns, last error class, last probe. Beside the token counter."""
+    return state_dir() / "claude-router.json"
+
+
+def shared_spend_ledger() -> Path:
+    """The spend both Claude agents share: the claude-agent and TolkienAI read
+    this one file before spending and update it after every run. The Precision's
+    Windows username is unknown until setup, so the path is home-relative, never
+    a hardcoded C:\\Users\\... ANTHROPIC_SPEND_LEDGER overrides it (tests)."""
+    override = os.environ.get("ANTHROPIC_SPEND_LEDGER")
+    if override:
+        return Path(override)
+    if os.name == "nt" and os.environ.get("USERPROFILE"):
+        return Path(os.environ["USERPROFILE"]) / "claude-agent" / "api-spend-shared.json"
+    return Path.home() / "claude-agent" / "api-spend-shared.json"
+
+
 # --- Crew slice: bots and their tasks ----------------------------------------
 
 def bots_file() -> Path:

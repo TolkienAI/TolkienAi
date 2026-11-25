@@ -177,11 +177,17 @@ def format_counter(view: dict) -> str:
         this = f"in {turn['input_tokens']:,} · out {turn['output_tokens']:,} · total {turn['total_tokens']:,}"
     else:
         this = "usage not reported by the brain (counted as unknown, not guessed)"
-    return (
-        f"[tokens · {turn['brain']} ({turn['model']})]\n"
+    leg = (turn.get("details") or {}).get("leg")
+    leg_txt = f" · via {leg}" if leg else ""
+    out = (
+        f"[tokens · {turn['brain']} ({turn['model']}){leg_txt}]\n"
         f"  this turn : {this} · est. cost ${turn['est_cost_usd']:.2f}\n"
         f"  session   : in {session['input_tokens']:,} · out {session['output_tokens']:,} · "
         f"total {session['total_tokens']:,} over {session['turns']} turn(s) · est. cost ${session['est_cost_usd']:.2f}\n"
         f"  {turn['brain']} since last reset: total {since['total_tokens']:,} over {since['turns']} turn(s) · "
         f"est. cost ${since['est_cost_usd']:.2f}"
     )
+    fallback = (turn.get("details") or {}).get("fallback_note")
+    if fallback:
+        out += f"\n  fallback  : {fallback}"
+    return out
