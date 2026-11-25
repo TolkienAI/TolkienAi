@@ -126,7 +126,7 @@ def validate(cfg: dict) -> None:
     if owner is not None and (not isinstance(owner, int) or isinstance(owner, bool) or owner <= 0):
         raise ConfigError("telegram.owner_id must be empty or one Telegram user id (a positive number)")
 
-    # The Discord door (Hermes parity): one owner, allowlisted servers / channels / guests, chat-only,
+    # The Discord door (0.6.0 feature set): one owner, allowlisted servers / channels / guests, chat-only,
     # guests on a public door at no more than 30 turns an hour each.
     discord = cfg.get("discord") or {}
     if discord:

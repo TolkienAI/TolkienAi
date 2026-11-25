@@ -17,7 +17,7 @@ Who may call what:
     status      GET /api/status · /api/v1/usage · /api/v1/audit · /api/v1/nodes
                 GET /api/v1/builds · /api/v1/builds/<id>
     (any)       GET /api/v1/me · DELETE /api/v1/pair (unpair this device)
-  plugins and skills (Hermes parity) — tolkienai/web/plugin_routes.py, plus each switched-on
+  plugins and skills (0.6.0 feature set) — tolkienai/web/plugin_routes.py, plus each switched-on
   plugin's own routes (every one of them behind a paired device's capability):
     chat        GET /api/v1/plugins · /api/v1/plugins/<id> · /api/v1/skills · /api/v1/skills/<name>
     approvals   POST /api/v1/plugins/<id>/enable|disable · POST /api/v1/skills/<name>/install
@@ -740,7 +740,7 @@ class WebApp:
             payload["private"] = True
         if door.reminder:
             payload["reminder"] = door.reminder
-        from ..slash.prompt import queued                # Hermes parity: prompts waiting in /queue
+        from ..slash.prompt import queued                # 0.6.0 feature set: prompts waiting in /queue
         waiting = queued(self.agent.sessions, session_id)
         if waiting:
             payload["queued"] = {"count": waiting, "next": 'POST /api/v1/slash {"text": "/queue next"}'}

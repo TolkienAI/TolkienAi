@@ -290,7 +290,7 @@ class DiscordDoor:
         return (self._state().get("session") or {}).get(cid) or f"discord-{cid}"
 
     def _slash(self, cid: str, message_id: str, text: str) -> bool:
-        """The owner's session commands in their DM (Hermes parity). False: not a command we know."""
+        """The owner's session commands in their DM (0.6.0 feature set). False: not a command we know."""
         from ..slash import SlashContext, registry
         reply = registry().run(text, SlashContext(agent=self.agent, session_id=self.owner_session(cid),
                                                   door="discord"))

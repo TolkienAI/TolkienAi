@@ -666,7 +666,7 @@ def cmd_vault_migrate(args) -> int:
 
 
 def cmd_backup(args) -> int:
-    """Hermes parity: Backup & Transfer from the terminal (the same snapshot code as /snapshot)."""
+    """0.6.0 feature set: Backup & Transfer from the terminal (the same snapshot code as /snapshot)."""
     from pathlib import Path
     from .checkpoints import CheckpointError, Snapshots
     store = Snapshots(paths.home_dir())
@@ -701,7 +701,7 @@ def cmd_backup(args) -> int:
 
 
 def cmd_connect(args, *, opener=None, tunnel=None) -> int:
-    """Hermes parity: the Gateways picker in the terminal — local, remote by address, or an SSH tunnel."""
+    """0.6.0 feature set: the Gateways picker in the terminal — local, remote by address, or an SSH tunnel."""
     from . import gateway
     saved = gateway.Connections(paths.home_dir() / "connections.json")
     check = (lambda url: gateway.check_health(url, opener)) if opener else gateway.check_health
@@ -747,7 +747,7 @@ def cmd_connect(args, *, opener=None, tunnel=None) -> int:
 
 
 def cmd_mcp_stdio(args) -> int:
-    """Hermes parity: a stdio bridge to the MCP server plugin (the plugin must be switched on)."""
+    """0.6.0 feature set: a stdio bridge to the MCP server plugin (the plugin must be switched on)."""
     import os
     from .plugins.mcp import DEFAULT_URL, TOKEN_ENV, stdio_bridge
     token = os.environ.get(TOKEN_ENV, "").strip()

@@ -149,7 +149,7 @@ class Agent:
         # rooms and reads messages. Off by itself when no free model is usable; never blocks a turn.
         self.decision = DecisionLayer(self)
         self.router = Router(self)
-        # Hermes parity, /steer: messages the owner sends to a running turn, per conversation.
+        # 0.6.0 feature set, /steer: messages the owner sends to a running turn, per conversation.
         self._steer: dict[str, list[str]] = {}
         self._steer_lock = threading.Lock()
 

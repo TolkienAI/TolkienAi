@@ -124,7 +124,7 @@ class SessionStore:
             write_json(path, current)
             return current
 
-    # -- Hermes parity: the session commands (/new /history /title /undo /rewind /retry /save /fork) ----------
+    # -- 0.6.0 feature set: the session commands (/new /history /title /undo /rewind /retry /save /fork) ----------
     def exists(self, session_id: str) -> bool:
         return self._path(session_id).exists()
 

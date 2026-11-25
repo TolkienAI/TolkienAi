@@ -8,7 +8,7 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse & Claude. The plan is
 **Slice B:** the builder-driver — TolkienAI commissions Claude Code to build itself, behind a merge gate.
 **Slice 3:** the web face — chat, token counter, approval buttons and the audit log on a page, for paired devices on the tailnet.
 **Crew slice (backend):** the chief plus your own named bots — each with a role, an avatar, a personality, a preferred brain and only the tools you give it — and tasks you hand them, one at a time per bot.
-**Hermes parity (this build, 0.6.0):** plugins and skills, scheduled jobs, artifacts, projects, MCP, slash commands on every door — see below.
+**Feature set (this build, 0.6.0):** plugins and skills, scheduled jobs, artifacts, projects, MCP, slash commands on every door — see below.
 
 ## Everyday commands (on the server)
 
@@ -152,7 +152,7 @@ The service long-polls Telegram from the server. No webhook, no open port, nothi
 
 No third-party Python packages: standard library only. See `docs/ATTRIBUTION.md`.
 
-## Hermes parity (merged in 0.6.0)
+## What's in 0.6.0
 
 Plugins and skills, nine features as plugins, slash commands on every door, and the settings the apps
 use. Full API: `docs/API-CONTRACT.md` sections 11–24.
@@ -169,7 +169,7 @@ use. Full API: `docs/API-CONTRACT.md` sections 11–24.
 
 | Command | What it does |
 |---|---|
-| `tolkienai test-chat` then `/commands` | Every slash command this door has (`/new`, `/history`, `/save md`, `/retry`, `/undo`, `/rewind`, `/queue`, `/steer`, `/btw`, `/rollback`, `/snapshot`, `/worktree`, `/bg`, `/agents`, `/handoff`, `/branch`, `/compress`, …). |
+| `tolkienai test-chat` then `/commands` | Every slash command this door has (`/new`, `/history`, `/save md`, `/retry`, `/undo`, `/rewind`, `/queue`, `/steer`, `/aside`, `/rollback`, `/snapshot`, `/worktree`, `/bg`, `/agents`, `/handoff`, `/branch`, `/compress`, …). |
 | `tolkienai backup export FILE` / `import FILE [--yes]` | Backup & Transfer: settings and state as one file (never secrets, sign-ins, the audit log or approvals). |
 | `tolkienai connect local \| remote <address> \| ssh <user@host>` | Reach a backend; SSH is key-based only. |
 | `tolkienai mcp-stdio` | MCP over stdio for desktop MCP clients (token in `TOLKIENAI_MCP_TOKEN`). |

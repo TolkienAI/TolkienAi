@@ -871,7 +871,7 @@ command group), `tolkienai/sessions.py` (the conversation store), `tolkienai/exp
   `"queued": {"count", "next"}` while prompts wait. `/steer <message>` — delivered to the running turn right
   after its next tool call (inside that tool round's results, as `owner_message`, marked as the owner's), and
   logged in the turn's `tools_used` as `(steer)`; with nothing running it joins the next message; at most five
-  wait. `/btw <question>` — answered from a copy of the conversation with no tools; the conversation itself
+  wait. `/aside <question>` — answered from a copy of the conversation with no tools; the conversation itself
   is not changed (the copy is kept, marked `closed`).
 - Checkpoints group (item 12; terminal and apps; `approvals`): `/rollback [N] [--all]` — lists workspace
   checkpoints (one is taken automatically just before the agent's first file write in each turn), or restores

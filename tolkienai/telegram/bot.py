@@ -222,7 +222,7 @@ class TelegramBot:
         return f"telegram-{owner}" + (f"-{seq}" if seq else "")
 
     def _slash(self, owner: int, text: str) -> bool:
-        """The shared session commands (Hermes parity): /clear /history /save /retry /title /undo /rewind.
+        """The shared session commands (0.6.0 feature set): /clear /history /save /retry /title /undo /rewind.
         Returns False when `text` is not one of them."""
         from ..slash import SlashContext, registry
         reply = registry().run(text, SlashContext(agent=self.agent, session_id=self.session_id(owner),
@@ -607,7 +607,7 @@ class TelegramBot:
                 log.error("telegram_turn_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
 
     def watch_handoffs_once(self) -> bool:
-        """A conversation handed to this door (/handoff, /branch — Hermes parity): switch the owner's chat to
+        """A conversation handed to this door (/handoff, /branch — 0.6.0 feature set): switch the owner's chat to
         it and say so. Returns whether one arrived."""
         from ..handoff import HandoffInbox, arrival_text
         readable, owner = self._owner()

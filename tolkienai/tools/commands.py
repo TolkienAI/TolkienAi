@@ -172,7 +172,7 @@ class Allowlist:
         self.forms: list[Form] = []
         self.unusable: dict[str, str] = {}  # form id -> why it cannot run here
         self.recorded = 0
-        # Forms the owner switched off in Settings > Safety (Hermes parity): they no longer run without asking.
+        # Forms the owner switched off in Settings > Safety (0.6.0 feature set): they no longer run without asking.
         # Only ever a subset of the approved forms; nothing can be added this way.
         self.switched_off: set[str] = set()
         self._load()

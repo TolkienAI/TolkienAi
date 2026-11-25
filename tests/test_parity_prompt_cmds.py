@@ -1,4 +1,4 @@
-"""Hermes-parity Phase 3, item 11: /prompt (= /compose), /queue (= /q), /steer, /btw.
+"""Hermes-parity Phase 3, item 11: /prompt (= /compose), /queue (= /q), /steer, /aside.
 
 Run:  python3 -m unittest tests.test_parity_prompt_cmds -v
 """
@@ -128,7 +128,7 @@ class BtwTests(unittest.TestCase):
     def test_a_side_question_leaves_the_conversation_alone_and_uses_no_tools(self):
         rig = SettingsRig(["main answer", "side answer"])
         rig.ok("POST", "/api/v1/chat", {"session_id": "web", "text": "plan the trip"})
-        reply = slash(rig, "/btw what time is it there?")
+        reply = slash(rig, "/aside what time is it there?")
         self.assertEqual(reply.text, "(by the way) side answer")
         self.assertEqual(len(rig.agent.sessions.get("web")["messages"]), 2)
         seen = rig.brain.seen[-1]
@@ -136,7 +136,7 @@ class BtwTests(unittest.TestCase):
         self.assertIn("plan the trip", seen["texts"][0])                    # it saw the conversation
         side = rig.agent.sessions.get(reply.data["side_session"])
         self.assertTrue(side["closed"])
-        self.assertIn("Usage", slash(rig, "/btw").text)
+        self.assertIn("Usage", slash(rig, "/aside").text)
 
 
 if __name__ == "__main__":

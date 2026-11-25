@@ -130,11 +130,11 @@ class ToolGate:
         # Told just before a tool runs (name, args, context) — e.g. a workspace checkpoint before the
         # first file write of a turn. Like listeners, they can never change or stop the call.
         self.before_listeners: list = []
-        # Tools a plugin adds (Hermes parity: the browser). Same gate, same path: checked, audited and
+        # Tools a plugin adds (0.6.0 feature set: the browser). Same gate, same path: checked, audited and
         # approved here like the built-in ones; offered only while `active()` says so; never grantable to
         # a crew bot (a bot's tool list only names the built-in tools).
         self._extra: dict[str, dict] = {}
-        # Tools the owner switched off in Settings (Hermes parity): not offered and not run. Only narrows.
+        # Tools the owner switched off in Settings (0.6.0 feature set): not offered and not run. Only narrows.
         self.switched_off: set[str] = set()
 
     def register(self, spec: ToolSpec, handler, *, allowed: set, required: set, action, active,

@@ -1,4 +1,4 @@
-"""Prompt commands (Hermes-parity Phase 3, item 11): /prompt (= /compose), /queue (= /q), /steer, /btw.
+"""Prompt commands: /prompt (= /compose), /queue (= /q), /steer, /aside.
 
 /prompt   write the next message in your editor ($VISUAL / $EDITOR, as markdown), then it is sent.
           In the apps it opens their own composer (the reply's `prefill`, with data.compose = true).
@@ -7,7 +7,7 @@
           the next one with `/queue next`. Kept per conversation in the state folder.
 /steer    a message for the turn that is running now: delivered right after its next tool call,
           without stopping it. If nothing is running, it joins your next message.
-/btw      a side question about this conversation, answered from a copy of it — nothing is added
+/aside    a side question about this conversation, answered from a copy of it — nothing is added
           to the conversation itself, and the side answer uses no tools.
 """
 
@@ -169,11 +169,11 @@ def cmd_steer(ctx: SlashContext, args: list[str]) -> Reply:
                  "running, it joins your next message.", data={"waiting": waiting})
 
 
-def cmd_btw(ctx: SlashContext, args: list[str]) -> Reply:
+def cmd_aside(ctx: SlashContext, args: list[str]) -> Reply:
     question = " ".join(args).strip()
     if not question:
-        raise SlashError("Usage: /btw <question> — a side question; the conversation is not changed.")
-    side = new_session_id("btw")
+        raise SlashError("Usage: /aside <question> — a side question; the conversation is not changed.")
+    side = new_session_id("aside")
     try:
         ctx.sessions.fork(ctx.session_id, side, door=ctx.door)
     except SessionError:                                   # nothing in this conversation yet: ask fresh
@@ -197,7 +197,7 @@ COMMANDS = [
     Command("steer", "/steer <message>",
             "Send a message to the running turn: it arrives after its next tool call, without stopping it.",
             cmd_steer, group="prompt"),
-    Command("btw", "/btw <question>",
-            "Ask a side question about this conversation without adding anything to it.", cmd_btw, group="prompt",
+    Command("aside", "/aside <question>",
+            "Ask a side question about this conversation without adding anything to it.", cmd_aside, group="prompt",
             doors=("cli", "web", "app", "telegram")),
 ]

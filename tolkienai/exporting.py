@@ -1,4 +1,4 @@
-"""Export a conversation as JSON, Markdown or HTML, optionally redacted (Hermes parity: /save).
+"""Export a conversation as JSON, Markdown or HTML, optionally redacted (0.6.0 feature set: /save).
 
 Redacting removes the service's own secret values (as everywhere), and also
 anything that looks like an e-mail address, a phone number, a long card- or
