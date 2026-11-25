@@ -19,8 +19,10 @@ from typing import Callable
 from . import logs
 from .brains import Brain, BrainError, Completed, Delta, Message, ToolResult, Usage, build_brains
 from .brains.providers import ProviderRegistry, resolve_backup
+from .canary import CanaryStore
 from .config import load_config
 from .injection_guard import neutralise, screen
+from . import pii_filter
 from .router import DecisionLayer, Router
 from .prompts import (bot_system_prompt, conversation_notes_prompt, standing_prompt, standing_preferences_prompt,
                       system_prompt, PRIVATE_IDENTITY)
@@ -115,9 +117,11 @@ def _add_usage(total: Usage, calls: int, new: Usage) -> Usage:
 class Agent:
     def __init__(self, cfg: dict | None = None, secrets: Secrets | None = None,
                  ledger: UsageLedger | None = None, sessions: SessionStore | None = None,
-                 brains: dict[str, Brain] | None = None, tools: ToolGate | None = None):
+                 brains: dict[str, Brain] | None = None, tools: ToolGate | None = None,
+                 canaries: CanaryStore | None = None):
         self.cfg = cfg or load_config()
         self.secrets = secrets or Secrets()
+        self.canaries = canaries or CanaryStore()
         self.brains = brains if brains is not None else build_brains(self.cfg, self.secrets)
         self.ledger = ledger or UsageLedger()
         self.sessions = sessions or SessionStore()
@@ -255,6 +259,15 @@ class Agent:
         if screened is not None and screened.guarded:
             log.info("injection_guard", extra={"session": session_id, "flags": screened.flags[:6],
                                                "escaped": screened.neutralised})
+        # The PII filter: redacts what must never reach a cloud model, whether or not the brain itself is
+        # one -- a local brain (Ollama) is scanned too, for consistency -- and whether or not this turn is
+        # private: private mode is about not storing the exchange, not about what a cloud provider may see.
+        pii = pii_filter.scan_and_redact(brain_text, secrets=self.secrets, canaries=self.canaries)
+        brain_text = pii.text
+        pii_note = pii_filter.note_for(pii.removed)
+        if pii.changed:
+            log.info("pii_filter", extra={"session": session_id, "removed": pii.removed,
+                                          "canary_hit": pii.canary_hit})
         if early:
             steered += early
             note = "\n\n" + "\n".join(f"(Added by the owner with /steer: {s})" for s in early)
@@ -333,6 +346,8 @@ class Agent:
         usage, calls, model = Usage(), 0, chosen.model
         said: list[str] = []
         notes: list[str] = [brain_note] if brain_note else []
+        if pii_note:
+            notes.append(pii_note)
         tools_used: list[dict] = []
         status = "complete"
         rounds = 0
@@ -467,6 +482,16 @@ class Agent:
         if not reply:
             reply = "(The brain gave no answer text.)"
             status = "incomplete"
+        # Canary check: a planted fake secret showing up in the brain's own reply means it leaked back
+        # out somewhere upstream (a tool result, a retrieved document, the brain itself) -- alert rather
+        # than silently strip it, since a leak this late is the thing the canary exists to catch.
+        leaked = pii_filter.find_canary_leak(reply, self.canaries)
+        if leaked:
+            for token in leaked:
+                self.canaries.mark_triggered(token)
+            log.warning("canary_triggered", extra={"session": session_id, "turn_id": turn_id, "count": len(leaked)})
+            notes.append("Warning: a canary token appeared in this reply -- something upstream may be leaking "
+                         "data that should have stayed local.")
         final = Completed(text=reply, usage=usage, model=model, status=status, note="; ".join(notes))
         if failover is not None:
             failover["model"] = final.model or failover["model"]      # the model that actually answered
