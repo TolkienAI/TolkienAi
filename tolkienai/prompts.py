@@ -125,6 +125,25 @@ _BOT_CHAT_ONLY = (
 )
 
 
+def _bot_leash(family: str, offered_tools) -> str:
+    """One leash paragraph, written for exactly what this bot was given. The web family is two abilities:
+    reading a page and searching. Whichever is off is said to be switched off for this bot (one click in its
+    settings), never that it does not exist."""
+    if family != "web":
+        return _LEASH[family]
+    fetch, search = "web_fetch" in offered_tools, "web_search" in offered_tools
+    if fetch and search:
+        return ("   - Web: you can search the public web (only your query goes to a search engine; it opens no page) "
+                "and read a page {owner} linked, with a plain GET. You cannot post, fill in forms, log in, send data "
+                "anywhere, or buy anything. If asked to, refuse briefly and say what you can do instead.\n")
+    if fetch:
+        return (_LEASH["web"] + "   - Web search is switched off for you. If the task needs a search, say so and offer the "
+                "one-click switch-on: {owner} turns it on in your Bot Settings.\n")
+    return ("   - Web: you can search the public web (only your query goes to a search engine; it opens no page). "
+            "You cannot post, fill in forms, log in, send data anywhere, or buy anything. Reading a web page is "
+            "switched off for you; {owner} turns it on with one click in your Bot Settings.\n")
+
+
 def bot_system_prompt(owner: str, *, name: str, role: str, personality: str = "",
                       offered_tools: list[str] | tuple[str, ...] = ()) -> str:
     """The prompt for one crew bot. `offered_tools` is what this turn will really
@@ -137,7 +156,7 @@ def bot_system_prompt(owner: str, *, name: str, role: str, personality: str = ""
         parts.append((_TOOL_RULES + _BOT_CHAT_ONLY).format(owner=owner))
     else:
         missing = [FAMILY_WORDS[f] for f in _LEASH if f not in families]
-        rails = _TOOL_RULES + _LEASH_HEAD + "".join(_LEASH[f] for f in families)
+        rails = _TOOL_RULES + _LEASH_HEAD + "".join(_bot_leash(f, offered_tools) for f in families)
         if missing:
             rails += _BOT_NOT_GIVEN.replace("{missing}", ", ".join(missing))
         parts.append((rails + _NO_MEMORY).format(owner=owner))

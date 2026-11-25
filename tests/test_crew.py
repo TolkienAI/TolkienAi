@@ -528,6 +528,36 @@ class BotAtWorkTests(unittest.TestCase):
                       "nothing ran.", done["report"])
         self.assertIn("tolkienai bot edit wren --tools commands", done["report"])
 
+    def test_web_search_reaches_a_bot_that_has_it_and_a_bot_without_it_is_told_it_is_switched_off(self):
+        # Item 12: a direct message to a bot offers web_search when it is enabled for that bot, and the
+        # prompt and the refusal say search is switched off for the bot (one click in Bot Settings) -- never
+        # that no search tool exists.
+        rig = CrewRig(["a", "b", "c", [("web_search", {"query": "walla walla weather"})], "d"])
+        rig.bot("Both", "does both", tools="web")
+        rig.bot("Reader", "reads pages", tools="web_fetch")
+        rig.bot("Searcher", "searches", tools="web_search")
+        rig.bot("Quiet", "chat only")
+        for name in ("both", "reader", "searcher"):
+            rig.do("look it up", bot=name)
+        self.assertEqual([sorted(seen["tools"]) for seen in rig.brain.seen],
+                         [["web_fetch", "web_search"], ["web_fetch"], ["web_search"]])
+        both, reader, searcher = (seen["system"] for seen in rig.brain.seen)
+        self.assertIn("you can search the public web", both)
+        self.assertNotIn("switched off for you", both)
+        self.assertIn("Web search is switched off for you", reader)
+        self.assertIn("one-click switch-on", reader)
+        self.assertIn("Bot Settings", reader)
+        self.assertIn("Reading a web page is switched off for you", searcher)
+        for text in (both, reader, searcher):
+            self.assertNotIn("no search tool", text)
+            self.assertNotIn("{owner}", text)
+        done, _ = rig.do("search the web", bot="quiet")             # asks for a search it was never given
+        refused = rig.events("tool_result")[-1]
+        self.assertEqual((refused["status"], refused["not_allowed_for_bot"]), ("refused", True))
+        self.assertIn("Web search is switched off for this bot", refused["error"])
+        self.assertIn("one click in your Bot Settings", refused["error"])
+        self.assertNotIn("no tool", refused["error"])
+
     def test_a_bot_cannot_reach_past_its_tools_even_with_some(self):
         rig = CrewRig([[("read_file", {"path": "notes.txt"}), ("run_command", {"command": FREE_CMD, "reason": "x"}),
                         ("web_fetch", {"url": "https://example.com/"})], "done"])
