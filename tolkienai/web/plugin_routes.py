@@ -144,8 +144,9 @@ class PluginRouter:
         from .router_routes import ROUTER_ROUTES      # decision layer: settings, credits, extraction, rooms
         from .vault_routes import VAULT_ROUTES
         from .team_routes import TEAM_ROUTES
+        from .dispatch_routes import DISPATCH_ROUTES
         return [(None, r) for r in CORE_ROUTES + SETTINGS_ROUTES + PROVIDER_ROUTES + ROUTER_ROUTES + VAULT_ROUTES
-                + TEAM_ROUTES] + self.registry.routes()
+                + TEAM_ROUTES + DISPATCH_ROUTES] + self.registry.routes()
 
     def knows(self, path: str) -> bool:
         return any(r.pattern.match(path) for _, r in self._table())
