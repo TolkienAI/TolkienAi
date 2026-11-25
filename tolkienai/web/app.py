@@ -72,7 +72,7 @@ from ..audit import AuditError
 from ..brains import BrainError
 from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded, parse_tools
 from ..crew import settings as bot_settings
-from ..crew.bots import PALETTE, can_use
+from ..crew.bots import DEFAULT_CHIEF_SOUL, PALETTE, can_use
 from ..crew.routines import RoutineError
 from ..crew import templates as tpl_mod
 from ..crew.settings import SettingsError, SkillImporter
@@ -1131,7 +1131,9 @@ class WebApp:
                             "image_types": list(bot_settings.IMAGE_TYPES), "image_max_bytes": bot_settings.IMAGE_MAX},
                 "generate": self._image_provider(),
                 "editable": ["name", "blurb", "avatar"]},
-            "soul": {"text": card.get("personality") or "", "max_chars": 20_000,
+            "soul": {"text": card.get("personality") or (DEFAULT_CHIEF_SOUL if chief else ""), "max_chars": 20_000,
+                     **({"is_default": not card.get("personality"), "default_text": DEFAULT_CHIEF_SOUL}
+                        if chief else {}),
                      "where": "added to every turn the chief takes, through every door" if chief
                               else "added to this bot's prompt on every task"},
             "model": {"brain": card["brain"], "effective": card["brain_effective"], "kind": card["brain_kind"],

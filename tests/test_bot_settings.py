@@ -174,6 +174,20 @@ class BotSettingsApiTests(unittest.TestCase):
         self.assertEqual(rig.err("PUT", "/api/v1/bots/chief", {"access": {"doors": {"app": False}}}),
                          (400, "bad_request"))
 
+    def test_the_chief_has_its_own_default_soul_until_the_owner_writes_one(self):
+        rig = self.rig
+        from tolkienai.crew.bots import DEFAULT_CHIEF_SOUL
+        chief = rig.ok("GET", "/api/v1/bots/chief")["soul"]
+        self.assertEqual((chief["text"], chief["is_default"], chief["default_text"]),
+                         (DEFAULT_CHIEF_SOUL, True, DEFAULT_CHIEF_SOUL))
+        self.assertTrue(chief["text"].startswith("Steward and coordinator of your team"))
+        bot = rig.ok("GET", "/api/v1/bots/wren")["soul"]                     # a starter bot's soul is not the chief's
+        self.assertEqual(bot["text"], "")
+        self.assertNotIn("is_default", bot)
+        rig.ok("PUT", "/api/v1/bots/chief", {"soul": {"text": "Call me Errin."}})
+        mine = rig.ok("GET", "/api/v1/bots/chief")["soul"]
+        self.assertEqual((mine["text"], mine["is_default"]), ("Call me Errin.", False))
+
     def test_bad_settings_are_refused_in_plain_words_and_change_nothing(self):
         rig = self.rig
         for body in ({}, {"colour": {}}, {"soul": "text"}, {"soul": {"text": 5}}, {"soul": {"words": "x"}},
