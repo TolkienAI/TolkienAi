@@ -204,7 +204,7 @@ class Agent:
         """`bot` (Crew slice) makes this a crew bot's turn; `on_tool` is told about
         each tool call as it ends, so a long task can report progress.
 
-        `no_tools` (Hermes parity: /btw) offers this turn no tools at all, whatever the door allows.
+        `no_tools` (side question, no tools) offers this turn no tools at all, whatever the door allows.
         Messages the owner sends with /steer while the turn runs are delivered after the next tool call.
 
         `private` (bot-settings slice) is the per-device Q&A-only mode: the brain gets this one

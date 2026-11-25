@@ -8,6 +8,7 @@ from __future__ import annotations
 import unittest
 
 from tests.test_crew import CrewRig
+from tests.test_team_bots import TeamRig
 
 
 class ChatSearchTests(unittest.TestCase):
@@ -103,6 +104,21 @@ class WebhookInTests(unittest.TestCase):
         self.assertEqual(knock.status, 200)
         task = rig.crew.tasks.list()[0]
         self.assertIn("42", task["text"])
+
+    def test_a_missing_webhook_secret_is_refused_like_a_wrong_one(self):
+        rig = self.rig
+        rig.bot()
+        hook = rig.call("POST", "/api/v1/webhooks", {"kind": "in", "bot": "wren"}).json()["webhook"]
+        missing = rig.call("POST", f"/api/v1/webhooks/in/{hook['id']}", {"text": "x"}, token=None)
+        self.assertEqual(missing.status, 403)
+        self.assertEqual(len(rig.crew.tasks.list()), 0)              # no task from the refused knock
+
+    def test_a_team_member_cannot_create_a_webhook(self):
+        rig = TeamRig()
+        rig.bot()
+        alice = rig.member("Alice")
+        refused = rig.err("POST", "/api/v1/webhooks", {"kind": "in", "bot": "wren"}, token=alice.token)
+        self.assertEqual(refused, (403, "forbidden"))
 
 
 class WebhookOutTests(unittest.TestCase):

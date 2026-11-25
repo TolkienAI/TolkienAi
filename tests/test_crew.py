@@ -72,6 +72,12 @@ class CrewRig(Rig):
         self.crew = Crew(self.agent, bots=BotStore(self.dir / "bots.json", brains=list(self.agent.brains)),
                          tasks=TaskStore(self.dir / "state" / "tasks.json", clock=self.clock))
         self.app.crew = self.crew
+        # WebApp.webhooks/templates were bound to its own throwaway crew at construction, before this
+        # rig's real crew replaced it above; re-point them so webhook/template tests are isolated per rig.
+        from tolkienai.webhooks import WebhookStore
+        from tolkienai.crew.templates import TemplateStore
+        self.app.webhooks = WebhookStore(self.dir / "webhooks.json")
+        self.app.templates = TemplateStore(user_dir=self.dir / "templates")
         self.heard = []
         self.crew.listeners.append(lambda event, task, text: self.heard.append((event, task["id"], text)))
 
