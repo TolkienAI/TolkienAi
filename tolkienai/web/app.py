@@ -903,9 +903,12 @@ class WebApp:
                 raise ApiError(400, "bad_request", f"`{key}` must be text.")
         if "brain" in body and body["brain"] is not None and not isinstance(body["brain"], str):
             raise ApiError(400, "bad_request", "`brain` must be a brain's name, or null for the chief's default.")
+        body = dict(body)
+        if "tools" in body and body["tools"] is None:
+            del body["tools"]                 # null = not given: a new bot starts with the default (OFF until the walkthrough is done)
         if "tools" in body and not (isinstance(body["tools"], list) and all(isinstance(t, str) for t in body["tools"])):
             raise ApiError(400, "bad_request", "`tools` must be a list of tool names (an empty list = chat-only).")
-        return dict(body)
+        return body
 
     def _bot_create(self, req: Request, node: dict) -> Response:
         fields = self._bot_fields(self._body(req))
