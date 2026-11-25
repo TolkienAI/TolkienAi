@@ -140,3 +140,8 @@ def commands_file() -> Path:
 def routines_file() -> Path:
     """Scheduled tasks: which bot, what to do, when."""
     return home_dir() / "routines.json"
+
+
+def webhooks_file() -> Path:
+    """Webhooks in and out: a secret, a bot or a URL, and the events it cares about."""
+    return home_dir() / "webhooks.json"

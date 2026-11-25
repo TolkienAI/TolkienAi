@@ -85,6 +85,7 @@ from ..nodes import NodeError, NodeStore
 from ..safety import BrainBlocked
 from ..sessions import SessionError
 from ..storage import StorageError
+from ..webhooks import WebhookError, WebhookStore
 from . import net
 from .merges import MergeRunner
 
@@ -146,6 +147,8 @@ _COMMAND_PATH = re.compile(r"^/api/v1/commands/([a-z0-9][a-z0-9_-]{0,31})$")
 _ROUTINE_PATH = re.compile(r"^/api/v1/routines/(r-[0-9a-f]{8})$")
 _TEMPLATE_PATH = re.compile(r"^/api/v1/templates/([a-z0-9][a-z0-9-]{0,47})$")
 _TEMPLATE_PART_PATH = re.compile(r"^/api/v1/templates/([a-z0-9][a-z0-9-]{0,47})/(load|export)$")
+_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/(wh-[0-9a-f]{8})$")
+_WEBHOOK_IN_PATH = re.compile(r"^/api/v1/webhooks/in/(wh-[0-9a-f]{8})$")
 _SETTINGS_SECTIONS = ("identity", "soul", "model", "permissions", "access", "voice")
 KNOWN_BRAINS = (("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("radium", "Radium"))
 _NOT_CONFIGURED = {
@@ -253,6 +256,7 @@ class WebApp:
         self.skill_importer = SkillImporter()
         self.templates = TemplateStore(user_dir=self.crew.bots.path.parent / "templates")
         self.template_importer = TemplateImporter()
+        self.webhooks = WebhookStore(self.crew.bots.path.parent / "webhooks.json")
         self._brains_seen: tuple[float, dict] = (0.0, {})   # brain readiness, cached: the ChatGPT check runs a program
         # Plugins and skills (Hermes-parity): each feature is a plugin the owner switches on and off.
         from .plugin_routes import PluginRouter
@@ -302,6 +306,9 @@ class WebApp:
             return self._static(path)
         if path == "/api/v1/pair" and method == "POST":
             return self._pair(req)
+        match = _WEBHOOK_IN_PATH.match(path)
+        if match and method == "POST":           # item #9: another app knocking -- its own secret, not a node token
+            return self._webhook_in(req, match.group(1))
         self._member_gate(req, method, path)             # team members: their own routes only (default deny)
 
         if path == "/api/status" and method == "GET":
@@ -319,6 +326,8 @@ class WebApp:
             return self._chat(req, self._node(req, "chat"))
         if path == "/api/v1/chat/history" and method == "GET":
             return self._history(req, self._node(req, "chat"))
+        if path == "/api/v1/chat/search" and method == "GET":
+            return self._chat_search(req, self._node(req, "chat"))
         if path == "/api/v1/approvals" and method == "GET":
             self._node(req, "approvals")
             return _json(200, {"ok": True, "approvals": [self._approval_view(r) for r in
@@ -422,6 +431,14 @@ class WebApp:
         if match and match.group(2) == "export" and method == "GET":
             self._node(req, "chat")
             return self._template_export(req, match.group(1))
+        if path == "/api/v1/webhooks" and method == "GET":
+            self._node(req, "chat")
+            return _json(200, {"ok": True, "webhooks": self.webhooks.list()})
+        if path == "/api/v1/webhooks" and method == "POST":
+            return self._webhook_add(req, self._node(req, "approvals"))
+        match = _WEBHOOK_PATH.match(path)
+        if match and method == "DELETE":
+            return self._webhook_delete(req, self._node(req, "approvals"), match.group(1))
         match = _BOT_TASKS_PATH.match(path)
         if match and method == "POST":
             return self._bot_task(req, self._node(req, "chat"), match.group(1))
@@ -446,11 +463,13 @@ class WebApp:
                                             or _BOT_TOPIC_PATH.match(path) or _BOT_UNDO_PATH.match(path)
                                             or _COMMAND_PATH.match(path) or _ROUTINE_PATH.match(path)
                                             or _TEMPLATE_PATH.match(path) or _TEMPLATE_PART_PATH.match(path)
+                                            or _WEBHOOK_PATH.match(path) or _WEBHOOK_IN_PATH.match(path)
                                             for known in (
                 "/api/health", "/api/status", "/api/v1/pair", "/api/v1/me", "/api/v1/chat", "/api/v1/chat/history",
                 "/api/v1/approvals", "/api/v1/usage", "/api/v1/usage/reset", "/api/v1/audit", "/api/v1/nodes",
                 "/api/v1/builds", "/api/v1/bots", "/api/v1/review", "/api/v1/commands", "/api/v1/library",
-                "/api/v1/library/file", "/api/v1/routines", "/api/v1/templates", "/api/v1/templates/import")):
+                "/api/v1/library/file", "/api/v1/routines", "/api/v1/templates", "/api/v1/templates/import",
+                "/api/v1/chat/search", "/api/v1/webhooks")):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         raise ApiError(404, "not_found", "No such page or endpoint.")
 
@@ -740,6 +759,67 @@ class WebApp:
                     for m in session["messages"][-limit:]]
         return _json(200, {"ok": True, "session_id": shown, "messages": messages})
 
+    def _chat_search(self, req: Request, node: dict) -> Response:
+        """Item #5: a plain-text search across the caller's own stored conversations."""
+        query = req.query.get("q", "")
+        if not query.strip():
+            raise ApiError(400, "bad_request", "Nothing to search for: `q` is empty.")
+        limit = _int(req.query.get("limit"), 20, 1, 100)
+        member = self._member_of(node)
+        prefix = f"{member['id']}." if member is not None else None
+        hits = self.agent.sessions.search(query, domain="private", prefix=prefix, limit=limit)
+        return _json(200, {"ok": True, "query": query, "hits": hits})
+
+    # -- webhooks (item #9): other apps knocking in, and our own events going out --------------
+    def _webhook_add(self, req: Request, node: dict) -> Response:
+        body = self._body(req)
+        extra = sorted(set(body) - {"kind", "bot", "url", "events", "title"})
+        if extra:
+            raise ApiError(400, "bad_request", f"Not part of a webhook: {', '.join(extra)}. "
+                                               "Parts: kind, bot, url, events, title.")
+        if body.get("kind") == "in":
+            self._crew_call(self.crew.bots.get, str(body.get("bot") or ""))     # 404s cleanly if no such bot
+        try:
+            hook = self.webhooks.add(kind=body.get("kind"), bot=body.get("bot"), url=body.get("url"),
+                                     events=body.get("events"), title=body.get("title"))
+        except WebhookError as exc:
+            raise ApiError(400, exc.code, str(exc)) from None
+        self._record("webhook_added", node, webhook=hook["id"], kind=hook["kind"])
+        return _json(200, {"ok": True, "webhook": hook})      # the only response that carries the secret
+
+    def _webhook_delete(self, req: Request, node: dict, hook_id: str) -> Response:
+        try:
+            gone = self.webhooks.delete(hook_id)
+        except WebhookError as exc:
+            raise ApiError(404 if exc.code == "not_found" else 400, exc.code, str(exc)) from None
+        self._record("webhook_deleted", node, webhook=hook_id, kind=gone["kind"])
+        return _json(200, {"ok": True, "deleted": hook_id})
+
+    def _webhook_in(self, req: Request, hook_id: str) -> Response:
+        """Another app knocking: its own secret stands in for a paired device's token."""
+        secret = req.headers.get("x-webhook-secret") or req.query.get("secret") or ""
+        try:
+            hook = self.webhooks.check_in_secret(hook_id, secret)
+        except WebhookError as exc:
+            raise ApiError(404 if exc.code == "not_found" else exc.code == "forbidden" and 403 or 400,
+                          exc.code, str(exc)) from None
+        if len(req.body) > MAX_BODY_BYTES:
+            raise ApiError(413, "bad_request", "The request is too large.")
+        body = self._body(req)
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip():
+            text = f"A webhook fired: {json.dumps(body)[:MAX_TEXT_CHARS]}"
+        elif len(text) > MAX_TEXT_CHARS:
+            raise ApiError(400, "bad_request", f"That text is longer than {MAX_TEXT_CHARS:,} characters.")
+        try:
+            bot = self._crew_call(self.crew.bots.get, hook["bot"])
+        except ApiError:
+            raise ApiError(409, "conflict", "This webhook's bot no longer exists; delete it and make "
+                                           "a fresh one for a bot that does.") from None
+        task, said = self._crew_call(self.crew.assign, text, bot=bot, by=f"webhook:{hook_id}", door="webhook")
+        self.webhooks.mark_fired(hook_id)
+        return _json(200, {"ok": True, "task": self._task_view(task), "bot": self._bot_card(bot)})
+
     # -- the crew ------------------------------------------------------------
     @staticmethod
     def _crew_call(work, *args, **kwargs):
@@ -950,6 +1030,35 @@ class WebApp:
         except AuditError as exc:
             raise ApiError(500, "internal_error", f"The change was made but the audit log could not be written: "
                            f"{str(exc)[:200]}") from None
+        self._fire_webhooks(event, fields)
+
+    def _fire_webhooks(self, event: str, fields: dict) -> None:
+        """Item #9 (out): a best-effort, signed POST for every 'out' hook subscribed to this event.
+        Never raises -- a dead endpoint on the other end must not break the action that triggered it."""
+        hooks = self.webhooks.outbound_for(event)
+        if not hooks:
+            return
+        for hook in hooks:
+            threading.Thread(target=self._deliver_webhook, args=(hook, event, fields), daemon=True).start()
+
+    @staticmethod
+    def _deliver_webhook(hook: dict, event: str, fields: dict) -> None:
+        import hashlib
+        import hmac
+        import urllib.error
+        import urllib.request
+        payload = json.dumps({"event": event, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                              "fields": fields}).encode("utf-8")
+        signature = hmac.new(hook["secret"].encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        request = urllib.request.Request(hook["url"], data=payload, method="POST",
+                                         headers={"Content-Type": "application/json",
+                                                  "X-Webhook-Signature": f"sha256={signature}",
+                                                  "X-Webhook-Id": hook["id"]})
+        try:
+            urllib.request.urlopen(request, timeout=10)
+        except (urllib.error.URLError, OSError) as exc:
+            log.warning("webhook_delivery_failed", extra={"webhook": hook["id"], "event": event,
+                                                          "error": str(exc)[:200]})
 
     def _brain_status(self) -> dict:
         at, seen = self._brains_seen

@@ -51,6 +51,16 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
+def _snippet(text: str, needle: str, radius: int = 60) -> str:
+    """A short window of the text around its first match with needle, so a hit reads in context."""
+    at = text.lower().find(needle)
+    if at < 0:
+        return " ".join(text.split())[:2 * radius]
+    start, end = max(0, at - radius), min(len(text), at + len(needle) + radius)
+    out = " ".join(text[start:end].split())
+    return ("…" if start > 0 else "") + out + ("…" if end < len(text) else "")
+
+
 class SessionStore:
     def __init__(self, directory: Path | None = None):
         self.dir = Path(directory) if directory else paths.sessions_dir()
@@ -156,6 +166,36 @@ class SessionStore:
                         "forked_from": data.get("forked_from"),
                         "preview": " ".join((firsts[0] if firsts else "").split())[:100]})
         return sorted(out, key=lambda s: s["updated_at"] or "", reverse=True)
+
+    def search(self, query: str, *, domain: str | None = "private", prefix: str | None = None,
+               limit: int = 20) -> list[dict]:
+        """Item #5: a plain-text search across every stored conversation (or, for a member, only the
+        ones under their own prefix). One hit per matching message, newest first, with enough of the
+        conversation around it to recognise -- never the whole thing."""
+        needle = (query or "").strip().lower()
+        hits: list[dict] = []
+        if not needle or not self.dir.is_dir():
+            return hits
+        for path in self.dir.glob("*.json"):
+            if not _ID.match(path.stem):
+                continue
+            if prefix and not path.stem.startswith(prefix):
+                continue
+            try:
+                data = read_json(path, None) or {}
+            except Exception:
+                continue
+            if domain and data.get("domain") != domain:
+                continue
+            for message in data.get("messages") or []:
+                text = message.get("text") or ""
+                if needle not in text.lower():
+                    continue
+                hits.append({"session_id": path.stem, "title": data.get("title") or "",
+                            "role": message.get("role"), "at": message.get("at"),
+                            "snippet": _snippet(text, needle)})
+        hits.sort(key=lambda h: h["at"] or "", reverse=True)
+        return hits[:limit]
 
     def _change(self, session_id: str, fn, *, create: dict | None = None):
         path = self._path(session_id)
