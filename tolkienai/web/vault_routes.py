@@ -3,11 +3,12 @@
 All of these need the `approvals` capability (the owner's devices). No full secret is ever returned: a key or
 password goes in once and comes back only as `masked` (the last four characters when long enough, else dots).
 
+  status  GET    /api/v1/vault/status                   {exists, locked} (+ message when there is no vault yet)
   keys    GET    /api/v1/settings/keys                  per provider {id, label, name, configured, masked,
                                                         source, locked} + vault_exists + vault_locked
           PUT    /api/v1/settings/keys                  {provider | name, key}   empty key removes it
           DELETE /api/v1/settings/keys[/<provider>]     {provider | name}        remove
-          POST   /api/v1/settings/keys/unlock           {passphrase, create?}    create=true makes the vault
+          POST   /api/v1/settings/keys/unlock           {passphrase, create?}    create:true makes the vault
           POST   /api/v1/settings/keys/lock             drop every decrypted value from memory
           POST   /api/v1/settings/keys/import-env       migrate secrets.env into the (unlocked) vault
   logins  GET    /api/v1/settings/logins                {id, service, site, username, masked, masked_password,
@@ -79,7 +80,20 @@ def _view(app) -> dict:
     if vault.unlocked:
         other = [{"name": n, "masked": vault.key_masked(n)} for n in vault.key_names() if n not in names]
     return {"keys": [_entry(app, pid, label, name) for pid, (label, name) in providers.items()],
-            "other_secrets": other, "vault_exists": vault.exists, "vault_locked": not vault.unlocked}
+            "other_secrets": other, **_state(vault)}
+
+
+def _state(vault) -> dict:
+    """Whether a vault exists and whether it is locked. Before one is made: exists false, plain words, no steps."""
+    out = {"exists": vault.exists, "locked": not vault.unlocked,
+           "vault_exists": vault.exists, "vault_locked": not vault.unlocked}
+    if not vault.exists:
+        out["message"] = "No vault has been set up yet. Choose a passphrase to create your vault."
+    return out
+
+
+def _status(app, req, node, match):
+    return _state(_vault(app))
 
 
 # The apps' provider ids that differ from the service's own ids.
@@ -229,6 +243,7 @@ def _login_one(app, req, node, match):
 _PID = r"([a-z0-9][a-z0-9_-]{0,31})"
 VAULT_ROUTES = [
     route("GET", r"/api/v1/settings/keys", "approvals", _keys, "provider keys, masked, + whether the vault is locked"),
+    route("GET", r"/api/v1/vault/status", "approvals", _status, "does a vault exist, and is it locked"),
     route("PUT", r"/api/v1/settings/keys", "approvals", _keys, "set a provider key (empty key removes it)"),
     route("DELETE", r"/api/v1/settings/keys", "approvals", _key_delete, "remove a provider key"),
     route("DELETE", r"/api/v1/settings/keys/" + _PID, "approvals", _key_delete, "remove one provider's key"),

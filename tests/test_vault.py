@@ -174,6 +174,21 @@ class VaultApiTests(unittest.TestCase):
         self.assertNotIn(LOGIN_PW, blob)
         self.assertIn("vault_key_set", blob)
 
+    def test_status_is_plain_before_a_vault_exists(self):
+        rig = self.rig
+        for path in ("/api/v1/vault/status", "/api/v1/settings/keys"):
+            got = rig.ok("GET", path)
+            self.assertIs(got["exists"], False)
+            self.assertIs(got["vault_exists"], False)
+            self.assertIs(got["locked"], True)
+            self.assertNotIn("create=true", json.dumps(got))
+        err = rig.call("POST", "/api/v1/settings/keys/unlock", {"passphrase": PASS}).json()
+        self.assertNotIn("create=true", json.dumps(err))
+        rig.ok("POST", "/api/v1/settings/keys/unlock", {"passphrase": PASS, "create": True})
+        got = rig.ok("GET", "/api/v1/vault/status")
+        self.assertEqual((got["exists"], got["locked"]), (True, False))
+        self.assertNotIn("message", got)
+
     def test_saved_vault_keys_make_providers_ready_with_client_ids(self):
         """"Save to vault" from the apps (their provider ids and secret_name bodies) marks the provider Ready at once."""
         rig = self.rig
