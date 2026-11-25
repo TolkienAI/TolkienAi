@@ -229,6 +229,10 @@ class ToolGate:
             # was not given runs nothing, whatever it was told or talked into.
             extra["decision"] = "refused"
             extra["not_allowed_for_bot"] = True
+            if name == "web_search":
+                return "refused", {"error": "Web search is switched off for this bot. Nothing ran. Do not try another "
+                                            "way: tell the owner it is switched off for you and that they can turn it on "
+                                            "with one click in your Bot Settings, or hand the step to the chief."}
             return "refused", {"error": f"This bot is not allowed to use {name}. Nothing ran. Do not try another "
                                         "way: tell the owner exactly what you would need, and ask them to allow "
                                         "this tool for you or to hand the step to the chief."}

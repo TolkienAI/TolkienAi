@@ -155,7 +155,7 @@ class Vault:
     def unlock(self, passphrase: str) -> None:
         with self._lock:
             if not self.exists:
-                raise VaultError("There is no vault yet. Create one by unlocking with create=true.", "no_vault")
+                raise VaultError("No vault has been set up yet. Choose a passphrase to create your vault.", "no_vault")
             if time.time() < self._blocked_until:
                 raise VaultError("Too many wrong passphrases. Wait a little and try again.", "rate_limited")
             InvalidTag, AESGCM, _ = _crypto()
