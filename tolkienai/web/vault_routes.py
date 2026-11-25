@@ -82,15 +82,23 @@ def _view(app) -> dict:
             "other_secrets": other, "vault_exists": vault.exists, "vault_locked": not vault.unlocked}
 
 
+# The apps' provider ids that differ from the service's own ids.
+_ALIASES = {"xai": "grok", "moonshot": "kimi", "google": "gemini", "anthropic": "claude_agent"}
+
+
 def _target(app, body: dict) -> tuple[str, str, str]:
-    """(provider id or "", label, secrets.env name) from {provider} or {name}."""
+    """(provider id or "", label, secrets.env name) from {provider} or {name}. An app's own provider id
+    (xai, moonshot, google, anthropic) or its `secret_name` resolves to the same key as the service's id."""
     providers = _providers(app)
-    pid = str(body.get("provider") or "").strip()
+    pid = str(body.get("provider") or "").strip().lower()
+    pid = _ALIASES.get(pid, pid)
+    name = str(body.get("name") or body.get("secret_name") or "").strip()
     if pid:
-        if pid not in providers:
+        if pid in providers:
+            return pid, providers[pid][0], providers[pid][1]
+        if not name:
             raise PluginError(f"{pid!r} is not a provider that takes a key.", "not_found")
-        return pid, providers[pid][0], providers[pid][1]
-    name = str(body.get("name") or "").strip()
+        # a provider that has no key of its own here (e.g. chatgpt): save under the secret name instead
     if not re.match(NAME_RE, name):
         raise PluginError("Say which key: a provider id, or a secret name like XAI_API_KEY.")
     for p, (label, n) in providers.items():

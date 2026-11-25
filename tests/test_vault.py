@@ -174,6 +174,27 @@ class VaultApiTests(unittest.TestCase):
         self.assertNotIn(LOGIN_PW, blob)
         self.assertIn("vault_key_set", blob)
 
+    def test_saved_vault_keys_make_providers_ready_with_client_ids(self):
+        """"Save to vault" from the apps (their provider ids and secret_name bodies) marks the provider Ready at once."""
+        rig = self.rig
+        rig.ok("POST", "/api/v1/settings/keys/unlock", {"passphrase": PASS, "create": True})
+        saves = [{"provider": "xai", "key": XAI}, {"provider": "moonshot", "key": XAI},
+                 {"provider": "openai", "name": "OPENAI_API_KEY", "secret_name": "OPENAI_API_KEY", "key": XAI},
+                 {"provider": "chatgpt", "name": "OPENAI_API_KEY", "key": XAI},
+                 {"provider": "anthropic", "name": "ANTHROPIC_API_KEY", "key": XAI},
+                 {"provider": "google", "key": XAI},
+                 {"name": "ELEVENLABS_API_KEY", "key": XAI}, {"name": "FISHAUDIO_API_KEY", "key": XAI}]
+        for body in saves:
+            rig.ok("PUT", "/api/v1/settings/keys", body)
+        for name in ("XAI_API_KEY", "MOONSHOT_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+                     "ELEVENLABS_API_KEY", "FISHAUDIO_API_KEY"):
+            self.assertTrue(self.secrets.has(name), name)
+        states = {p["id"]: p["state"] for p in rig.ok("GET", "/api/v1/providers")["providers"]}
+        for pid in ("grok", "kimi", "openai", "gemini"):
+            self.assertEqual(states[pid], "ready", pid)
+        others = {o["name"] for o in rig.ok("GET", "/api/v1/settings/keys")["other_secrets"]}
+        self.assertEqual(others, {"ELEVENLABS_API_KEY", "FISHAUDIO_API_KEY"})
+
     def test_client_collection_put_contract(self):
         """The Dell client's exact round-trip: PUT /logins on the collection, {site,...}, masked_password/updated_at."""
         rig = self.rig
