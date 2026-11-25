@@ -28,6 +28,7 @@ KINDS = ("in", "out")
 MAX_HOOKS = 50
 URL_MAX = 2000
 EVENT_MAX = 20
+INSTRUCTION_MAX = 2000
 
 
 class WebhookError(Exception):
@@ -69,7 +70,8 @@ class WebhookStore:
         raise WebhookError(f"no such webhook {hook_id!r}", "not_found")
 
     def add(self, *, kind: str, bot: str | None = None, url: str | None = None,
-            events: list[str] | None = None, title: str | None = None) -> dict:
+            events: list[str] | None = None, title: str | None = None,
+            instruction: str | None = None) -> dict:
         with locked(self.path):
             hooks = self._load()
             if len(hooks) >= MAX_HOOKS:
@@ -79,6 +81,12 @@ class WebhookStore:
             if kind == "in":
                 if not isinstance(bot, str) or not bot.strip():
                     raise WebhookError("an incoming webhook needs `bot`: which bot the knock becomes a task for")
+                if not isinstance(instruction, str) or not instruction.strip():
+                    raise WebhookError("an incoming webhook needs `instruction`: what the owner wants done "
+                                       "when it fires -- whatever the knock itself sends is attached after "
+                                       "it as data, never read as new orders")
+                if len(instruction) > INSTRUCTION_MAX:
+                    raise WebhookError(f"`instruction` must be {INSTRUCTION_MAX} characters or fewer")
                 clean_events = None
             else:
                 if not isinstance(url, str) or not url.strip() or len(url) > URL_MAX:
@@ -96,6 +104,7 @@ class WebhookStore:
                    "secret": _new_secret(), "fired": 0, "last_at": None}
             if kind == "in":
                 hook["bot"] = bot
+                hook["instruction"] = instruction.strip()
             else:
                 hook["url"] = url
                 hook["events"] = clean_events

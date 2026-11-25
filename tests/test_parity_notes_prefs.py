@@ -1,4 +1,4 @@
-"""Hermes-parity Stream A, item #2 (per-conversation notes) and item #4 (standing preferences for
+"""Stream A, item #2 (per-conversation notes) and item #4 (standing preferences for
 every bot): facts kept for one chat only, and one preference text folded into every bot's private-door
 system prompt.
 
@@ -110,6 +110,36 @@ class StandingPreferencesApiTests(unittest.TestCase):
         self.rig.pair("Viewer", capabilities=["chat"])
         self.assertEqual(self.rig.err("PUT", "/api/v1/settings/standing-preferences", {"text": "nope"}),
                          (403, "forbidden"))
+
+
+class NotesMemberAccessTests(unittest.TestCase):
+    """F1 follow-up: a team member's device is owner-linked data's default deny, same as any other
+    route not on the member allowlist (see _member_gate in web/app.py)."""
+
+    def test_a_team_members_device_is_refused_on_conversation_notes(self):
+        from tests.test_team_bots import TeamRig
+        rig = TeamRig()
+        alice = rig.member("Alice")
+        self.assertEqual(rig.err("GET", "/api/v1/sessions/s1/notes", token=alice.token), (403, "forbidden"))
+        self.assertEqual(rig.err("POST", "/api/v1/sessions/s1/notes", {"text": "a repeatable fact"},
+                                 token=alice.token), (403, "forbidden"))
+
+
+class NotesAndPreferencesStayOffPublicDoors(unittest.TestCase):
+    """F1 follow-up: conversation notes and standing preferences are owner-linked data, gated to
+    private doors only in agent.py; a guest on a public door (Discord, say) never sees either."""
+
+    def test_notes_and_preferences_never_reach_a_bot_on_a_public_channel(self):
+        from tests.test_parity_discord import GUEST, GUEST_DM, door_rig
+        rig = door_rig()
+        rig.ok("POST", "/api/v1/chat", {"session_id": "s1", "text": "hi"})
+        rig.ok("POST", "/api/v1/sessions/s1/notes", {"text": "call them Captain"})
+        rig.ok("PUT", "/api/v1/settings/standing-preferences", {"text": "prefer concise replies"})
+        rig.discord.post(GUEST_DM, GUEST, "hello")
+        rig.door.poll_once()
+        seen = rig.brain.seen[-1]["system"]
+        self.assertNotIn("Captain", seen)
+        self.assertNotIn("concise", seen)
 
 
 if __name__ == "__main__":

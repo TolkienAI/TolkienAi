@@ -1,4 +1,4 @@
-"""Hermes-parity Stream A, item #1: consult-only teammate advice -- a bot answers a question with
+"""Stream A, item #1: consult-only teammate advice -- a bot answers a question with
 no task created, no assignment, no `waiting` state, and nothing written into any conversation.
 
 Run:  python3 -m unittest tests.test_parity_consult -v
@@ -82,6 +82,20 @@ class ConsultApiTests(unittest.TestCase):
     def test_unknown_bot_is_404(self):
         resp = self.rig.call("POST", "/api/v1/bots/nobody/consult", {"question": "advice?"})
         self.assertEqual(resp.status, 404)
+
+
+class ConsultMemberAccessTests(unittest.TestCase):
+    """F1 follow-up: consult is not on the team-member route allowlist, so a member's device is
+    refused by default (see _member_gate in web/app.py), same as any other owner-only route."""
+
+    def test_a_team_members_device_is_refused_on_consult(self):
+        from tests.test_team_bots import TeamRig
+        rig = TeamRig()
+        rig.bot()
+        alice = rig.member("Alice")
+        refused = rig.err("POST", "/api/v1/bots/wren/consult", {"question": "what do you think?"},
+                          token=alice.token)
+        self.assertEqual(refused, (403, "forbidden"))
 
 
 if __name__ == "__main__":
