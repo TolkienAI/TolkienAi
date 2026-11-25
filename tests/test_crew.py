@@ -450,10 +450,10 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertIn("never the rules below", system)                       # a personality is a voice, not a rule
         self.assertIn("say plainly that it is unclear and ask", system)       # no confident invention
         self.assertIn("Never refuse a piece of writing", system)              # the owner is never refused on scope
-        self.assertIn("no tools enabled right now", system)
-        self.assertIn("not enabled for you", system)
+        self.assertIn("switched off for you right now", system)
+        self.assertIn("one click", system)
         self.assertIn("your bot settings", system)
-        self.assertNotIn("you have no tools", system)
+        self.assertNotIn("no tools", system)
         self.assertNotEqual(system, system_prompt("Errin Tolkien"))
         self.assertNotIn("{owner}", system)
         self.assertNotIn("{missing}", bot_system_prompt("O", name="A", role="r", offered_tools=["read_file"]))
@@ -466,7 +466,7 @@ class BotAtWorkTests(unittest.TestCase):
         rig.do("search the web for something", bot="h4xor")
         system = rig.brain.seen[0]["system"]
         self.assertNotIn("I do not have a web search tool", system)
-        self.assertIn("not enabled for you", system)
+        self.assertIn("switched off for you right now", system)
         self.assertIn("your bot settings", system)
         from tolkienai.crew.bots import BASIC_ABILITIES, abilities_state
         self.assertIn("web_search", BASIC_ABILITIES)
