@@ -165,3 +165,8 @@ def routines_file() -> Path:
 def webhooks_file() -> Path:
     """Webhooks in and out: a secret, a bot or a URL, and the events it cares about."""
     return home_dir() / "webhooks.json"
+
+
+def canaries_file() -> Path:
+    """Canary tokens the owner planted: fake secrets that must never leave the home."""
+    return home_dir() / "canaries.json"

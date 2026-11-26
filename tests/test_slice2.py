@@ -819,7 +819,8 @@ class AgentToolLoopTests(unittest.TestCase):
         brain = ToolBrain(["plain answer"])
         make_agent(brain, rig, cfg).turn(session_id="s", text="hi", brain="gemini")
         self.assertIsNone(brain.seen[0]["tools"])
-        self.assertIn("you have no tools", brain.seen[0]["system"])
+        self.assertIn("switched off right now", brain.seen[0]["system"])
+        self.assertNotIn("you have no tools", brain.seen[0]["system"])
 
         class NoTools(ToolBrain):
             supports_tools = False

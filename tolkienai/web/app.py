@@ -72,7 +72,7 @@ from ..audit import AuditError
 from ..brains import BrainError
 from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded, parse_tools
 from ..crew import settings as bot_settings
-from ..crew.bots import PALETTE, can_use
+from ..crew.bots import DEFAULT_CHIEF_SOUL, PALETTE, can_use
 from ..crew.routines import RoutineError
 from ..crew import templates as tpl_mod
 from ..crew.settings import SettingsError, SkillImporter
@@ -903,9 +903,12 @@ class WebApp:
                 raise ApiError(400, "bad_request", f"`{key}` must be text.")
         if "brain" in body and body["brain"] is not None and not isinstance(body["brain"], str):
             raise ApiError(400, "bad_request", "`brain` must be a brain's name, or null for the chief's default.")
+        body = dict(body)
+        if "tools" in body and body["tools"] is None:
+            del body["tools"]                 # null = not given: a new bot starts with the default (OFF until the walkthrough is done)
         if "tools" in body and not (isinstance(body["tools"], list) and all(isinstance(t, str) for t in body["tools"])):
             raise ApiError(400, "bad_request", "`tools` must be a list of tool names (an empty list = chat-only).")
-        return dict(body)
+        return body
 
     def _bot_create(self, req: Request, node: dict) -> Response:
         fields = self._bot_fields(self._body(req))
@@ -1131,7 +1134,9 @@ class WebApp:
                             "image_types": list(bot_settings.IMAGE_TYPES), "image_max_bytes": bot_settings.IMAGE_MAX},
                 "generate": self._image_provider(),
                 "editable": ["name", "blurb", "avatar"]},
-            "soul": {"text": card.get("personality") or "", "max_chars": 20_000,
+            "soul": {"text": card.get("personality") or (DEFAULT_CHIEF_SOUL if chief else ""), "max_chars": 20_000,
+                     **({"is_default": not card.get("personality"), "default_text": DEFAULT_CHIEF_SOUL}
+                        if chief else {}),
                      "where": "added to every turn the chief takes, through every door" if chief
                               else "added to this bot's prompt on every task"},
             "model": {"brain": card["brain"], "effective": card["brain_effective"], "kind": card["brain_kind"],

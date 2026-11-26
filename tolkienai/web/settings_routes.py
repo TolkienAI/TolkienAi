@@ -138,9 +138,9 @@ def _owner(app):
     return OwnerSettings(_home(app))
 
 
-def _save(app, req, node, section: str) -> dict:
+def _save(app, req, node, section: str, body: dict | None = None) -> dict:
     from ..owner_settings import SettingsError
-    body = app._body(req)
+    body = app._body(req) if body is None else body
     try:
         saved = _owner(app).save(section, body, agent=app.agent)
     except SettingsError as exc:
@@ -157,13 +157,31 @@ def _settings_all(app, req, node, match):
             "client_half": CLIENT_HALF}
 
 
+def _walkthrough_view(done: bool) -> dict:
+    """What the apps read: finished means tools are on (the basic read-only abilities for new bots)."""
+    from ..crew.bots import BASIC_ABILITIES
+    return {"completed": done, "tools_enabled": done, "default_tools": list(BASIC_ABILITIES) if done else []}
+
+
 def _walkthrough(app, req, node, match):
+    note = ("Before this is true, every bot (the chief included) starts and stays chat-only. Once true, new "
+            "bots start with the basic read-only abilities on; it never goes back to false — switch tools "
+            "off for one bot in its own settings instead.")
     if req.method.upper() == "PUT":
-        return {"walkthrough": _save(app, req, node, "walkthrough")}
-    return {"walkthrough": _owner(app).all()["walkthrough"],
-            "note": "Before this is true, every bot (the chief included) starts and stays chat-only. Once "
-                    "true, new bots start with the basic read-only abilities on; it never goes back to "
-                    "false — switch tools off for one bot in its own settings instead."}
+        body = dict(app._body(req))
+        if "tools_enabled" in body:
+            # "Finish and turn tools on": one call that finishes the tour and turns tools on. One-way, like completed.
+            if not isinstance(body["tools_enabled"], bool):
+                raise PluginError("`tools_enabled` is true or false.")
+            if body.pop("tools_enabled"):
+                body["completed"] = True
+            else:
+                body.setdefault("completed", False)
+        saved = _save(app, req, node, "walkthrough", body)
+        done = bool(saved["completed"])
+        return {"walkthrough": {**saved, **_walkthrough_view(done)}, **_walkthrough_view(done)}
+    done = bool(_owner(app).all()["walkthrough"]["completed"])
+    return {"walkthrough": {"completed": done, **_walkthrough_view(done)}, **_walkthrough_view(done), "note": note}
 
 
 def _second_look(app, req, node, match):
