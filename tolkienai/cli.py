@@ -482,6 +482,10 @@ def _restart_hint() -> str:
         else "systemctl --user restart tolkienai"
 
 
+def _start_hint() -> str:
+    return "tolkienai service start" if hostos.IS_WINDOWS else "systemctl --user start tolkienai"
+
+
 def cmd_service(args) -> int:
     """Windows: the always-on launcher (a per-user Scheduled Task). See winservice.py for why."""
     if not hostos.IS_WINDOWS:
@@ -696,6 +700,94 @@ def cmd_backup(args) -> int:
               f"service: {_restart_hint()}")
         return 0
     except CheckpointError as exc:
+        print(str(exc))
+        return 1
+
+
+def cmd_daily_backup(args, *, running=None) -> int:
+    """The service's daily backups: make one, list them, check one, restore one. Terminal only."""
+    import os
+    from pathlib import Path
+    from . import dailybackup
+    try:
+        try:
+            cfg = load_config()
+        except (ConfigError, OSError) as exc:            # a broken config.json is a reason to restore
+            if args.action == "run":
+                raise
+            print(f"note: your config.json does not load ({exc}); using the built-in settings.")
+            cfg = load_config(user_file=paths.DEFAULT_CONFIG_FILE)
+        folder, wanted = paths.backup_dir(), dailybackup.settings(cfg)
+        if args.action == "list":
+            state = f"ON, daily from {wanted['hour']:02d}:00" if wanted["enabled"] else "OFF"
+            print(f"Scheduled daily backups: {state} · keeping {wanted['keep']} · {folder}")
+            items = dailybackup.backups(folder)
+            if not items:
+                print("No daily backups yet.")
+            for item in items:
+                try:
+                    manifest = dailybackup.read_manifest(item)
+                    note = f"{len(manifest['files'])} files" + \
+                        (f" · {len(manifest['problems'])} PROBLEM(S)" if manifest["problems"] else "")
+                except dailybackup.BackupError:
+                    note = "NOT READABLE"
+                print(f"- {item.name} · {item.stat().st_size:,} bytes · {note}")
+            return 0
+        if args.action == "run":
+            done = dailybackup.run(folder, keep=wanted["keep"], replace=args.replace)
+            print(f"Wrote {done['file']}: {done['files']} files, {done['bytes']:,} bytes, checked. "
+                  f"Removed {len(done['removed'])} old backup(s).")
+            if done["skipped"]:
+                print(f"{done['skipped']} link(s) or special file(s) were not followed (listed in the manifest).")
+            for problem in done["problems"]:
+                print(f"PROBLEM: {problem}")
+            return 1 if done["problems"] else 0
+        if not args.backup:
+            print(f"Give the backup (a date, a file name or a path): tolkienai daily-backup {args.action} BACKUP")
+            return 2
+        archive = dailybackup.resolve(args.backup, folder)
+        if args.action == "verify":
+            manifest = dailybackup.verify(archive)
+            print(f"{archive} is intact: {len(manifest['files'])} files from {manifest['created_at']}.")
+            for problem in manifest["problems"]:
+                print(f"PROBLEM noted when it was made: {problem}")
+            return 0
+        if bool(args.to) == bool(args.apply):
+            print("Say where: --to NEW_FOLDER (unpack a copy) or --apply (put it back in place).")
+            return 2
+        if args.to:
+            manifest = dailybackup.extract(archive, Path(args.to).expanduser())
+            print(f"Unpacked {len(manifest['files'])} files into {args.to}. Nothing else was changed. "
+                  "That folder holds your secrets: delete it when you are done."
+                  + ("" if Path(os.path.realpath(os.path.expanduser(args.to))).is_relative_to(os.path.realpath(folder)) else
+                     f" The agent's commands can read it unless it is inside {folder}."))
+            return 0
+        done = dailybackup.apply(archive, folder=folder, confirmed=args.yes, with_devices=args.with_devices,
+                                 running=running or (lambda: dailybackup.service_running(cfg)))
+        if not done["restored"]:
+            print(f"{archive} is from {done['created_at']}: {done['files']} files. Restoring replaces:")
+            for name, where in done["replaces"].items():
+                print(f"  {name}: {where}")
+            print("Nothing was changed. Stop the service and any terminal chat, then add --yes. What is there now "
+                  "is moved aside, not deleted.")
+            return 0
+        try:
+            AuditLog().write("daily_backup_restored", file=str(archive), moved_aside=done["before"],
+                             held_back=done["held_back"])
+        except AuditError as exc:
+            print(f"warning: the restore is done but could not be written to the audit log ({exc})")
+        print(f"Restored from {archive}.\nWhat was there before: {done['before']}")
+        if done["kept_current"]:
+            print(f"Left as they are now (never wound back): {', '.join(done['kept_current'])}")
+        if done["held_back"]:
+            print(f"Not restored, saved under held-back/ there: {', '.join(done['held_back'])}")
+        if "state/nodes.json" in done["held_back"]:
+            print("Paired devices were not restored: pair them again with `tolkienai pair`.")
+        print("Anything revoked or switched off since that backup is back (Telegram and Discord owner pairing, "
+              "webhooks, team members, plugins, keys): check those, then start the service: "
+              f"{_start_hint()}")
+        return 0
+    except dailybackup.BackupError as exc:
         print(str(exc))
         return 1
 
@@ -947,6 +1039,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file", nargs="?", help="export: where to write it; import: the backup file")
     p.add_argument("--yes", action="store_true", help="import: really restore (otherwise it only says what it would do)")
     p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("daily-backup", help="the service's daily backups: make, list, check, restore")
+    p.add_argument("action", choices=["run", "list", "verify", "restore"])
+    p.add_argument("backup", nargs="?", help="verify / restore: a date (YYYYMMDD), a file name or a path")
+    p.add_argument("--replace", action="store_true", help="run: overwrite today's backup if there is one")
+    p.add_argument("--to", default=None, help="restore: unpack into this new folder (changes nothing else)")
+    p.add_argument("--apply", action="store_true", help="restore: put it back in place (service stopped)")
+    p.add_argument("--yes", action="store_true", help="with --apply: really do it (otherwise only the plan)")
+    p.add_argument("--with-devices", action="store_true",
+                   help="with --apply: also restore the paired devices from the backup")
+    p.set_defaults(func=cmd_daily_backup)
 
     p = sub.add_parser("vault-migrate", help="import secrets.env into the encrypted vault (you delete the file after)")
     p.set_defaults(func=cmd_vault_migrate)

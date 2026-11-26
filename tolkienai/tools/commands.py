@@ -252,7 +252,7 @@ class CommandRunner:
         self.cwd = Path(cwd)
         home = Path.home()
         self.hidden = hidden if hidden is not None else [
-            paths.home_dir(), home / ".ssh", home / ".gnupg", home / ".hermes"]
+            paths.home_dir(), paths.backup_dir(), home / ".ssh", home / ".gnupg", home / ".hermes"]
 
     def effects(self) -> str:
         if IS_WINDOWS:

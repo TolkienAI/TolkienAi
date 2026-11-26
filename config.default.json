@@ -169,6 +169,7 @@
     "pairing_requires_owner_approval": true,
     "capabilities_default": "deny"
   },
+  "daily_backup": {"enabled": false, "hour": 3, "keep": 14},
   "service": {
     "bind": "127.0.0.1",
     "port": 8787,

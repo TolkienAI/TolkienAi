@@ -37,7 +37,7 @@ class StagingError(Exception):
 def hidden_dirs(home: Path | None = None) -> list[Path]:
     """What a builder and its staging copy must never see."""
     home = home or Path.home()
-    return [paths.home_dir(), home / ".ssh", home / ".gnupg", home / ".hermes"]
+    return [paths.home_dir(), paths.backup_dir(), home / ".ssh", home / ".gnupg", home / ".hermes"]
 
 
 def git(repo: Path, *args: str, env: dict | None = None, check: bool = True,
