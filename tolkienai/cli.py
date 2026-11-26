@@ -706,6 +706,7 @@ def cmd_backup(args) -> int:
 
 def cmd_daily_backup(args, *, running=None) -> int:
     """The service's daily backups: make one, list them, check one, restore one. Terminal only."""
+    import os
     from pathlib import Path
     from . import dailybackup
     try:
@@ -757,7 +758,9 @@ def cmd_daily_backup(args, *, running=None) -> int:
         if args.to:
             manifest = dailybackup.extract(archive, Path(args.to).expanduser())
             print(f"Unpacked {len(manifest['files'])} files into {args.to}. Nothing else was changed. "
-                  "That folder holds your secrets: delete it when you are done.")
+                  "That folder holds your secrets: delete it when you are done."
+                  + ("" if Path(os.path.realpath(os.path.expanduser(args.to))).is_relative_to(os.path.realpath(folder)) else
+                     f" The agent's commands can read it unless it is inside {folder}."))
             return 0
         done = dailybackup.apply(archive, folder=folder, confirmed=args.yes, with_devices=args.with_devices,
                                  running=running or (lambda: dailybackup.service_running(cfg)))

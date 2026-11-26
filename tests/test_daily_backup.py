@@ -411,6 +411,14 @@ class ExtractTests(Rig):
         (self.root / "empty").mkdir()
         db.extract(archive, self.root / "empty")
 
+    def test_never_into_the_workspace_where_the_agent_reads(self):
+        archive = self.made()
+        with mock.patch.dict(os.environ, {"TOLKIENAI_WORKSPACE": str(self.src.workspace)}):
+            for target in (self.src.workspace, self.src.workspace / "look"):
+                with self.assertRaisesRegex(db.BackupError, "inside the workspace"):
+                    db.extract(archive, target)
+        self.assertFalse((self.src.workspace / "look").exists())
+
     def test_the_restored_vault_opens_and_the_audit_chain_checks_out(self):
         passphrase = "made-up passphrase"
         with mock.patch.dict(vault.KDF, {"n": 2 ** 10}):
@@ -761,8 +769,12 @@ class CliTests(Rig):
         self.assertEqual(self.cli("run", "--replace")[0], 0)
         self.assertIn(f"tolkienai-{day}.zip", self.cli("list")[1])
         self.assertIn("intact", self.cli("verify", day)[1])
+        code, out = self.cli("restore", day, "--to", str(self.folder / "look"))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("commands can read it", out)
         code, out = self.cli("restore", day, "--to", str(self.root / "copy"))
         self.assertEqual(code, 0, out)
+        self.assertIn("commands can read it", out)
         self.assertTrue((self.root / "copy" / "data" / "secrets.env").is_file())
         self.put("bots.json", '{"bots": ["after"]}')
         code, out = self.cli("restore", day, "--apply")

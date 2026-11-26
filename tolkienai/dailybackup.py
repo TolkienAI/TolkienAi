@@ -479,6 +479,10 @@ def extract(archive: Path, target: Path) -> dict:
     """Unpack a checked backup into a new or empty folder. Files are owner-only. Nothing else is touched."""
     archive, target = Path(archive), Path(target)
     manifest = verify(archive)
+    jail = Path(os.path.realpath(paths.workspace_dir()))
+    if Path(os.path.realpath(target)).is_relative_to(jail):
+        raise BackupError(f"{target} is inside the workspace, where the agent can read. A backup holds your secrets: "
+                          "choose another folder. Nothing was written.")
     if hostos.is_link(target) or (target.exists() and (not target.is_dir() or any(target.iterdir()))):
         raise BackupError(f"{target} is not an empty folder. Give a new folder; nothing was written.")
     hostos.ensure_private_dir(target)

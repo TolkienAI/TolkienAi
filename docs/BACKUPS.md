@@ -40,9 +40,10 @@ kept, plus the newest one that had no problems.
 
 ## Restoring
 
-Look first, without touching anything (delete the folder afterwards: it holds your secrets):
+Look first, without touching anything. Unpack inside the backup folder, which the agent's commands cannot see,
+and delete the copy afterwards (it holds your secrets):
 
-    tolkienai daily-backup restore 20261126 --to ~/restore-look
+    tolkienai daily-backup restore 20261126 --to ~/tolkienai-backups/look
 
 Put it back:
 
