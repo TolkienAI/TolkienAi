@@ -783,8 +783,9 @@ def cmd_daily_backup(args, *, running=None) -> int:
             print(f"Not restored, saved under held-back/ there: {', '.join(done['held_back'])}")
         if "state/nodes.json" in done["held_back"]:
             print("Paired devices were not restored: pair them again with `tolkienai pair`.")
-        print("Anything revoked or switched off since that backup (webhooks, team members, plugins, keys) is back: "
-              f"check those, then start the service: {_start_hint()}")
+        print("Anything revoked or switched off since that backup is back (Telegram and Discord owner pairing, "
+              "webhooks, team members, plugins, keys): check those, then start the service: "
+              f"{_start_hint()}")
         return 0
     except dailybackup.BackupError as exc:
         print(str(exc))

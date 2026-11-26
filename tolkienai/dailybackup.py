@@ -24,7 +24,8 @@ Restoring:
   apply()    puts a backup back in place, with the service stopped. What was there is moved (never deleted) to
              <backup folder>/before-restore-<time>/. Some things a restore must not wind back: the audit log,
              pending approvals, build jobs, paired devices and the spend ledger stay as they are now (see
-             _KEEP_CURRENT).
+             _KEEP_CURRENT). Everything else, settings included, goes back to how it was: restore only your own backups (the
+check proves a file is undamaged, not who made it).
 """
 
 from __future__ import annotations

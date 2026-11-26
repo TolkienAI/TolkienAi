@@ -59,7 +59,10 @@ A restore keeps the **current** audit log, pending approvals, build jobs, paired
 machine that has none, the audit log and ledger come from the backup; old approvals and build jobs are only saved
 under `held-back/`; devices too, unless you add `--with-devices` (otherwise `tolkienai pair` again).
 
-Everything else goes back to how it was: **anything revoked or switched off since that backup comes back** (webhooks,
-team members, plugins, deleted keys). Check those before relying on the service.
+Everything else goes back to how it was: **anything revoked or switched off since that backup comes back**:
+the Telegram and Discord owner pairing in `config.json` (those doors can have tools), webhooks, team members,
+plugin switches and deleted keys (including a `secrets.env` you removed). Check those before starting the service.
+
+Only restore a file you made: the check proves a backup is undamaged, not who made it.
 
 Use the installed `tolkienai` command: the workspace restored is the one belonging to the code you run.
