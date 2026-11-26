@@ -57,6 +57,14 @@ def codex_tools_dir() -> Path:
     return home_dir() / "tools" / "codex"
 
 
+def backup_dir() -> Path:
+    """Where the daily backups land: beside the data folder, not inside it, so losing that folder does not lose
+    them. They hold the same secrets, so the command sandbox and the builder hide this folder too.
+    TOLKIENAI_BACKUP_DIR overrides it."""
+    override = os.environ.get("TOLKIENAI_BACKUP_DIR")
+    return Path(os.path.abspath(override)) if override else Path.home() / "tolkienai-backups"
+
+
 def ensure_private_dir(path: Path) -> Path:
     from . import hostos          # local import: hostos has no dependency on this module, keep it that way
     return hostos.ensure_private_dir(path)

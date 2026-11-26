@@ -89,6 +89,24 @@ def validate_backup(cfg: dict) -> None:
         raise ConfigError(f"agent.backup.model {model!r} is not a model {provider} offers (offered: {offered})")
 
 
+def validate_daily_backup(cfg: dict) -> None:
+    """daily_backup = {enabled, hour, keep}: the service's own daily backups (not agent.backup, the backup brain)."""
+    section = cfg.get("daily_backup")
+    if section is None:
+        return
+    if not isinstance(section, dict):
+        raise ConfigError("daily_backup must be an object: {enabled, hour, keep}")
+    unknown = set(section) - {"enabled", "hour", "keep"}
+    if unknown:
+        raise ConfigError(f"daily_backup has no setting {', '.join(sorted(unknown))} (use enabled, hour, keep)")
+    if not isinstance(section.get("enabled", False), bool):
+        raise ConfigError("daily_backup.enabled must be true or false")
+    for name, low, high, default in (("hour", 0, 23, 3), ("keep", 1, 365, 14)):
+        value = section.get(name, default)
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            raise ConfigError(f"daily_backup.{name} must be a whole number from {low} to {high}")
+
+
 def validate(cfg: dict) -> None:
     """Fail closed: a config that loosens a safety rail does not load."""
     policy = cfg.get("policy") or {}
@@ -178,6 +196,7 @@ def validate(cfg: dict) -> None:
         raise ConfigError("an abliterated brain can never be the default brain")
 
     validate_backup(cfg)
+    validate_daily_backup(cfg)
 
     warn = cfg.get("abliterated_warning") or {}
     if not warn.get("full_text") or not warn.get("short_text"):
