@@ -140,6 +140,19 @@ class BackupContentTests(Rig):
         self.assertFalse([f for f in manifest["files"] if "link" in f["path"] or "private" in f["path"]])
         self.assertEqual(done["problems"], [])
 
+    @linux_only("making a symlink needs a privilege on Windows")
+    def test_a_linked_unit_file_is_saved_and_a_linked_ledger_is_listed(self):
+        real = self.write(self.root / "repo" / "tolkienai.service", "[Unit]\nDescription=from the repo\n")
+        self.src.unit.unlink()
+        os.symlink(real, self.src.unit)
+        self.src.spend_ledger.unlink()
+        os.symlink(real, self.src.spend_ledger)
+        archive = self.made()
+        self.assertEqual([s["path"] for s in db.read_manifest(archive)["skipped"]],
+                         ["extra/claude-spend-ledger.json"])
+        db.extract(archive, self.root / "out")
+        self.assertEqual((self.root / "out" / "extra" / "tolkienai.service").read_text(), real.read_text())
+
     def test_a_database_in_use_is_copied_whole_with_its_unflushed_rows(self):
         path = self.src.data / "codex-home" / "state.sqlite"
         path.parent.mkdir(parents=True)

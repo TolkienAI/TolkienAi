@@ -13,7 +13,8 @@ What goes in one file (<backup folder>/tolkienai-YYYYMMDD.zip):
   workspace/      the file jail
   code-plugins/   installed Git plugin code (its pinned hashes are in data/code-plugins.json)
   extra/          the shared Claude spend ledger and the systemd unit, when present
-Links are never followed; they are listed in the manifest as skipped. MANIFEST.json holds a sha256 per file.
+Links are never followed (the unit's own path is the one exception); they are listed in the manifest as
+skipped. MANIFEST.json holds a sha256 per file.
 
 The backup folder (~/tolkienai-backups; TOLKIENAI_BACKUP_DIR overrides it) is owner-only, sits OUTSIDE the data
 folder so losing that folder does not lose the backups, and is hidden from the command sandbox and builder jail
@@ -220,8 +221,12 @@ def _collect(sources: Sources) -> tuple[list[tuple[str, Path]], list[str], list[
                     problems.append(f"{tree}: a file name cannot be stored: {rel!r}")
                 else:
                     files.append((member, path))
-    for member, path in zip(EXTRAS, (sources.spend_ledger, sources.unit)):
-        if path.is_file() and not hostos.is_link(path):
+    # The unit is usually a link to the copy in the repo (`systemctl --user link`): its one fixed path is followed.
+    unit = Path(os.path.realpath(sources.unit))
+    for member, path in zip(EXTRAS, (sources.spend_ledger, unit)):
+        if hostos.is_link(path):
+            skipped.append({"path": member, "why": "link"})
+        elif path.is_file():
             files.append((member, path))
     return files, folders, skipped, problems
 

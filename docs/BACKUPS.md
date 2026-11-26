@@ -14,7 +14,8 @@ Shipped **off**. This is separate from Backup & Transfer (`tolkienai backup`), w
 
 Left out: the downloaded Codex CLI (`tools/`), scratch, temp and empty lock files, Codex's own logs,
 `snapshots/` and `checkpoints/` (copies the service made itself), the repo's `logs/` and `.build/`, links
-(listed in the file's manifest), and sign-ins other programs own (such as `~/.claude`).
+(listed in the file's manifest; the unit file is followed if it is a link), and sign-ins other programs own (such
+as `~/.claude`).
 
 ## Where it lands
 
