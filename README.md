@@ -1,14 +1,26 @@
 # TolkienAI
 
-A lean personal agent. Dreamed by Tolkien · Coded by Muse & Claude. The plan is `SPEC.md`.
+A personal agent service. One agent core, multiple model backends ("brains") behind one
+interface, multiple interfaces ("doors"), tool use gated by ask-first approvals, an
+append-only audit log, and a token counter. The plan is `SPEC.md`.
 
-**Slice 0:** the service runs, two brains sit behind one interface, and the token counter is on.
-**Slice 1:** the Telegram door — message it from your phone, `/brain`, `/usage`, and ✅/❌ approval buttons.
-**Slice 2:** hands — files, commands and web fetch, each on a leash, with ask-first approvals and an audit log.
-**Slice B:** the builder-driver — TolkienAI commissions Claude Code to build itself, behind a merge gate.
-**Slice 3:** the web face — chat, token counter, approval buttons and the audit log on a page, for paired devices on the tailnet.
-**Crew slice (backend):** the chief plus your own named bots — each with a role, an avatar, a personality, a preferred brain and only the tools you give it — and tasks you hand them, one at a time per bot.
-**Feature set (this build, 0.6.0):** plugins and skills, scheduled jobs, artifacts, projects, MCP, slash commands on every door — see below.
+## Architecture
+
+- **Slice 0:** the service runs. Two brains sit behind one interface, and the token
+  counter is on.
+- **Slice 1:** the Telegram door. Message it from a phone: `/brain`, `/usage`, and
+  ✅/❌ approval buttons.
+- **Slice 2:** hands. Files, commands, and web fetch, each on a leash, with ask-first
+  approvals and an audit log.
+- **Slice B:** the builder-driver. The service commissions Claude Code to build itself,
+  behind a merge gate.
+- **Slice 3:** the web face. Chat, token counter, approval buttons, and the audit log on
+  a page, for paired devices on the tailnet.
+- **Crew slice (backend):** the chief plus user-defined bots. Each bot has a role, an
+  avatar, a personality, a preferred brain, and only the tools it is given. One task at
+  a time per bot.
+- **Feature set (this build, 0.6.0):** plugins and skills, scheduled jobs, artifacts,
+  projects, MCP, slash commands on every door — see below.
 
 ## Everyday commands (on the server)
 
@@ -20,38 +32,55 @@ A lean personal agent. Dreamed by Tolkien · Coded by Muse & Claude. The plan is
 | `tolkienai login chatgpt` | One-time "Sign in with ChatGPT" (runs OpenAI's own Codex CLI sign-in). |
 | `tolkienai usage` | The token counter. `tolkienai usage-reset` is the manual reset. |
 | `tolkienai status` | Is the service healthy. |
-| `tolkienai approvals` | What is waiting for your yes/no. `--all` shows past ones too. |
-| `tolkienai approve <id>` / `tolkienai deny <id>` | Your decision. Yes runs that exact action once; no answer in 10 minutes counts as no. |
+| `tolkienai approvals` | What is waiting for yes/no. `--all` shows past ones too. |
+| `tolkienai approve <id>` / `tolkienai deny <id>` | The decision. Yes runs that exact action once; no answer in 10 minutes counts as no. |
 | `tolkienai audit` | Every tool call, request, decision and result. `--verify` checks nothing was edited. |
 | `tolkienai allowlist` | The exact command forms that run without asking. |
 | `systemctl --user restart tolkienai` | Restart the service. |
 
-## The crew — your bots and their tasks (Crew slice)
+## The crew — bots and their tasks (Crew slice)
 
-TolkienAI is the chief; the bots are yours to make. There are no starter bots. A bot is not a second agent: it is the same core taking a turn with its own prompt, **only the tools you gave it** (default: none — chat-only), and its own bucket in the token counter. The approved command list, the approval queue, the sandbox and the audit log are the chief's own, unchanged.
+The chief is the default bot. No bots are created by default. A bot is not a second
+agent: it is the same core taking a turn with its own prompt, **only the tools it was
+given** (default: none — chat-only), and its own bucket in the token counter. The
+approved command list, the approval queue, the sandbox, and the audit log are the chief's
+own, unchanged.
 
 | Command | What it does |
 |---|---|
-| `tolkienai bot add Wren --role "drafts posts"` | Make a bot. Options: `--personality "…"` (your words), `--color #d98c5f`, `--glyph W`, `--brain gemini`, `--tools files,commands,web` (or `all` / `none`), `--group "writing"`. |
+| `tolkienai bot add Wren --role "drafts posts"` | Make a bot. Options: `--personality "…"` (the owner's words), `--color #d98c5f`, `--glyph W`, `--brain gemini`, `--tools files,commands,web` (or `all` / `none`), `--group "writing"`. |
 | `tolkienai bot list` / `tolkienai bot show Wren` | The crew (the chief first), what each bot is doing and what it has spent. |
 | `tolkienai bot edit Wren --tools files` | Change anything; `--name` renames (the id stays). The chief only takes `--color`, `--glyph`, `--group`. |
 | `tolkienai bot remove Wren` | Remove a bot. Its past threads are kept. Refused while it has work queued or running. |
 | `tolkienai task assign --bot Wren "draft the post"` | Give a bot a task. Without `--bot` the chief picks by role match and says which bot and why. Add `--run` to work it in this terminal and print the chief's report. |
-| `tolkienai task list` / `tolkienai task show <id>` | What is queued, running or waiting for your yes/no (`--all`: everything); one task's progress and report. |
+| `tolkienai task list` / `tolkienai task show <id>` | What is queued, running or waiting for yes/no (`--all`: everything); one task's progress and report. |
 | `tolkienai task reassign <id> Ada` / `tolkienai task cancel <id>` | Move or cancel a task that has not started. |
 | `tolkienai task run [<id>]` | Work queued tasks in this terminal (the running service does this on its own). |
 
-In a chat with the chief — terminal, web or app — `ask Wren to draft the post`, `@wren …`, `Wren: …` hand the work to that bot; `/task …` lets the chief pick. The chief answers at once naming the bot, and reports the result in the same conversation when it is done.
+In a chat with the chief — terminal, web or app — `ask Wren to draft the post`,
+`@wren …`, `Wren: …` hand the work to that bot; `/task …` lets the chief pick. The
+chief answers at once naming the bot, and reports the result in the same conversation
+when it is done.
 
-- **Statuses:** `queued` → `running` ⇄ `waiting-review` (something it asked for is waiting for your yes/no) → `done` / `failed`. One task at a time per bot; at most two bots work at once (`crew.max_tasks_running`).
-- **Approvals** are the one queue: `tolkienai approvals` names the bot and task that asked; `approve` / `deny` (or the page, or the app) decide.
-- **A chat-only bot cannot run a command.** It is not offered the tool, and if it asks anyway the tool gate refuses, logs it, and the chief's report tells you what it wanted and how to allow it.
-- **Cost:** `tolkienai usage` shows a bucket per bot. The chief's bucket is everything no bot spent.
-- **Abliterated brains:** a bot preferring one needs the warning confirmed for every single task.
+- **Statuses:** `queued` → `running` ⇄ `waiting-review` (something it asked for is
+  waiting for yes/no) → `done` / `failed`. One task at a time per bot; at most two
+  bots work at once (`crew.max_tasks_running`).
+- **Approvals** are the one queue: `tolkienai approvals` names the bot and task that
+  asked; `approve` / `deny` (or the page, or the app) decide.
+- **A chat-only bot cannot run a command.** It is not offered the tool, and if it asks
+  anyway the tool gate refuses, logs it, and the chief's report tells the owner what it
+  wanted and how to allow it.
+- **Cost:** `tolkienai usage` shows a bucket per bot. The chief's bucket is everything
+  no bot spent.
+- **Abliterated brains:** a bot preferring one needs the warning confirmed for every
+  single task.
 
-## Builds — TolkienAI commissions Claude to build itself (Slice B)
+## Builds — the service commissions Claude Code to build itself (Slice B)
 
-TolkienAI is the chief; Claude Code (your existing Claude subscription, on this machine) is its builder. A build runs in a sealed staging copy of this repo, the chief checks the result with scripts — never the builder's word — and **nothing reaches this repo or the running service without your yes**.
+The chief is the agent; Claude Code (the owner's existing Claude subscription, on this
+machine) is its builder. A build runs in a sealed staging copy of this repo, the chief
+checks the result with scripts — never the builder's word — and **nothing reaches this
+repo or the running service without approval**.
 
 | Command | What it does |
 |---|---|
@@ -63,36 +92,60 @@ TolkienAI is the chief; Claude Code (your existing Claude subscription, on this 
 | `tolkienai build <prompt-file> --slice NAME --resume <id>` | Continue a build that stopped on the Claude usage limit (or failed), in its kept staging copy. |
 | `tolkienai builds discard <id>` | Remove a finished, unmerged build's staging copy now (otherwise kept 24 hours after a no). |
 | `tolkienai builds usage` | Builder usage — kept apart from the brain token counter. A build the chief had to stop is still counted, from its session transcript. |
-| `tolkienai build <prompt-file> --min-minutes N` | A build cannot outlive Claude Code's sign-in pass, so by default one only starts with at least 2 hours left on it. For a job you know is short, lower that floor for this one build (5 minutes or more). |
+| `tolkienai build <prompt-file> --min-minutes N` | A build cannot outlive Claude Code's sign-in pass, so by default one only starts with at least 2 hours left on it. For a job known to be short, lower that floor for this one build (5 minutes or more). |
 
-A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude's 5-hour window ran out — not a failure, resume it after the reset) or `blocked` (it never ran, or ran on the wrong model). Builder runs share your Claude 5-hour window with your own Claude Code sessions.
+A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude's
+5-hour window ran out — not a failure, resume it after the reset) or `blocked` (it never
+ran, or ran on the wrong model). Builder runs share the Claude 5-hour window with the
+owner's own Claude Code sessions.
 
 ## The web face (Slice 3)
 
-A page served by the same service: **chat**, the **token counter** (always on screen), **approval buttons** for anything outside the approved command list, the **audit log**, and brain / policy / device **status**. No build step, no libraries, nothing loaded from another site.
+A page served by the same service: **chat**, the **token counter** (always on screen),
+**approval buttons** for anything outside the approved command list, the **audit log**,
+and brain / policy / device **status**. No build step, no libraries, nothing loaded from
+another site.
 
 | Command | What it does |
 |---|---|
-| `tolkienai pair --name "laptop browser"` | Print a one-time pairing code (10 minutes, one device). Open the page, type the code. Making the code is your approval — nothing pairs itself. |
+| `tolkienai pair --name "laptop browser"` | Print a one-time pairing code (10 minutes, one device). Open the page, type the code. Making the code is the approval — nothing pairs itself. |
 | `tolkienai nodes` | List paired devices and when each was last seen. |
 | `tolkienai unpair <id>` | Remove a device. Its token stops working at once. |
 
-On the server itself the page is `http://127.0.0.1:8787/`. To reach it from another device, expose it **on the tailnet only** — one of:
+On the server itself the page is `http://127.0.0.1:8787/`. To reach it from another
+device, expose it **on the tailnet only** — one of:
 
 - `tailscale serve --bg 8787` on the server (HTTPS at `https://hermes.<tailnet>.ts.net`, the service keeps listening on loopback); or
 - set `"service": {"bind": "<the server's 100.x tailnet address>"}` in `~/.tolkienai/config.json` and restart (plain HTTP inside the WireGuard tunnel).
 
-Never Funnel, never a public port. Three checks hold that line whatever is configured: the service refuses to *bind* to anything but loopback or a tailnet address, refuses to *answer* a caller that is not this machine or a tailnet device, and refuses a Host name that is not this machine, a tailnet address or `*.ts.net`.
+Never Funnel, never a public port. Three checks hold that line whatever is configured:
+the service refuses to *bind* to anything but loopback or a tailnet address, refuses to
+*answer* a caller that is not this machine or a tailnet device, and refuses a Host name
+that is not this machine, a tailnet address or `*.ts.net`.
 
-What a paired device can and cannot do: a chat turn goes through the same agent core as the terminal, so the STRICT allowlist, the approval queue (one yes = one exact action, once; no answer in 10 minutes = no), the sandbox, the token counter and the audit log are the very same ones. Approving from the page records *which device* said yes. A yes to a build merge is recorded and the merge is handed to its own systemd unit (the service cannot restart itself mid-merge); if that is not possible, nothing is recorded and you approve it in a terminal. Only a hash of each device token is stored.
+What a paired device can and cannot do: a chat turn goes through the same agent core as
+the terminal, so the STRICT allowlist, the approval queue (one yes = one exact action,
+once; no answer in 10 minutes = no), the sandbox, the token counter and the audit log
+are the very same ones. Approving from the page records *which device* said yes. A yes
+to a build merge is recorded and the merge is handed to its own systemd unit (the
+service cannot restart itself mid-merge); if that is not possible, nothing is recorded
+and the merge is approved in a terminal. Only a hash of each device token is stored.
 
-The phone and desktop apps use the same endpoints as the page: `docs/API-CONTRACT.md` is the contract, as served.
+The phone and desktop apps use the same endpoints as the page: `docs/API-CONTRACT.md`
+is the contract, as served.
 
 ## The Telegram door (Slice 1)
 
-The service long-polls Telegram from the server. No webhook, no open port, nothing public. The bot token lives only in `~/.tolkienai/secrets.env` as `TELEGRAM_BOT_TOKEN`.
+The service long-polls Telegram from the server. No webhook, no open port, nothing
+public. The bot token lives only in `~/.tolkienai/secrets.env` as `TELEGRAM_BOT_TOKEN`.
 
-**Pairing, once.** Send `/start` to the bot. It answers that a one-time code was written to the service log on the server; read it there (`grep telegram_pairing_code logs/tolkienai.log | tail -1`) and send it to the bot. Your Telegram user id is then saved as `telegram.owner_id` in `~/.tolkienai/config.json`, and that account is the only one that ever gets an answer. Everyone else — other accounts, groups, other people's button taps — gets silence and a `telegram_ignored` line in the log.
+**Pairing, once.** Send `/start` to the bot. It answers that a one-time code was written
+to the service log on the server; read it there
+(`grep telegram_pairing_code logs/tolkienai.log | tail -1`) and send it to the bot. The
+Telegram user id is then saved as `telegram.owner_id` in `~/.tolkienai/config.json`, and
+that account is the only one that ever gets an answer. Everyone else — other accounts,
+groups, other people's button taps — gets silence and a `telegram_ignored` line in the
+log.
 
 | On Telegram | What it does |
 |---|---|
@@ -112,9 +165,9 @@ The service long-polls Telegram from the server. No webhook, no open port, nothi
 | What | Where |
 |---|---|
 | Code | this repo (`tolkienai/`) |
-| Default settings | `config.default.json` (your overrides go in `~/.tolkienai/config.json`) |
+| Default settings | `config.default.json` (overrides go in `~/.tolkienai/config.json`) |
 | Secrets | `~/.tolkienai/secrets.env` (mode 600; never in the repo) |
-| Token counter | `~/.tolkienai/state/usage.json` (plain JSON, open it any time) |
+| Token counter | `~/.tolkienai/state/usage.json` (plain JSON) |
 | Conversations | `~/.tolkienai/state/sessions/` |
 | ChatGPT sign-in | `~/.tolkienai/codex-home/` (owned by the Codex CLI; TolkienAI never reads the tokens) |
 | Logs | `logs/tolkienai.log` (one JSON line per event; no message text, no secrets) |
@@ -125,7 +178,7 @@ The service long-polls Telegram from the server. No webhook, no open port, nothi
 | Build jobs | `~/.tolkienai/state/builds/<id>.json` (one plain JSON file per build) |
 | Builder usage | `~/.tolkienai/state/builder-usage.json` (separate from `usage.json`) |
 | Paired devices | `~/.tolkienai/state/nodes.json` (hashes only — no usable token or code) |
-| Your bots | `~/.tolkienai/bots.json` (mode 600; yours — never in the repo) |
+| Bots | `~/.tolkienai/bots.json` (mode 600; never in the repo) |
 | Crew tasks | `~/.tolkienai/state/tasks.json`; each task's conversation is a session named `crew-<bot>-<task>` |
 | Staging copies | `.build/<id>/` in this repo (git-ignored; removed after a merge) |
 | Build logs | `logs/<id>.json` (Claude Code's output), `logs/<id>.err`, `logs/<id>.verify.log` (the chief's own test runs) |
@@ -154,8 +207,8 @@ No third-party Python packages: standard library only. See `docs/ATTRIBUTION.md`
 
 ## What's in 0.6.0
 
-Plugins and skills, nine features as plugins, slash commands on every door, and the settings the apps
-use. Full API: `docs/API-CONTRACT.md` sections 11–24.
+Plugins and skills, nine features as plugins, slash commands on every door, and the
+settings the apps use. Full API: `docs/API-CONTRACT.md` sections 11–24.
 
     tolkienai/plugins/      the plugin registry, the skill library, and one module per plugin:
                             importers, delegation, scheduler (+ tolkienai/cron.py), artifacts, projects,
@@ -174,15 +227,18 @@ use. Full API: `docs/API-CONTRACT.md` sections 11–24.
 | `tolkienai connect local \| remote <address> \| ssh <user@host>` | Reach a backend; SSH is key-based only. |
 | `tolkienai mcp-stdio` | MCP over stdio for desktop MCP clients (token in `TOLKIENAI_MCP_TOKEN`). |
 | `tolkienai plugin list` / `enable ID` / `disable ID` | Plugins from the terminal. |
-| `tolkienai plugin install-git <https URL> [--ref TAG]` | Install a code plugin from Git: shows the commit, every file's sha256 and every tool, installs (switched off) only when you type its id. `remove-git ID` takes it out. |
-| `/journey` (`/learning`) | The memory log: every change you made to your bots' memory, newest first. |
+| `tolkienai plugin install-git <https URL> [--ref TAG]` | Install a code plugin from Git: shows the commit, every file's sha256 and every tool, installs (switched off) only when the owner types its id. `remove-git ID` takes it out. |
+| `/journey` (`/learning`) | The memory log: every change made to the bots' memory, newest first. |
 
-Every plugin is off until switched on (`POST /api/v1/plugins/<id>/enable` from a device with the
-`approvals` capability). Keys go in `~/.tolkienai/secrets.env`: `DISCORD_BOT_TOKEN`, `ELEVENLABS_API_KEY`;
-without one, that plugin says "not configured" and does nothing.
+Every plugin is off until switched on (`POST /api/v1/plugins/<id>/enable` from a device
+with the `approvals` capability). Keys go in `~/.tolkienai/secrets.env`:
+`DISCORD_BOT_TOKEN`, `ELEVENLABS_API_KEY`; without one, that plugin says "not
+configured" and does nothing.
 
-Decided at the merge (0.6.0): **code plugins from Git are allowed** — tools only, and each run goes through
-the tool gate (audit-logged, you are asked every time, sandboxed with no network; files pinned to the
-commit and re-hashed before each run; see `tolkienai/plugins/gitcode.py`). `tolkienai task assign` now
-consults Advanced Delegation's routes, like tasks queued through the service. `/journey` shows the memory
-log until the memory slice lands. Discord and ElevenLabs stay off; stealth browsing is a later follow-up.
+Decided at the merge (0.6.0): **code plugins from Git are allowed** — tools only, and
+each run goes through the tool gate (audit-logged, asked every time, sandboxed with no
+network; files pinned to the commit and re-hashed before each run; see
+`tolkienai/plugins/gitcode.py`). `tolkienai task assign` now consults Advanced
+Delegation's routes, like tasks queued through the service. `/journey` shows the memory
+log until the memory slice lands. Discord and ElevenLabs stay off; stealth browsing is a
+later follow-up.
