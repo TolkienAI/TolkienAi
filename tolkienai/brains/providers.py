@@ -65,7 +65,9 @@ CATALOG: dict[str, dict] = {
                               "and the endpoint's key in secrets.env as CODEX_DIRECT_API_KEY."},
     "claude": {"label": "Claude (your own Pro/Max subscription)", "kind": "cli-subscription", "key_name": "",
                "base_url": "", "model": "",
-               "setup": "Install Anthropic's Claude CLI on this machine and run: claude auth login"},
+               "setup": "Install Anthropic's Claude CLI on this machine and run: claude auth login. "
+                        "Falls back to the API key (ANTHROPIC_API_KEY in secrets.env) when the CLI is "
+                        "down; both legs share the Max $100 monthly pool."},
     "claude_agent": {"label": "Claude Agent (API key)", "kind": "agent-sdk", "key_name": "ANTHROPIC_API_KEY",
                      "base_url": "", "model": "", "auth": "api_key",
                      "setup": "pip install claude-agent-sdk, and put a Console API key in secrets.env as "

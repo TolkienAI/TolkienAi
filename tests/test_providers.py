@@ -30,6 +30,7 @@ from tolkienai.brains import (BrainError, BrainNotReady, Completed, Delta, Messa
                               build_brains, factory_for)
 from tolkienai.brains.claude_agent import ClaudeAgentBrain
 from tolkienai.brains.claude_cli import ClaudeCLIBrain
+from tolkienai.brains.claude_router import ClaudeRouter
 from tolkienai.brains.codex_direct import CodexDirectBrain
 from tolkienai.brains.openai_compat import GrokBrain, KimiBrain, OpenAICompatBrain, base_url_problem
 from tolkienai.brains.providers import CATALOG, ProviderRegistry
@@ -284,7 +285,7 @@ class ClaudeCLITests(unittest.TestCase):
         return [json.loads(line) for line in (self.dir / "calls.jsonl").read_text().splitlines()]
 
     def test_registered_and_named_without_claude_code_branding(self):
-        self.assertIs(_FACTORIES["claude"], ClaudeCLIBrain)
+        self.assertIs(_FACTORIES["claude"], ClaudeRouter)   # the plug is the router; the CLI is its first leg
         self.assertNotIn("Claude Code", CATALOG["claude"]["label"])
         self.assertNotIn("Claude Code", CATALOG["claude_agent"]["label"])
 

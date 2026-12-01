@@ -13,6 +13,9 @@ routes and their rules (who may call what). What is served:
 It also runs the Telegram door (Slice 1), which listens on nothing: it
 long-polls Telegram from inside this process (tolkienai/telegram).
 
+When the owner has switched daily backups on, it also makes one a day
+(tolkienai/dailybackup.py).
+
 It also runs the crew loop (Crew slice): each free bot's next queued task is
 started here, one task at a time per bot.
 
@@ -27,9 +30,10 @@ import signal
 import threading
 import time
 import urllib.parse
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, hostos, logs, paths
+from . import __version__, dailybackup, hostos, logs, paths
 from .agent import Agent
 from .telegram import start_telegram
 from .web.app import MAX_BODY_BYTES, Request, WebApp
@@ -66,11 +70,21 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self.send_response(response.status)
             self.send_header("Content-Type", response.content_type)
-            self.send_header("Content-Length", str(len(response.body)))
+            if response.stream is None:
+                self.send_header("Content-Length", str(len(response.body)))
+            else:
+                self.close_connection = True
+                self.send_header("Connection", "close")
             for name, value in response.headers.items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(response.body)
+            if response.stream is None:
+                self.wfile.write(response.body)
+            else:
+                with closing(response.stream()) as chunks:
+                    for chunk in chunks:
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
         except OSError:                              # the caller went away; nothing to tell it
             return
         if parsed.path != "/api/health":             # what happened — never what was said
@@ -92,6 +106,19 @@ def _watch_builds(cfg: dict, stop: threading.Event) -> None:
             Builder(cfg).tick(execute_merges=False)
         except Exception as exc:  # the watcher must never take the service down
             log.error("build_watch_failed", extra={"error": f"{exc.__class__.__name__}: {str(exc)[:300]}"})
+
+
+def _start_daily_backup(agent: Agent, stop: threading.Event) -> threading.Thread | None:
+    """The daily backup loop, only when the owner has switched it on (daily_backup.enabled; read at start)."""
+    if not dailybackup.settings(agent.cfg)["enabled"]:
+        log.info("daily_backup_off")
+        return None
+    scheduler = dailybackup.Scheduler(agent.cfg, agent.tools.audit.write)
+    thread = threading.Thread(target=scheduler.serve, args=(stop,), daemon=True, name="daily-backup")
+    thread.start()
+    log.info("daily_backup_on", extra={"folder": str(scheduler.folder), "hour": scheduler.settings["hour"],
+                                       "keep": scheduler.settings["keep"]})
+    return thread
 
 
 def make_server(agent: Agent, started: float | None = None) -> ThreadingHTTPServer:
@@ -148,6 +175,7 @@ def serve() -> int:
     # whether the owner has it switched on, so switching one on or off needs no restart.
     loops = httpd.RequestHandlerClass.app.plugins.start_loops(stop)
     log.info("plugin_loops_started", extra={"plugins": loops})
+    _start_daily_backup(agent, stop)
     heartbeat = float(svc.get("heartbeat_s", 900))
     while not stop.wait(heartbeat):
         log.info("heartbeat", extra={"uptime_s": round(time.time() - started, 1)})

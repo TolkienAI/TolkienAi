@@ -30,10 +30,17 @@
       "enabled": true,
       "kind": "standard",
       "label": "Claude (your own Pro/Max subscription)",
-      "model": "",
+      "model": "claude-haiku-4-5",
       "claude_bin": "",
+      "api_key_name": "ANTHROPIC_API_KEY",
+      "api_base": "https://api.anthropic.com",
+      "max_tokens": 4096,
       "timeout_s": 300,
-      "pricing": {"input_per_mtok_usd": 0.0, "output_per_mtok_usd": 0.0}
+      "pricing": {"input_per_mtok_usd": 1.0, "output_per_mtok_usd": 5.0},
+      "caps": {"daily_soft_usd": 3.30, "per_run_usd": 1.00, "monthly_hard_usd": 95.00,
+               "pool_total_usd": 100.00, "pool_expires": "2026-12-15T16:00:00-08:00",
+               "next_credit": "2026-12-14"},
+      "reprobe_interval_s": 3600
     },
     "openai": {
       "enabled": true,
@@ -162,6 +169,7 @@
     "pairing_requires_owner_approval": true,
     "capabilities_default": "deny"
   },
+  "daily_backup": {"enabled": false, "hour": 3, "keep": 14},
   "service": {
     "bind": "127.0.0.1",
     "port": 8787,

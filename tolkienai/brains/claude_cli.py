@@ -14,6 +14,7 @@ User-facing name: "Claude" / "Powered by Claude" — never "Claude Code" (brandi
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -23,14 +24,22 @@ from typing import Iterator
 
 from .. import hostos, paths
 from .base import Brain, BrainError, BrainNotReady, BrainStatus, Completed, Delta, Message, Usage
+from .claude_errors import AUTH, CLI_BROKEN, POOL_EXHAUSTED, TRANSIENT, UNKNOWN, classify_cli_text
+
+log = logging.getLogger(__name__)
 
 LOGIN_HINT = "Run on this machine:  claude auth login   (sign in with your own Claude Pro/Max account)"
 INSTALL_HINT = "Install Anthropic's Claude Code CLI on this machine, then run: claude auth login"
+DEFAULT_PER_RUN_USD = 1.00   # the router's per-run cap, enforced by the CLI itself (see --max-budget-usd)
 
 
 class ClaudeCLIBrain(Brain):
     def __init__(self, name: str, cfg: dict, secrets=None):
         super().__init__(name, cfg)
+        self._secrets = secrets
+
+    def _redact(self, text: str) -> str:
+        return self._secrets.redact(text) if self._secrets is not None else text
 
     def binary(self) -> str | None:
         configured = self.cfg.get("claude_bin")
@@ -91,9 +100,11 @@ class ClaudeCLIBrain(Brain):
     def command(self, binary: str, system: str) -> list[str]:
         from .chatgpt_codex import ChatGPTCodexBrain
         rules, _ = ChatGPTCodexBrain.split_system(system)
+        per_run = float((self.cfg.get("caps") or {}).get("per_run_usd", DEFAULT_PER_RUN_USD))
         cmd = [binary, "-p", "--output-format", "stream-json", "--verbose",
                "--tools", "", "--disable-slash-commands", "--strict-mcp-config",
                "--no-session-persistence", "--permission-mode", "dontAsk",
+               "--max-budget-usd", f"{per_run:.2f}",
                "--system-prompt", (rules + "\n\n" if rules else "")
                + "You are answering in a chat. Do not use tools; answer directly in plain text."]
         if self.cfg.get("model"):
@@ -106,7 +117,9 @@ class ClaudeCLIBrain(Brain):
         # itself (this brain never offers tools, so only the system-prompt line applies here).
         st = self.status()
         if st.state != "ready":
-            raise BrainNotReady(st.detail, st.owner_action)
+            error = BrainNotReady(st.detail, st.owner_action)
+            error.error_class = AUTH if st.state == "sign_in_required" else CLI_BROKEN
+            raise error
         from .chatgpt_codex import ChatGPTCodexBrain
         scratch = paths.ensure_private_dir(paths.state_dir() / "claude-scratch")
         timeout = float(self.cfg.get("timeout_s", 300))
@@ -115,7 +128,9 @@ class ClaudeCLIBrain(Brain):
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, encoding="utf-8", errors="replace")
         except OSError as exc:
-            raise BrainError(f"Could not start the Claude CLI: {exc}", before_output=True) from None
+            error = BrainError(f"Could not start the Claude CLI: {exc}", before_output=True)
+            error.error_class = CLI_BROKEN
+            raise error from None
         timed_out = threading.Event()
 
         def _kill() -> None:
@@ -129,6 +144,8 @@ class ClaudeCLIBrain(Brain):
         model = self.cfg.get("model") or "claude-default"
         result_text = ""
         failure = ""
+        failure_subtype = ""
+        total_cost = None
         try:
             _, notes = ChatGPTCodexBrain.split_system(system)
             proc.stdin.write((notes + "\n\n" if notes else "") + self.render_prompt(messages))
@@ -153,8 +170,14 @@ class ClaudeCLIBrain(Brain):
                 elif kind == "result":
                     usage = self._usage(event.get("usage"))
                     result_text = str(event.get("result") or "")
+                    failure_subtype = str(event.get("subtype") or "")
+                    if event.get("total_cost_usd") is not None:
+                        try:
+                            total_cost = float(event["total_cost_usd"])
+                        except (TypeError, ValueError):
+                            total_cost = None
                     if event.get("is_error"):
-                        failure = result_text or str(event.get("subtype") or "turn failed")
+                        failure = result_text or failure_subtype or "turn failed"
             proc.wait()
         except BrokenPipeError:
             proc.wait()
@@ -169,17 +192,34 @@ class ClaudeCLIBrain(Brain):
                 except OSError:
                     pass
         if timed_out.is_set():
-            raise BrainError(f"Claude brain timed out after {int(timeout)}s.", before_output=not texts)
+            error = BrainError(f"Claude brain timed out after {int(timeout)}s.", before_output=not texts)
+            error.error_class = TRANSIENT
+            raise error
         if failure or (proc.returncode != 0 and not texts):
-            message = (failure or f"Claude CLI exited with code {proc.returncode}")[:400]
+            message = self._redact(failure or f"Claude CLI exited with code {proc.returncode}")[:400]
+            error_class = classify_cli_text(message, failure_subtype)
+            if error_class == POOL_EXHAUSTED:
+                # First-seen evidence for the pool patterns (spec §3): the
+                # router logs the full text once per outage; keep it here too.
+                log.warning("claude_cli_pool_exhausted", extra={"error": self._redact(failure)[:2000]})
             if "401" in message or "login" in message.lower() or "auth" in message.lower():
-                raise BrainNotReady(f"Claude sign-in was rejected: {message}", LOGIN_HINT, before_output=not texts)
-            raise BrainError(f"Claude brain error: {message}", before_output=not texts)
+                error = BrainNotReady(f"Claude sign-in was rejected: {message}", LOGIN_HINT,
+                                      before_output=not texts)
+                error.error_class = error_class
+                error.full_error = self._redact(failure)[:2000]
+                raise error
+            error = BrainError(f"Claude brain error: {message}", before_output=not texts)
+            error.error_class = error_class
+            error.full_error = self._redact(failure)[:2000]
+            raise error
         if not texts and result_text:
             texts.append(result_text)
             yield Delta(result_text)
         if not texts:
             raise BrainError("Claude brain returned no text.")
+        if total_cost is not None:
+            usage = Usage(usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.known,
+                          {**usage.details, "total_cost_usd": total_cost})
         yield Completed(text="".join(texts), usage=usage, model=model, status="complete")
 
     @staticmethod

@@ -113,8 +113,16 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["nodes"]["paired"], [])
         self.assertFalse(cfg["doors"]["public_tryit"]["enabled"])
         for brain in cfg["brains"].values():
-            # no price is ever invented: either an explicit 0.0 or no pricing block at all (unpriced)
-            self.assertEqual((brain.get("pricing") or {}).get("input_per_mtok_usd", 0.0), 0.0)
+            # No price is ever invented: either an explicit 0.0 or no pricing block at all (unpriced),
+            # or a real metered price WITH caps (a monthly hard stop + a daily soft cap) — the guard
+            # that makes a metered brain safe to ship by default. Uncapped metered pricing is still
+            # forbidden. (The Claude brain is the metered-but-capped case: Haiku $1/$5 per MTok.)
+            price = (brain.get("pricing") or {}).get("input_per_mtok_usd", 0.0)
+            if price == 0.0:
+                continue
+            caps = brain.get("caps") or {}
+            self.assertGreater(float(caps.get("monthly_hard_usd", 0) or 0), 0)
+            self.assertGreater(float(caps.get("daily_soft_usd", 0) or 0), 0)
 
     def test_owner_override_merges(self):
         cfg = self._load_with({"agent": {"default_brain": "chatgpt"}})

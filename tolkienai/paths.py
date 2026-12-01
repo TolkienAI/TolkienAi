@@ -57,6 +57,14 @@ def codex_tools_dir() -> Path:
     return home_dir() / "tools" / "codex"
 
 
+def backup_dir() -> Path:
+    """Where the daily backups land: beside the data folder, not inside it, so losing that folder does not lose
+    them. They hold the same secrets, so the command sandbox and the builder hide this folder too.
+    TOLKIENAI_BACKUP_DIR overrides it."""
+    override = os.environ.get("TOLKIENAI_BACKUP_DIR")
+    return Path(os.path.abspath(override)) if override else Path.home() / "tolkienai-backups"
+
+
 def ensure_private_dir(path: Path) -> Path:
     from . import hostos          # local import: hostos has no dependency on this module, keep it that way
     return hostos.ensure_private_dir(path)
@@ -111,6 +119,26 @@ def builds_dir() -> Path:
 def builder_usage_file() -> Path:
     """Builder (Claude subscription) usage — never mixed into usage.json."""
     return state_dir() / "builder-usage.json"
+
+
+# --- Claude router brain: two legs, one shared pool --------------------------
+
+def claude_router_file() -> Path:
+    """Router state: leg health, cooldowns, last error class, last probe. Beside the token counter."""
+    return state_dir() / "claude-router.json"
+
+
+def shared_spend_ledger() -> Path:
+    """The spend both Claude agents share: the claude-agent and TolkienAI read
+    this one file before spending and update it after every run. The Precision's
+    Windows username is unknown until setup, so the path is home-relative, never
+    a hardcoded C:\\Users\\... ANTHROPIC_SPEND_LEDGER overrides it (tests)."""
+    override = os.environ.get("ANTHROPIC_SPEND_LEDGER")
+    if override:
+        return Path(override)
+    if os.name == "nt" and os.environ.get("USERPROFILE"):
+        return Path(os.environ["USERPROFILE"]) / "claude-agent" / "api-spend-shared.json"
+    return Path.home() / "claude-agent" / "api-spend-shared.json"
 
 
 # --- Crew slice: bots and their tasks ----------------------------------------
