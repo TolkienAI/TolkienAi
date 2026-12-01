@@ -3,6 +3,7 @@
 Routes (owner devices only; team members are refused by WebApp._member_gate):
   status/chat  GET  /api/v1/dispatch/status
   status/chat  GET  /api/v1/dispatch/jobs/<job_id>/output
+  status/chat  GET  /api/v1/dispatch/jobs/<job_id>/events
   approvals    POST /api/v1/dispatch/deploy
   approvals    POST /api/v1/dispatch/jobs/<job_id>/action
   status/chat  GET  /api/v1/dispatch/machines/<machine>/external/<pid>/output
@@ -30,7 +31,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Generator
 from datetime import datetime, timezone
+from functools import partial
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -1183,19 +1187,23 @@ def _dispatch_job_output(app, req, node, match) -> dict[str, Any]:
     _, st_code, st_data, _, _ = _hub_request(app, "GET", "/api/status")
 
     raw_job = _find_job_in_status(st_data, job_id) if st_code == 200 else None
+    return _format_job_output(job_id, raw_job, log_data.get("lines"), rep_data if rep_code == 200 else {})
+
+
+def _format_job_output(job_id: int, raw_job: dict | None, lines: Any, report: dict) -> dict[str, Any]:
     norm_job = _normalize_job(raw_job) if raw_job else None
 
-    raw_lines = log_data.get("lines") if isinstance(log_data.get("lines"), list) else []
+    raw_lines = lines if isinstance(lines, list) else []
     clean_lines = [scrub_plain_text(line) for line in raw_lines]
     output_text = "\n".join(clean_lines).strip()
 
     report_text = ""
     report_exists = False
     report_truncated = False
-    if rep_code == 200 and isinstance(rep_data, dict) and rep_data.get("exists"):
-        report_text = scrub_plain_text(rep_data.get("content") or "")
+    if report.get("exists"):
+        report_text = scrub_plain_text(report.get("content") or "")
         report_exists = bool(report_text)
-        report_truncated = bool(rep_data.get("truncated", False))
+        report_truncated = bool(report.get("truncated", False))
 
     if norm_job:
         title = norm_job["title"]
@@ -1236,6 +1244,73 @@ def _dispatch_job_output(app, req, node, match) -> dict[str, Any]:
     }
 
 
+class _NoStreamRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A redirect must not take the hub's bearer credential to another host.
+        return None
+
+
+def _dispatch_job_frames(app, job_id: int) -> Generator[bytes, None, None]:
+    opener = urllib.request.build_opener(_NoStreamRedirect())
+    for base_url in _candidate_hub_urls(app):
+        if urllib.parse.urlsplit(base_url).scheme not in ("http", "https"):
+            continue
+        token = _resolve_hub_token(app, base_url)
+        if not token:
+            continue
+        request = urllib.request.Request(f"{base_url}/api/jobs/{job_id}/events", headers={
+            "Authorization": f"Bearer {token}", "Accept": "text/event-stream",
+        })
+        try:
+            upstream = opener.open(request, timeout=10)
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            continue
+        except (OSError, ValueError, HTTPException):
+            continue
+
+        with upstream:
+            if upstream.headers.get_content_type() != "text/event-stream":
+                continue
+            try:
+                for frame in _read_job_frames(upstream, job_id):
+                    yield frame
+            except (OSError, ValueError, HTTPException):
+                pass  # Closing the response makes the desktop reconnect or fall back to snapshots.
+            return
+
+
+def _read_job_frames(upstream, job_id: int) -> Generator[bytes, None, None]:
+    limit = 2 * 1024 * 1024
+    while line := upstream.readline(limit + 1):
+        if len(line) > limit:
+            return
+        if line.startswith(b":"):
+            yield b": keepalive\n\n"
+        elif line.startswith(b"data: "):
+            raw = json.loads(line[6:])
+            if not isinstance(raw, dict):
+                return
+            job = raw.get("job")
+            if not isinstance(job, dict) or job.get("id") != job_id:
+                return
+            report = {
+                "exists": bool(raw.get("report")),
+                "content": raw.get("report"),
+                "truncated": raw.get("report_truncated"),
+            }
+            snapshot = _format_job_output(job_id, job, raw.get("lines"), report)
+            yield ("event: output\ndata: " + json.dumps(snapshot, ensure_ascii=False) + "\n\n").encode("utf-8")
+
+
+def _dispatch_job_events(app, req, node, match):
+    from .app import Response
+    _require_read_capability(app, node)
+    return Response(200, b"", "text/event-stream; charset=utf-8",
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+                    stream=partial(_dispatch_job_frames, app, int(match.group(1))))
+
+
 def _pick_target_queue(raw_target: Any, hub_status: dict[str, Any] | None) -> str:
     key = _MACHINE_ALIASES.get(str(raw_target or "auto").strip().lower(), "")
     if key in _VALID_QUEUES:
@@ -1262,7 +1337,7 @@ def _normalize_deploy_mode(raw_mode: Any) -> str:
     cleaned = str(raw_mode).strip().lower()
     if cleaned in ("interactive", "visible", "window", "terminal"):
         return "interactive"
-    if cleaned in ("-p", "headless", "print", "background"):
+    if cleaned in ("-p", "headless", "hidden", "print", "background"):
         return "-p"
     raise PluginError(
         "Choose 'interactive' (visible window, recommended) or '-p' (background) for execution_mode.",
@@ -1868,6 +1943,13 @@ DISPATCH_ROUTES = [
         None,
         _dispatch_job_output,
         "live ANSI-clean output and report for one Dispatch task",
+    ),
+    route(
+        "GET",
+        r"/api/v1/dispatch/jobs/(\d{1,18})/events",
+        None,
+        _dispatch_job_events,
+        "live progress events for one Dispatch task",
     ),
     route(
         "POST",

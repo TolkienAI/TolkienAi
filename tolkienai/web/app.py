@@ -62,6 +62,7 @@ import os
 import re
 import threading
 import time
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -188,6 +189,7 @@ class Response:
     body: bytes
     content_type: str = "application/json"
     headers: dict[str, str] = field(default_factory=dict)
+    stream: Callable[[], Generator[bytes, None, None]] | None = None
 
     def json(self) -> Any:
         return json.loads(self.body.decode("utf-8"))

@@ -30,6 +30,7 @@ import signal
 import threading
 import time
 import urllib.parse
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__, dailybackup, hostos, logs, paths
@@ -69,11 +70,21 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self.send_response(response.status)
             self.send_header("Content-Type", response.content_type)
-            self.send_header("Content-Length", str(len(response.body)))
+            if response.stream is None:
+                self.send_header("Content-Length", str(len(response.body)))
+            else:
+                self.close_connection = True
+                self.send_header("Connection", "close")
             for name, value in response.headers.items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(response.body)
+            if response.stream is None:
+                self.wfile.write(response.body)
+            else:
+                with closing(response.stream()) as chunks:
+                    for chunk in chunks:
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
         except OSError:                              # the caller went away; nothing to tell it
             return
         if parsed.path != "/api/health":             # what happened — never what was said
