@@ -4,7 +4,8 @@
              GET /api/v1/skills[?bot=<id>] · GET /api/v1/skills/<name>
   approvals  POST /api/v1/plugins/<id>/enable · POST /api/v1/plugins/<id>/disable
              POST /api/v1/plugins/git/preview · /git/install · /git/<id>/remove  (Git code plugins)
-             POST /api/v1/skills/<name>/install   {"bot": "<id>"}
+             POST /api/v1/skills/<name>/install   {"bot": "<id>"}   (imported: + confirm, digest)
+             POST /api/v1/skills/import {"repo"} · /api/v1/skills/<name>/permissions {"answers"}
 
 A plugin's own routes are answered only while the plugin is switched on; while
 it is off they answer 409 `conflict` saying how to switch it on. Every route
@@ -14,6 +15,8 @@ unauthenticated route.
 
 from __future__ import annotations
 
+from ..crew.settings import SettingsError
+from ..plugins import skillpack
 from ..plugins import PluginError, PluginHost, PluginRegistry, Raw, SkillLibrary, route
 
 
@@ -44,11 +47,38 @@ def _skill_get(app, req, node, match):
 
 
 def _skill_install(app, req, node, match):
-    bot = app._body(req).get("bot")
+    body = app._body(req)
+    bot = body.get("bot")
     if not isinstance(bot, str) or not bot.strip():
         raise PluginError("Say which bot gets the skill: {\"bot\": \"<id>\"}.")
-    skill, new = SkillLibrary(app.plugins).install(match.group(1), bot.strip(), by=f"node:{node['id']}")
+    skill, new = SkillLibrary(app.plugins).install(match.group(1), bot.strip(), by=f"node:{node['id']}",
+                                                      confirm=body.get("confirm") is True,
+                                                      digest=body.get("digest"))
     return {"skill": skill, "bot": bot.strip(), "new": new}
+
+
+def _skill_import(app, req, node, match):
+    body = app._body(req)
+    if set(body) != {"repo"} or not isinstance(body.get("repo"), str):
+        raise PluginError("Say which pack: {\"repo\": \"owner/repo/folder\"}.")
+    try:
+        pack = app.pack_importer.download(body["repo"])
+    except SettingsError as exc:
+        raise PluginError(str(exc), exc.code) from None
+    library = SkillLibrary(app.plugins)
+    name, manifest, notes = skillpack.add_to_library(app.plugins.host.home / "skills", pack)
+    app._record("skill_pack_imported", node, skill=name, source=pack["source"], commit=pack["commit"],
+                scan=manifest["scan"]["result"])
+    return {"skill": library.get(name), "notes": notes}
+
+
+def _skill_permissions(app, req, node, match):
+    library = SkillLibrary(app.plugins)
+    folder = library.folder(match.group(1))
+    answers = app._body(req).get("answers")
+    skillpack.answer_permissions(folder, answers)
+    app._record("skill_permissions_answered", node, skill=folder.name, answers=answers)
+    return {"skill": library.get(folder.name)}
 
 
 def _slash_palette(app, req, node, match):
@@ -123,6 +153,10 @@ CORE_ROUTES = [
     route("POST", r"/api/v1/plugins/([a-z0-9][a-z0-9-]{0,31})/(enable|disable)", "approvals", _plugin_switch,
           "switch a plugin on or off"),
     route("GET", r"/api/v1/skills", "chat", _skills_list, "the skill library"),
+    route("POST", r"/api/v1/skills/import", "approvals", _skill_import,
+          "import a Cline / Claude Code skill pack into the library (nothing is installed or run)"),
+    route("POST", r"/api/v1/skills/([a-z0-9][a-z0-9._-]{0,47})/permissions", "approvals", _skill_permissions,
+          "fill in the permissions an imported skill's source did not state"),
     route("GET", r"/api/v1/skills/([a-z0-9][a-z0-9._-]{0,47})", "chat", _skill_get, "one library skill"),
     route("POST", r"/api/v1/skills/([a-z0-9][a-z0-9._-]{0,47})/install", "approvals", _skill_install,
           "copy a library skill into a bot"),

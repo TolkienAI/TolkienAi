@@ -176,13 +176,20 @@ def parse_skill(text: str) -> tuple[str, str]:
     if text.startswith("---"):
         end = text.find("\n---", 3)
         if end != -1:
+            wrapped: list[str] = []         # a description may be a `>`/`|` block or run onto indented lines
+            in_description = False
             for line in text[3:end].splitlines():
+                if in_description and (not line.strip() or line[0] in " \t"):
+                    wrapped.append(line.strip())
+                    continue
                 key, _, value = line.partition(":")
-                value = value.strip().strip("\"'").strip()
-                if key.strip().lower() == "name" and value:
-                    name = value
-                elif key.strip().lower() == "description" and value and value not in (">", "|", ">-", "|-"):
-                    description = value
+                value = value.strip()
+                in_description = key.strip().lower() == "description"
+                if in_description:
+                    wrapped = [] if value in (">", "|", ">-", "|-") else [value]
+                elif key.strip().lower() == "name" and value.strip("\"'").strip():
+                    name = value.strip("\"'").strip()
+            description = " ".join(w for w in wrapped if w).strip("\"'").strip()
             body = text[end + 4:]
     for line in body.splitlines():
         stripped = line.strip()
