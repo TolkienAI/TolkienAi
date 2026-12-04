@@ -46,7 +46,7 @@ from tolkienai.web import net  # noqa: E402
 from tolkienai.web.app import MAX_BODY_BYTES, Request, WebApp  # noqa: E402
 
 logging.getLogger("tolkienai").addHandler(logging.NullHandler())  # keep test output quiet
-TAILNET_PEER = "203.0.113.12"
+TAILNET_PEER = "100.64.0.12"
 
 
 def tmpdir() -> Path:
@@ -187,7 +187,7 @@ class TailnetOnly(unittest.TestCase):
         rig = Rig()
         for host in ("evil.example.com", "evil.example.com:8787", "192.168.1.13:8787", "ts.net.evil.com", ""):
             self.assertEqual(rig.call("GET", "/api/health", token=None, host=host).status, 403, host)
-        for host in ("localhost:8787", "127.0.0.1", "203.0.113.10:8787", "example-server.tailnet.ts.net", "[::1]:8787"):
+        for host in ("localhost:8787", "127.0.0.1", "100.64.0.10:8787", "example-server.tailnet.ts.net", "[::1]:8787"):
             self.assertEqual(rig.call("GET", "/api/health", token=None, host=host).status, 200, host)
         named = WebApp(rig.agent, nodes=rig.nodes, allowed_hosts=["hermes"], merge_runner=rig.runner)
         ok = named.handle(Request("GET", "/api/health", headers={"host": "hermes:8787"}))
@@ -202,7 +202,7 @@ class TailnetOnly(unittest.TestCase):
         for bad in ("0.0.0.0", "192.168.1.13", "10.1.2.3", "8.8.8.8", "::", "100.128.0.1", "hermes", ""):
             with self.assertRaises(config_mod.ConfigError, msg=bad):
                 load(bad)
-        for good in ("127.0.0.1", "::1", "203.0.113.10", "fd7a:115c:a1e0::1"):
+        for good in ("127.0.0.1", "::1", "100.64.0.10", "fd7a:115c:a1e0::1"):
             self.assertEqual(load(good)["service"]["bind"], good)
         self.assertEqual(config_mod.load_config(user_file=tmpdir() / "none.json")["service"]["bind"], "127.0.0.1")
         self.assertTrue(net.is_tailnet("100.64.0.1") and net.is_tailnet("100.127.255.254"))
@@ -230,7 +230,7 @@ class TailnetOnly(unittest.TestCase):
         self.assertEqual(rig.call("GET", "/api/status", token=None, peer=TAILNET_PEER).status, 401)
         # `tailscale serve` connects from loopback for a tailnet device and says so in a header
         for header in ("x-forwarded-for", "tailscale-user-login", "forwarded"):
-            proxied = rig.call("GET", "/api/status", token=None, headers={header: "203.0.113.12"})
+            proxied = rig.call("GET", "/api/status", token=None, headers={header: "100.64.0.12"})
             self.assertEqual(proxied.status, 401, header)
         rig.pair()
         self.assertEqual(rig.call("GET", "/api/status", peer=TAILNET_PEER).json()["paired_nodes"], 1)

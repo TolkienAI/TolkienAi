@@ -827,7 +827,7 @@ class DispatchApiTests(unittest.TestCase):
 
         # Unauthenticated device -> 401; chat-only device can GET status, refused on POST deploy (needs approvals)
         self.assertEqual(
-            self.rig.call("GET", "/api/v1/dispatch/status", token=None, peer=TAILNET_PEER, host="203.0.113.10:8787").status,
+            self.rig.call("GET", "/api/v1/dispatch/status", token=None, peer=TAILNET_PEER, host="100.64.0.10:8787").status,
             401,
         )
         viewer = self.rig.pair("Viewer Tablet", capabilities=["chat"], use=False)

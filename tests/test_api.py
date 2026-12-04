@@ -21,7 +21,7 @@ TS_HOST = "example-server.tailnet.ts.net"
 VIA_SERVE = {"peer": "127.0.0.1", "host": TS_HOST,
              "headers": {"x-forwarded-for": TAILNET_PEER, "x-forwarded-proto": "https",
                          "tailscale-user-login": "owner@example.invalid"}}
-DIRECT = {"peer": TAILNET_PEER, "host": "203.0.113.10:8787"}
+DIRECT = {"peer": TAILNET_PEER, "host": "100.64.0.10:8787"}
 
 
 class ClientWalkthrough(unittest.TestCase):
