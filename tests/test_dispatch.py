@@ -643,6 +643,77 @@ class DispatchApiTests(unittest.TestCase):
         self.assertIn("Settings -> Keys", err_body["error"])
         _assert_clean_copy(self, err_body, "deploy secret refusal")
 
+    def test_circle_preset_chains_kin_and_shares_a_handoff_file(self) -> None:
+        resp = self.rig.call(
+            "POST",
+            "/api/v1/dispatch/deploy",
+            {"goal": "Add a settings toggle.", "preset": "circle", "target_machine": "dell"},
+        )
+        self.assertEqual(resp.status, 200)
+        data = resp.json()
+        self.assertTrue(data["deployed"])
+        self.assertEqual(len(data["jobs"]), 3)
+        _assert_clean_copy(self, data, "deploy circle")
+
+        job_posts = [r["body"] for r in self.hub.requests if r["method"] == "POST" and r["path"] == "/api/jobs"]
+        self.assertEqual(len(job_posts), 3)
+        planner_id, builder_id, verifier_id = (j["id"] for j in data["jobs"])
+
+        # Not independent parallel work: each Kin waits on the one before it, by default.
+        self.assertNotIn("depends_on_job_id", job_posts[0])
+        self.assertFalse(job_posts[0]["allow_parallel"])
+        self.assertEqual(job_posts[1]["depends_on_job_id"], planner_id)
+        self.assertFalse(job_posts[1]["allow_parallel"])
+        self.assertEqual(job_posts[2]["depends_on_job_id"], builder_id)
+        self.assertFalse(job_posts[2]["allow_parallel"])
+
+        # All three share one handoff filename so Builder/Verifier can read the Planner's plan.
+        handoff_names = {
+            m.group(0)
+            for up in self.hub.uploads
+            for m in [re.search(r"circle-handoff-[0-9a-f]+\.md", up["content"])]
+            if m
+        }
+        self.assertEqual(len(handoff_names), 1)
+        handoff_name = next(iter(handoff_names))
+        self.assertIn(handoff_name, self.hub.uploads[0]["content"])  # Planner: write
+        self.assertIn(handoff_name, self.hub.uploads[1]["content"])  # Builder: read + write
+        self.assertIn(handoff_name, self.hub.uploads[2]["content"])  # Verifier: read
+
+        # An explicit caller override is still respected.
+        self.hub.requests.clear()
+        self.hub.uploads.clear()
+        self.rig.call(
+            "POST",
+            "/api/v1/dispatch/deploy",
+            {"goal": "Add another toggle.", "preset": "circle", "allow_parallel": True},
+        )
+        job_posts2 = [r["body"] for r in self.hub.requests if r["method"] == "POST" and r["path"] == "/api/jobs"]
+        self.assertTrue(all(jp["allow_parallel"] for jp in job_posts2))
+
+    def test_deploy_falls_back_to_known_project_when_given_project_is_unrecognized(self) -> None:
+        resp = self.rig.call(
+            "POST",
+            "/api/v1/dispatch/deploy",
+            {"goal": "Run a quick check.", "project": "wristlab"},
+        )
+        self.assertEqual(resp.status, 200)
+        data = resp.json()
+        self.assertTrue(data["deployed"])
+        job_posts = [r["body"] for r in self.hub.requests if r["method"] == "POST" and r["path"] == "/api/jobs"]
+        self.assertEqual(job_posts[0]["project"], "tolkienai")
+        self.assertTrue(any(s["step"] == "project" for s in data["steps"]))
+
+        # A recognized project (returned by the hub's own /api/status) passes through untouched.
+        self.hub.requests.clear()
+        self.rig.call(
+            "POST",
+            "/api/v1/dispatch/deploy",
+            {"goal": "Run a quick check.", "project": "tolkienai"},
+        )
+        job_posts2 = [r["body"] for r in self.hub.requests if r["method"] == "POST" and r["path"] == "/api/jobs"]
+        self.assertEqual(job_posts2[0]["project"], "tolkienai")
+
     def test_unified_job_actions_cover_approve_pause_move_reorder_unblock_complete_cancel(self) -> None:
         # Approve draft 46
         ap = self.rig.call("POST", "/api/v1/dispatch/jobs/46/action", {"action": "approve"}).json()

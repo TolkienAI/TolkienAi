@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -1345,12 +1346,42 @@ def _normalize_deploy_mode(raw_mode: Any) -> str:
     )
 
 
+def _handoff_clause(role: str, handoff_filename: str) -> str:
+    """Read/write instructions so a later Kin in a sequential chain sees the earlier
+    Kin's plan or change summary, via a shared file in their common working directory
+    (same mechanism as the report-contract clause the runners already enforce)."""
+    if not handoff_filename:
+        return ""
+    if role == "write":
+        return (
+            "\n## Handoff\n"
+            f"When finished, write your plan and acceptance checklist to `{handoff_filename}` "
+            "in this working directory, so the Kin after you can read it before they start.\n"
+        )
+    if role == "read_write":
+        return (
+            "\n## Handoff\n"
+            f"Before starting, read `{handoff_filename}` in this working directory — it holds "
+            "the plan from the Kin before you. If it is missing, note that in your report and "
+            "proceed using your own best judgment.\n"
+            f"When finished, append a short summary of exactly what you changed to `{handoff_filename}` "
+            "so the Kin after you can check your work.\n"
+        )
+    return (
+        "\n## Handoff\n"
+        f"Before starting, read `{handoff_filename}` in this working directory — it holds the plan "
+        "and the change summary from the Kin before you. If it is missing, note that in your report "
+        "and verify from the actual code changes instead.\n"
+    )
+
+
 def _build_worker_specs(
     title: str,
     goal: str,
     preset: str,
     raw_workers: Any,
     default_queue: str,
+    handoff_filename: str = "",
 ) -> list[dict[str, str]]:
     if isinstance(raw_workers, list) and raw_workers:
         specs: list[dict[str, str]] = []
@@ -1400,6 +1431,7 @@ def _build_worker_specs(
                     "## Deliverables\n"
                     "- Implement the requested change cleanly and run the relevant tests.\n"
                     "- Leave a clear plain-English summary of what changed.\n"
+                    f"{_handoff_clause('write', handoff_filename)}"
                 ),
             },
             {
@@ -1412,6 +1444,7 @@ def _build_worker_specs(
                     f"## Goal\nVerify and regression-check the work for:\n{goal}\n\n"
                     "## Deliverables\n"
                     "- Run tests and edge-case checks, and write a plain-English verification summary.\n"
+                    f"{_handoff_clause('read', handoff_filename)}"
                 ),
             },
         ]
@@ -1426,6 +1459,7 @@ def _build_worker_specs(
                     f"# {title} — Plan & Scope\n\n"
                     "**Role in Kindred Circle:** Planner Kin\n\n"
                     f"## Goal\nMap the cleanest design and acceptance checklist for:\n{goal}\n"
+                    f"{_handoff_clause('write', handoff_filename)}"
                 ),
             },
             {
@@ -1436,6 +1470,7 @@ def _build_worker_specs(
                     f"# {title} — Build\n\n"
                     "**Role in Kindred Circle:** Builder Kin\n\n"
                     f"## Goal\nImplement and test:\n{goal}\n"
+                    f"{_handoff_clause('read_write', handoff_filename)}"
                 ),
             },
             {
@@ -1446,6 +1481,7 @@ def _build_worker_specs(
                     f"# {title} — Verify\n\n"
                     "**Role in Kindred Circle:** Verifier Kin\n\n"
                     f"## Goal\nVerify quality, safety, and tests for:\n{goal}\n"
+                    f"{_handoff_clause('read', handoff_filename)}"
                 ),
             },
         ]
@@ -1496,7 +1532,15 @@ def _dispatch_deploy(app, req, node, match) -> dict[str, Any]:
     if model not in _VALID_MODELS:
         model = "sonnet"
 
+    raw_project_given = body.get("project") not in (None, "")
     project = _slugify(str(body.get("project") or "tolkienai"), max_len=40)
+
+    # A multi-role preset means each Kin depends on the one before it (Planner's
+    # plan feeds Builder, Builder's change feeds Verifier) -- not independent
+    # parallel work, unless the caller explicitly overrides with their own worker list.
+    sequential_chain = preset in ("sprint", "circle") and not isinstance(body.get("workers"), list)
+    if sequential_chain and allow_parallel_raw is None:
+        allow_parallel = False
 
     # Check live hub status first so auto machine selection and offline handling are graceful.
     connected, st_code, st_payload, offline_msg, offline_step = _hub_request(app, "GET", "/api/status")
@@ -1522,7 +1566,23 @@ def _dispatch_deploy(app, req, node, match) -> dict[str, Any]:
 
     target_queue = _pick_target_queue(body.get("target_machine"), st_payload if st_code == 200 else None)
     machine_label = friendly_machine_label(target_queue)
-    worker_specs = _build_worker_specs(raw_title, goal, preset, body.get("workers"), target_queue)
+
+    # Don't blindly trust a client-supplied project: a stray/stale value (carried over
+    # from a previous session) would silently file this run's jobs under the wrong
+    # project. Fall back to the TolkienAI default unless the project is one Dispatch
+    # already knows about.
+    project_fell_back = False
+    if raw_project_given and st_code == 200 and isinstance(st_payload, dict):
+        raw_known_projects = st_payload.get("projects") if isinstance(st_payload.get("projects"), list) else []
+        known_slugs = {str(p.get("slug") or "").strip().lower() for p in raw_known_projects if isinstance(p, dict)}
+        if project not in known_slugs and project != "tolkienai":
+            project_fell_back = True
+            project = "tolkienai"
+
+    handoff_filename = f"circle-handoff-{secrets.token_hex(4)}.md" if preset in ("sprint", "circle") else ""
+    worker_specs = _build_worker_specs(
+        raw_title, goal, preset, body.get("workers"), target_queue, handoff_filename
+    )
 
     steps: list[dict[str, Any]] = [
         {
@@ -1531,9 +1591,18 @@ def _dispatch_deploy(app, req, node, match) -> dict[str, Any]:
             "done": True,
         }
     ]
+    if project_fell_back:
+        steps.append(
+            {
+                "step": "project",
+                "label": f"That project wasn't recognized, so these tasks are filed under {project!r} instead.",
+                "done": True,
+            }
+        )
 
     created_jobs: list[dict[str, Any]] = []
     uploaded_count = 0
+    prev_job_id: int | None = None
 
     for idx, spec in enumerate(worker_specs, start=1):
         slug = _slugify(spec["title"], max_len=36)
@@ -1564,6 +1633,8 @@ def _dispatch_deploy(app, req, node, match) -> dict[str, Any]:
             "status": "queued" if approve_now else "draft",
             "notes": f"Deployed from TolkienAI ({preset} · {spec['role']})",
         }
+        if sequential_chain and prev_job_id is not None:
+            job_payload["depends_on_job_id"] = prev_job_id
         if prompt_path:
             job_payload["prompt_path"] = prompt_path
         else:
@@ -1603,6 +1674,16 @@ def _dispatch_deploy(app, req, node, match) -> dict[str, Any]:
                 raw_created = ap_data["job"]
 
         created_jobs.append(_normalize_job(raw_created))
+        prev_job_id = _safe_opt_int(raw_created.get("id"))
+
+    if sequential_chain:
+        steps.append(
+            {
+                "step": "sequence",
+                "label": "Chained each Kin to wait for the one before it to finish",
+                "done": True,
+            }
+        )
 
     steps.append(
         {
