@@ -9,8 +9,10 @@ from __future__ import annotations
 
 # Which leash paragraph each tool belongs to (the crew slice gives a bot a subset).
 TOOL_FAMILIES = {"list_files": "files", "read_file": "files", "write_file": "files",
-                 "run_command": "commands", "web_fetch": "web", "web_search": "web"}
-FAMILY_WORDS = {"files": "files in the workspace folder", "commands": "running commands", "web": "reading web pages"}
+                 "run_command": "commands", "web_fetch": "web", "web_search": "web",
+                 "network_tools": "network"}
+FAMILY_WORDS = {"files": "files in the workspace folder", "commands": "running commands", "web": "reading web pages",
+                "network": "network diagnostics"}
 
 PRIVATE_IDENTITY = "You are TolkienAI, a personal AI assistant."
 """The only system prompt a private turn carries: one identity line, no owner name, nothing else kept."""
@@ -81,10 +83,16 @@ _LEASH = {
         "   - Web: you can read a page {owner} linked, with a plain GET. You cannot post, fill in forms, "
         "log in, send data anywhere, or buy anything. If asked to, refuse briefly and say what you can do "
         "instead.\n"),
+    "network": (
+        "   - Network: on request you can run a fixed set of local network diagnostics (adapter configuration, "
+        "the routing table, active connections, the LAN neighbor table). Read-only: they send no network "
+        "traffic of their own. Every use asks {owner} for approval first, even though the checks are also "
+        "allowlisted; if denied, expired or blocked, nothing ran: say so and stop.\n"),
 }
 _NO_MEMORY = "   You cannot send messages on your own or remember things between conversations yet."
 
-TOOL_RAILS = _TOOL_RULES + _LEASH_HEAD + _LEASH["files"] + _LEASH["commands"] + _LEASH["web"] + _NO_MEMORY
+TOOL_RAILS = (_TOOL_RULES + _LEASH_HEAD + _LEASH["files"] + _LEASH["commands"] + _LEASH["web"]
+              + _LEASH["network"] + _NO_MEMORY)
 
 
 def system_prompt(owner: str, tools: bool = False) -> str:

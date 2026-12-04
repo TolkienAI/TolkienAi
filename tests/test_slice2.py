@@ -534,6 +534,56 @@ class CommandGateTests(unittest.TestCase):
         self.assertEqual(rig.call("list_files", rig.ctx(budget_left=False), path=".").status, "refused")
 
 
+# ---------------------------------------------------------------- network tools
+
+class NetworkToolsGateTests(unittest.TestCase):
+    HOST_VIEW_IDS = ["W05", "W06", "W07", "W08"] if WINDOWS else ["L12", "L13", "L14", "L15"]
+
+    def test_approved_network_tools_runs_every_host_view_form_once(self):
+        rig = Rig()
+        thread, seen = rig.decide_when_pending(True)
+        result = rig.call("network_tools")
+        thread.join()
+        self.assertEqual(result.status, "ok")
+        self.assertEqual([c["id"] for c in result.content["checks"]], self.HOST_VIEW_IDS)
+        for check in result.content["checks"]:
+            self.assertTrue(check["ran"], check["id"])
+            self.assertEqual(check["exit_code"], 0, check["id"])
+        action = "run network diagnostics (interfaces, routes, connections, LAN neighbors)"
+        self.assertEqual(seen["req"]["action"], action)
+        self.assertEqual(rig.events("approval_decided")[0]["decision"], "approved")
+        ended = rig.events("tool_result")[-1]
+        self.assertEqual(ended["forms_run"], self.HOST_VIEW_IDS)
+
+    def test_network_tools_always_asks_even_though_every_form_is_allowlisted(self):
+        # Every form it runs is also allowlisted (host-view, net:none beyond the diagnostic itself), so
+        # run_command would skip approval for each one — network_tools must not inherit that shortcut.
+        rig = Rig()
+        thread, seen = rig.decide_when_pending(True)
+        rig.call("network_tools")
+        thread.join()
+        self.assertEqual(len(rig.events("approval_requested")), 1)
+        decision = rig.events("policy_decision")[0]
+        self.assertEqual(decision["decision"], "approval_required")
+
+    def test_denied_network_tools_runs_nothing(self):
+        rig = Rig()
+        thread, seen = rig.decide_when_pending(False)
+        result = rig.call("network_tools")
+        thread.join()
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(rig.events("approval_decided")[0]["decision"], "denied")
+        ended = rig.events("tool_result")[-1]
+        self.assertEqual(ended["status"], "denied")
+        self.assertNotIn("forms_run", ended)
+
+    def test_undecided_network_tools_expires_to_no(self):
+        rig = Rig()
+        result = rig.call("network_tools", rig.ctx(approval_timeout_s=1))
+        self.assertEqual(result.status, "expired")
+        self.assertEqual(rig.events("approval_expired")[0]["decision"], "expired")
+
+
 # ---------------------------------------------------------------- audit log
 
 class AuditLogTests(unittest.TestCase):

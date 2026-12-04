@@ -175,6 +175,17 @@ class BotStoreTests(unittest.TestCase):
         with self.assertRaises(BotError):
             parse_tools(["read_file", 7])
 
+    def test_a_bot_with_network_tools_saves_and_an_unknown_tool_still_fails(self):
+        # Regression: the Windows client's "Network tools" ability sends exactly "network_tools" (Crew.cs);
+        # the service used to reject it as unknown because no matching tool existed server-side.
+        self.assertIn("network_tools", TOOL_NAMES)
+        bot = self.bots.add(name="Watchman", tools=["network_tools"])
+        self.assertEqual(bot["tools"], ["network_tools"])
+        self.assertEqual(parse_tools("network_tools"), ["network_tools"])
+        with self.assertRaises(BotError) as caught:
+            parse_tools(["network_tools", "sudo"])
+        self.assertIn("Unknown tool", str(caught.exception))
+
     def test_edit_changes_fields_and_the_id_never_moves(self):
         self.bots.add(name="Wren", role="drafts posts")
         bot, changed = self.bots.edit("WREN", {"name": "Wrenna", "role": "edits posts", "tools": "files",
