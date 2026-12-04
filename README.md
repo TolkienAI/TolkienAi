@@ -12,8 +12,6 @@ append-only audit log, and a token counter. The plan is `SPEC.md`.
   ✅/❌ approval buttons.
 - **Slice 2:** hands. Files, commands, and web fetch, each on a leash, with ask-first
   approvals and an audit log.
-- **Slice B:** the builder-driver. The service commissions Claude Code to build itself,
-  behind a merge gate.
 - **Slice 3:** the web face. Chat, token counter, approval buttons, and the audit log on
   a page, for paired devices on the tailnet.
 - **Crew slice (backend):** the chief plus user-defined bots. Each bot has a role, an
@@ -74,30 +72,6 @@ when it is done.
   no bot spent.
 - **Abliterated brains:** a bot preferring one needs the warning confirmed for every
   single task.
-
-## Builds — the service commissions Claude Code to build itself (Slice B)
-
-The chief is the agent; Claude Code (the owner's existing Claude subscription, on this
-machine) is its builder. A build runs in a sealed staging copy of this repo, the chief
-checks the result with scripts — never the builder's word — and **nothing reaches this
-repo or the running service without approval**.
-
-| Command | What it does |
-|---|---|
-| `tolkienai build <prompt-file> [--slice NAME]` | Commission a build. Refuses if this repo has uncommitted changes. Returns at once; the build runs in the background. |
-| `tolkienai builds` | List builds with status and merge state. `--limit N` shows only the N most recent. |
-| `tolkienai builds <id>` | One build: status, real PID, log tail, model, usage, checks, diff stat, report summary. `--diff` prints the full diff, `--json` the raw record. |
-| `tolkienai builds approve <id>` / `deny <id>` | The merge gate. Yes = merge, commit, restart the service, roll back if it does not come back healthy. No, or no answer in 10 minutes = nothing happens. (`tolkienai approve <request-id>` does the same thing — one queue, several doors.) |
-| `tolkienai builds request <id>` | Ask again after a request expired. |
-| `tolkienai build <prompt-file> --slice NAME --resume <id>` | Continue a build that stopped on the Claude usage limit (or failed), in its kept staging copy. |
-| `tolkienai builds discard <id>` | Remove a finished, unmerged build's staging copy now (otherwise kept 24 hours after a no). |
-| `tolkienai builds usage` | Builder usage — kept apart from the brain token counter. A build the chief had to stop is still counted, from its session transcript. |
-| `tolkienai build <prompt-file> --min-minutes N` | A build cannot outlive Claude Code's sign-in pass, so by default one only starts with at least 2 hours left on it. For a job known to be short, lower that floor for this one build (5 minutes or more). |
-
-A build ends as `passed`, `failed` (the failing check is named), `limit` (Claude's
-5-hour window ran out — not a failure, resume it after the reset) or `blocked` (it never
-ran, or ran on the wrong model). Builder runs share the Claude 5-hour window with the
-owner's own Claude Code sessions.
 
 ## The web face (Slice 3)
 
