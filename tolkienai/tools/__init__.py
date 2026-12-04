@@ -73,6 +73,12 @@ SPECS = [
                            "it opens no page (use web_fetch for that) and cannot log in or buy anything. Quote the "
                            "URL you relied on. Never put passwords or keys in the query.",
              _obj({"query": {"type": "string", "description": "What to search for, in plain words."}}, ["query"])),
+    ToolSpec("network_tools", "Run the owner's machine's fixed set of local network diagnostics (adapter/interface "
+                              "configuration, the routing table, active connections, and the LAN neighbor table) "
+                              "and report them back. Read-only: these checks send no network traffic of their own "
+                              "beyond what the operating system already tracks. Every use asks the owner for "
+                              "approval first, even though each check is also on the allowlist.",
+             _obj({}, [])),
 ]
 _ARGS = {spec.name: (set(spec.parameters["properties"]), set(spec.parameters["required"])) for spec in SPECS}
 
@@ -123,7 +129,8 @@ class ToolGate:
         self._redact = redact or (lambda text: text)
         self._handlers = {"list_files": self._list_files, "read_file": self._read_file,
                           "write_file": self._write_file, "run_command": self._run_command,
-                          "web_fetch": self._web_fetch, "web_search": self._web_search}
+                          "web_fetch": self._web_fetch, "web_search": self._web_search,
+                          "network_tools": self._network_tools}
         # Told about every finished tool call (name, args, context, status, result) — e.g. the Artifacts
         # plugin noting which turn wrote which file. A listener can never change or stop a result.
         self.listeners: list = []
@@ -257,13 +264,17 @@ class ToolGate:
             return self.commands_enabled and self.allowlist.match(args["command"]) is None
         if name == "web_fetch":
             return self.owner_linked_only and normalise(args["url"].strip()) not in linked_urls(ctx.owner_texts)
+        if name == "network_tools":
+            return True  # it always asks on its own; the bot-setting "ask every time" adds no second question
         return False
 
     _ASK_EFFECTS = {"list_files": "lists one folder inside the workspace folder; nothing is changed",
                     "read_file": "reads one file inside the workspace folder; nothing is changed",
                     "write_file": "creates or overwrites one file inside the workspace folder",
                     "web_fetch": "one read-only GET; no cookies, no login, no form data",
-                    "web_search": "sends the query text to a search engine; read-only, opens no page"}
+                    "web_search": "sends the query text to a search engine; read-only, opens no page",
+                    "network_tools": "reads local network interfaces, routes, active connections and the LAN "
+                                     "neighbor table; sends no network traffic of its own"}
 
     def _ask_first(self, name: str, args: dict, ctx: ToolContext, base: dict, extra: dict) -> tuple[str, dict]:
         """The owner asked to approve every use of this tool by this bot: ask, and run it once on a yes.
@@ -304,6 +315,8 @@ class ToolGate:
             return f"GET {_no_credentials(args.get('url'))}"
         if name == "web_search":
             return f"search the web for: {str(args.get('query'))[:200]}"
+        if name == "network_tools":
+            return "run network diagnostics (interfaces, routes, connections, LAN neighbors)"
         if name in self._extra:
             try:
                 return str(self._extra[name]["action"](args))
@@ -515,6 +528,42 @@ class ToolGate:
         return "ok", {"query": found["query"], "provider": found["provider"], "count": found["count"],
                       "results": found["results"], "text": "\n".join(lines)[: self.max_result_chars],
                       "note": _UNTRUSTED + " Snippets come from third-party pages."}
+
+    # -- network tools ---------------------------------------------------------------
+    def _network_tools(self, args, ctx, base, extra):
+        """Runs the platform's own host-view network diagnostics (the allowlist forms tagged
+        'host-view': adapter configuration, routing table, connections, LAN neighbor table).
+        Every use asks the owner first, even though each check is also on the allowlist and
+        would otherwise run unasked — this ability's own promise is "with your approval"."""
+        forms = [f for f in self.allowlist.forms if f.net == "host-view"]
+        action = "run network diagnostics (interfaces, routes, connections, LAN neighbors)"
+        if not forms:
+            extra["decision"] = "refused"
+            return "refused", {"error": "No network diagnostics are available on this platform right now "
+                                        "(the allowlist has none usable here)."}
+        why = "network diagnostics ask for your approval every time, by this ability's own design"
+        self.audit.write("policy_decision", **base, action=action, decision="approval_required", why=why)
+        closed = self._ask_owner(kind="network_tools", action=action, why=why, agent_reason="",
+                                 effects="reads local network interfaces, routes, active connections and the "
+                                         "LAN neighbor table; sends no network traffic of its own", ctx=ctx,
+                                 base=base, extra=extra)
+        if closed["status"] != "running":
+            return self._not_approved(closed, "network diagnostics")
+        if closed["action"] != action:  # the approval is for one exact action
+            self.approvals.finish(closed["id"], "refused: action mismatch")
+            extra["decision"] = "refused"
+            return "blocked", {"error": "The approved action did not match this request. Nothing ran."}
+        checks = []
+        for form in forms:
+            outcome = self.runner.run_form(form)
+            checks.append({"id": form.id, "command": form.command, "purpose": form.purpose,
+                           "ran": outcome.ran, "exit_code": outcome.exit_code,
+                           "stdout": clean_text(outcome.stdout)[: self.max_result_chars] or "(empty)",
+                           "stderr": clean_text(outcome.stderr)[: self.max_result_chars // 4] or "(empty)"})
+        self.approvals.finish(closed["id"], "ran")
+        extra.update(forms_run=[c["id"] for c in checks], allowlist_id=",".join(c["id"] for c in checks),
+                     policy_version=self.allowlist.version)
+        return "ok", {"checks": checks, "note": _UNTRUSTED}
 
 
 __all__ = ["SPECS", "ToolContext", "ToolGate", "describe"]
