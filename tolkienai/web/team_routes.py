@@ -14,6 +14,9 @@
              DELETE /api/v1/team/invites/<id>          owner only: withdraw an invite
              DELETE /api/v1/team/members/<id>          owner only: remove a member (their devices are unpaired)
              PUT    /api/v1/bots/<id>/access           {"mode": owner|team|members, "members": [ids]} owner only
+             POST   /api/v1/team/memory/<id>/forget    owner only: remove a fact and block it from ever relearning
+             GET    /api/v1/team/memory/forgotten      owner only: the texts currently blocked from relearning
+             POST   /api/v1/team/memory/forgotten/allow {"text"} owner only: let a forgotten text be shared again
 
 Every route needs a paired device with the route's capability, and every handler then asks WHO the device is:
 a device linked to a member is that member; a device the team does not know was paired by the owner on the
@@ -220,6 +223,28 @@ def _memory_prune(app, req, node, match):
     return {"pruned": fact["id"]}
 
 
+def _memory_forget(app, req, node, match):
+    person = _owner(app, node)
+    fact = _team(app).memory.forget(match.group(1), person=person)
+    app._record("team_memory_forgotten", node, fact=fact["id"], by=person["id"], author=fact["by"])
+    return {"forgotten": fact["id"]}
+
+
+def _memory_forgotten_list(app, req, node, match):
+    _owner(app, node)
+    blocked = _team(app).memory.forgotten()
+    app._record("team_memory_forgotten_read", node, blocked=len(blocked))
+    return {"forgotten": blocked, "count": len(blocked)}
+
+
+def _memory_allow(app, req, node, match):
+    person = _owner(app, node)
+    body = app._body(req)
+    entry = _team(app).memory.allow(body.get("text"), person=person)
+    app._record("team_memory_allowed", node, by=person["id"], chars=len(entry["text"]))
+    return {"allowed": entry["key"]}
+
+
 # -- group threads ----------------------------------------------------------------------------
 
 def _threads_list(app, req, node, match):
@@ -265,6 +290,12 @@ TEAM_ROUTES = [
     route("GET", r"/api/v1/team/memory", "chat", _guarded(_memory_get), "the team's shared facts"),
     route("POST", r"/api/v1/team/memory", "chat", _guarded(_memory_add), "share one fact with the team"),
     route("DELETE", r"/api/v1/team/memory/(tm-[0-9a-f]{8})", "chat", _guarded(_memory_prune), "remove a team fact"),
+    route("POST", r"/api/v1/team/memory/(tm-[0-9a-f]{8})/forget", "approvals", _guarded(_memory_forget),
+          "forget a team fact for good (owner)"),
+    route("GET", r"/api/v1/team/memory/forgotten", "approvals", _guarded(_memory_forgotten_list),
+          "texts blocked from being relearned (owner)"),
+    route("POST", r"/api/v1/team/memory/forgotten/allow", "approvals", _guarded(_memory_allow),
+          "let a forgotten text be shared again (owner)"),
     route("GET", r"/api/v1/threads", "chat", _guarded(_threads_list), "your group threads"),
     route("POST", r"/api/v1/threads", "chat", _guarded(_threads_create), "start a group thread"),
     route("GET", r"/api/v1/threads/(th-[0-9a-f]{8})", "chat", _guarded(_thread_get), "one group thread"),

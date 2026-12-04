@@ -394,6 +394,54 @@ class TeamMemoryTests(unittest.TestCase):
                                       token=stranger)[0], 403)
         self.assertEqual(self.rig.err("GET", "/api/v1/team/memory", token=None)[0], 401)
 
+    def test_forgetting_a_fact_blocks_it_from_ever_being_relearned(self):
+        fact = self.add("Dad's secret snack stash is in the garage.", self.dad).json()["fact"]["id"]
+        self.rig.ok("POST", f"/api/v1/team/memory/{fact}/forget")                     # owner
+        self.assertEqual(self.rig.ok("GET", "/api/v1/team/memory")["facts"], [])      # gone, like a prune
+        refused = self.add("Dad's secret snack stash is in the garage.", self.mom)
+        self.assertEqual(refused.status, 403)
+        refused_recase = self.add("DAD'S SECRET snack stash is in the garage.", self.dad)
+        self.assertEqual(refused_recase.status, 403)                                  # blocked case-insensitively
+
+    def test_only_the_owner_can_forget_or_list_or_allow(self):
+        fact = self.add("Mom's fact", self.mom).json()["fact"]["id"]
+        self.assertEqual(self.rig.err("POST", f"/api/v1/team/memory/{fact}/forget", token=self.dad.token),
+                         (403, "forbidden"))
+        self.rig.ok("POST", f"/api/v1/team/memory/{fact}/forget")
+        self.assertEqual(self.rig.err("GET", "/api/v1/team/memory/forgotten", token=self.dad.token)[0], 403)
+        self.assertEqual(self.rig.err("POST", "/api/v1/team/memory/forgotten/allow", {"text": "Mom's fact"},
+                                      token=self.dad.token)[0], 403)
+
+    def test_forgetting_an_unknown_fact_is_not_found(self):
+        self.assertEqual(self.rig.err("POST", "/api/v1/team/memory/tm-00000000/forget")[0], 404)
+
+    def test_a_plain_prune_does_not_block_relearning_only_forget_does(self):
+        fact = self.add("Trash goes out Tuesday.", self.dad).json()["fact"]["id"]
+        self.rig.ok("DELETE", f"/api/v1/team/memory/{fact}")                          # plain prune
+        self.assertEqual(self.add("Trash goes out Tuesday.", self.mom).status, 200)   # freely relearned
+
+    def test_the_owner_can_allow_a_forgotten_fact_back(self):
+        fact = self.add("The spare key is under the mat.", self.dad).json()["fact"]["id"]
+        self.rig.ok("POST", f"/api/v1/team/memory/{fact}/forget")
+        self.assertEqual(self.add("The spare key is under the mat.", self.mom).status, 403)
+        blocked = self.rig.ok("GET", "/api/v1/team/memory/forgotten")["forgotten"]
+        self.assertEqual([b["text"] for b in blocked], ["The spare key is under the mat."])
+        self.rig.ok("POST", "/api/v1/team/memory/forgotten/allow", {"text": "the spare key is under the mat."})
+        self.assertEqual(self.rig.ok("GET", "/api/v1/team/memory/forgotten")["forgotten"], [])
+        self.assertEqual(self.add("The spare key is under the mat.", self.mom).status, 200)
+
+    def test_allowing_a_text_that_was_never_forgotten_is_not_found(self):
+        self.assertEqual(self.rig.err("POST", "/api/v1/team/memory/forgotten/allow", {"text": "never said"})[0], 404)
+
+    def test_forget_and_allow_are_audit_logged_without_the_fact_text(self):
+        fact = self.add("A forgettable family fact", self.dad).json()["fact"]["id"]
+        self.rig.ok("POST", f"/api/v1/team/memory/{fact}/forget")
+        self.rig.ok("GET", "/api/v1/team/memory/forgotten")
+        self.rig.ok("POST", "/api/v1/team/memory/forgotten/allow", {"text": "A forgettable family fact"})
+        events = {r["event"] for r in self.rig.events()}
+        self.assertTrue({"team_memory_forgotten", "team_memory_forgotten_read", "team_memory_allowed"} <= events)
+        self.assertNotIn("forgettable family fact", json.dumps(self.rig.events()))
+
 
 # ---------------------------------------------------------------- group threads and handoffs
 
