@@ -83,6 +83,7 @@ from ..prompts import TOOL_FAMILIES
 from ..tools import SPECS
 from ..tools.files import JailError, Workspace
 from ..nodes import NodeError, NodeStore
+from ..plugins.skillpack import PackImporter
 from ..safety import BrainBlocked
 from ..sessions import SessionError
 from ..storage import StorageError
@@ -256,6 +257,7 @@ class WebApp:
         self._in_flight: set[str] = set()            # session ids with a turn running
         self.commands = CustomCommands(self.crew.bots.path.parent / "commands.json")
         self.skill_importer = SkillImporter()
+        self.pack_importer = PackImporter()
         self.templates = TemplateStore(user_dir=self.crew.bots.path.parent / "templates")
         self.template_importer = TemplateImporter()
         self.webhooks = WebhookStore(self.crew.bots.path.parent / "webhooks.json")

@@ -596,6 +596,22 @@ paired-device check.
   "bytes", "installed_in": [bot ids], "shadows": [origins]?}`. `available` is false for a skill from a
   switched-off plugin. Sources, highest first: `~/.tolkienai/skills/`, switched-on local plugins, the
   repo's `skills/`. A skill is text only; it never adds a tool or a permission.
+- `imported` on a skill says it came from a pack (below).
+
+**Imported skill packs** (Cline / Claude Code format: `SKILL.md` + `scripts/` + `references/`):
+
+- `POST /api/v1/skills/import` (`approvals`) `{"repo": "owner/repo/folder"}` (or the github.com address) →
+  `{"ok", "skill", "notes": [text]}`. Downloads one pack at one commit, runs the security scan, writes it to the
+  owner library. Installs nothing; nothing in a pack is ever run. `409` if the name is taken by another skill.
+- `GET /api/v1/skills/{name}` of an imported skill also has `source`, `commit`, `license {id, from}`,
+  `permissions [{id, text, answer: "yes"|"no"|"not stated", from: "source"|"owner"|null, stated}]`,
+  `needs_answers`, `other_tools`, `scan {result: "clean"|"warnings"|"blocked", files_checked, findings}`,
+  `review {sable: "pending"}`, `files`, `digest`. An app shows the permission list from this before install.
+- `POST /api/v1/skills/{name}/permissions` (`approvals`) `{"answers": {"network": false, …}}` — only for what
+  the source did not state. Ids: `files_read`, `files_write`, `commands`, `network`, `secrets`.
+- Install is the same route: `{"bot", "confirm": true, "digest"}`. `409` (with the list in words) while an
+  answer is missing or without confirm and the current digest, or if the files changed since the scan; `403`
+  if the scan blocked it. The list describes the skill and grants nothing. A re-import clears the answers.
 
 ### 11.3 Code plugins from Git **(added at the merge, 0.6.0 — owner decision: allow)**
 
