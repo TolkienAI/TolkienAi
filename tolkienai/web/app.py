@@ -64,6 +64,7 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ from .. import __version__, logs, paths
 from ..approvals import ApprovalError
 from ..audit import AuditError
 from ..brains import BrainError
-from ..crew import CHIEF_ID, BotError, Crew, CrewError, TaskError, WarningNeeded, parse_tools
+from ..crew import CHIEF_ID, DONE, FAILED, BotError, Crew, CrewError, TaskError, WarningNeeded, parse_tools
 from ..crew import settings as bot_settings
 from ..crew.bots import DEFAULT_CHIEF_SOUL, PALETTE, can_use
 from ..crew.routines import RoutineError
@@ -118,6 +119,11 @@ _BOT_TASKS_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/tasks$")
 _BOT_CONSULT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/consult$")
 _BOT_SPEAK_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/speak$")
 _TASK_EVENTS_PATH = re.compile(r"^/api/v1/tasks/([^/]+)/events$")
+_TASK_EVENTS_POLL_S = 0.1          # how often the stream re-checks the task record for a change
+_TASK_EVENTS_KEEPALIVE_S = 15.0    # a comment frame sent when nothing changed, so proxies keep the
+                                   # connection open
+_TASK_EVENTS_MAX_S = 600.0         # a cap on one connection's life; the client reconnects (same
+                                   # fallback the old 501 already told callers to expect)
 _BOT_PART_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/(usage|history|skills|skills/import|avatar|memory|"
                             r"memory/topics|memory/logs|memory/changes)$")
 _BOT_SKILL_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/skills/([a-z0-9][a-z0-9._-]{0,47})$")
@@ -940,17 +946,38 @@ class WebApp:
         return _json(200, {"ok": True, "deleted": removed["id"]})
 
     def _task_events(self, req: Request, node: dict, task_id: str) -> Response:
-        """Item #47: a live task-progress stream. Checked against the task model (TaskStore.progress()
-        already keeps a capped, timestamped note list per task -- the data a stream would push exists), but
-        this service's HTTP layer answers each request with one complete body (`Response.body: bytes`); there
-        is no chunked/streaming primitive anywhere in `handle()`/`_route()` for an actual SSE push. Building
-        that is a change to the request-handling pipeline itself, not to this route -- out of reach for this
-        pass. 501, matching the client's documented fallback, rather than a route that silently never streams."""
-        raise ApiError(501, "not_implemented",
-                       "Live task events (server-push) aren't built yet -- this service answers each HTTP "
-                       "request with one complete response, not a stream. Poll the task instead: its "
-                       "progress notes are returned with the task itself (POST .../tasks and the chief's own "
-                       "task calls both return the task's current `progress` list).")
+        """Item #47: a live task-progress stream, modeled on the dispatch bridge's own job-events push
+        (`dispatch_routes._dispatch_job_events`): a `Response.stream` generator, held open by `service.py`'s
+        chunked-write path. 404s here, before the stream opens, if there is no such task."""
+        self._crew_call(self.crew.tasks.get, task_id)
+        return Response(200, b"", "text/event-stream; charset=utf-8",
+                        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+                        stream=partial(self._task_event_frames, task_id))
+
+    def _task_event_frames(self, task_id: str) -> Generator[bytes, None, None]:
+        """One `event: task` frame each time the task's record changes, until it ends (`done`/`failed`) or
+        the connection's time is up. A closed stream is the signal to reconnect -- GET the same path again."""
+        sent = None
+        deadline = time.monotonic() + _TASK_EVENTS_MAX_S
+        last_sent_at = time.monotonic()
+        while True:
+            try:
+                task = self.crew.tasks.get(task_id)
+            except TaskError:
+                return                               # the task was removed under us; nothing more to say
+            view = self._task_view(task)
+            if view != sent:
+                yield ("event: task\ndata: " + json.dumps(view, ensure_ascii=False) + "\n\n").encode("utf-8")
+                sent, last_sent_at = view, time.monotonic()
+            if task["status"] in (DONE, FAILED):
+                return                                # nothing left will change; the client reconnects for a new task
+            now = time.monotonic()
+            if now >= deadline:
+                return
+            if now - last_sent_at >= _TASK_EVENTS_KEEPALIVE_S:
+                yield b": keepalive\n\n"
+                last_sent_at = now
+            time.sleep(_TASK_EVENTS_POLL_S)
 
     def _bot_task(self, req: Request, node: dict, bot_id: str) -> Response:
         body = self._body(req)
