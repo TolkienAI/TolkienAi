@@ -1231,16 +1231,18 @@ The events that can be delivered are the ones the service writes through its own
 
 Events the service writes to the audit log by other paths (a usage-period reset, a build merge, a plugin setup) do not fire hooks. Creating or deleting a hook is itself one of these events, so an "out" hook subscribed to `webhook_added` (or `*`) sees hooks made after it, never itself.
 
-## 31. `GET /api/v1/tasks/{id}/events` — live task progress — LIVE, answers 501 (item #47) **(added)**
+## 31. `GET /api/v1/tasks/{id}/events` — live task progress — LIVE, real server-push (item #47) **(added)**
 
-The route exists and is behind pairing: it is one of the `/api/v1` calls, so it needs a paired device's bearer token, and the device must carry the `chat` capability. A team member's device is refused (403 `forbidden`) — it is not one of their routes. A webhook secret does not stand in for a device token here; the only unauthenticated webhook call is `POST /api/v1/webhooks/in/{id}`.
+The route is behind pairing like every other `/api/v1` call: it needs a paired device's bearer token, and the device must carry the `chat` capability. A team member's device is refused (403 `forbidden`) — it is not one of their routes. A webhook secret does not stand in for a device token here; the only unauthenticated webhook call is `POST /api/v1/webhooks/in/{id}`. There is no such task: 404 `not_found`, before the stream opens.
 
-It answers `501 not_implemented` with the usual error shape:
+It answers `200` with `Content-Type: text/event-stream`, `Cache-Control: no-store`, and holds the connection open — the same `Response.stream` primitive the dispatch bridge's own job-events push already used (`dispatch_routes._dispatch_job_events`; the service's chunked-write path for it is `service.py`'s `_Handler._serve`). Each time the task's record changes, one frame is pushed:
 
 ```
-{"ok": false, "error": "Live task events (server-push) aren't built yet -- this service answers each HTTP request with one complete response, not a stream. Poll the task instead: its progress notes are returned with the task itself (POST .../tasks and the chief's own task calls both return the task's current `progress` list).", "code": "not_implemented"}
+event: task
+data: {"id": "...", "status": "running", "bot": "wren", ..., "progress": [{"at": "...", "note": "Wren started"}, ...], ...}
+
 ```
 
-The data a stream would push already exists — `TaskStore.progress()` keeps a capped, timestamped note list per task — but this service's HTTP layer answers each request with one complete body (`Response.body: bytes`), and `handle()`/`_route()` have no chunked or streaming primitive to hold an SSE response open. Building one is a change to the request-handling pipeline, not to this route.
+`data` is the same shape `GET /api/v1/bots/{id}`'s `tasks` list already uses (every `_TASK_VIEW` field — `status`, `progress`, `result`, `error`, and the rest). The first frame is the task's current state at the moment the stream opens, even if nothing has changed since. A `: keepalive` comment frame is sent if 15 s pass with nothing new, so proxies do not time the connection out. The stream closes itself once the task reaches `done` or `failed` (its final state is the last frame), or after 10 minutes, whichever comes first — a closed connection is simply a signal to reconnect with the same `GET`, same as any client already does for a dropped poll.
 
-Clients read 501 as "poll instead": `GET /api/v1/bots/{id}` every 5 s (section 6), where each task carries its `status` and current `progress` list. The same entries come back from the task-creating calls. Code: `tolkienai/web/app.py` (`_task_events`, `_TASK_EVENTS_PATH`); the note list is `TaskStore.progress()` in `tolkienai/crew/tasks.py`.
+Clients that would rather poll still can: `GET /api/v1/bots/{id}` every 5 s (section 6) carries the same `status`/`progress` on each task, and the task-creating calls return the same fields. Code: `tolkienai/web/app.py` (`_task_events`, `_task_event_frames`, `_TASK_EVENTS_PATH`); the note list is `TaskStore.progress()` in `tolkienai/crew/tasks.py`.

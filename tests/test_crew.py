@@ -925,16 +925,46 @@ class CrewApiTests(unittest.TestCase):
         self.assertEqual([(e["event"], e["decided_by"]) for e in rig.events() if e["event"].startswith("bot_")],
                          [("bot_created", f"node:{node}"), ("bot_edited", f"node:{node}")])
 
-    def test_task_events_stream_is_not_yet_built(self):
-        # Item #47: no server-push primitive exists in this HTTP layer yet (Response.body is one
-        # complete bytes object, not a stream), so this route is an honest 501, not a silent gap.
+    def test_task_events_stream_pushes_progress_then_closes_when_done(self):
+        # Item #47: a real SSE push now, modeled on the dispatch bridge's job-events stream.
         rig = self.rig
         rig.bot()
         sent = rig.call("POST", "/api/v1/bots/wren/tasks", {"text": "draft the post", "session_id": "android-main"})
         task_id = sent.json()["task"]["id"]
         resp = rig.call("GET", f"/api/v1/tasks/{task_id}/events")
-        self.assertEqual(resp.status, 501)
-        self.assertEqual(resp.json()["code"], "not_implemented")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.content_type, "text/event-stream; charset=utf-8")
+        self.assertEqual(resp.headers["Cache-Control"], "no-store")
+        gen = resp.stream()
+        frames = [next(gen)]                             # the queued snapshot, sent the moment the stream opens
+        rig.in_background(task_id)                       # the crew loop claims and finishes it concurrently
+        for _ in range(200):
+            try:
+                frames.append(next(gen))
+            except StopIteration:
+                break
+        else:
+            self.fail("the task-events stream never closed")
+        events = [json.loads(f.split(b"data: ", 1)[1]) for f in frames if f.startswith(b"event: task\n")]
+        self.assertEqual(events[0]["status"], "queued")
+        self.assertEqual(events[-1]["status"], "done")
+        self.assertEqual(events[-1]["result"], "Here is the draft.")
+
+    def test_task_events_404s_for_no_such_task_before_the_stream_opens(self):
+        rig = self.rig
+        resp = rig.call("GET", "/api/v1/tasks/no-such-task/events")
+        self.assertEqual(resp.status, 404)
+        self.assertEqual(resp.json()["code"], "not_found")
+
+    def test_task_events_refuses_a_device_without_the_chat_capability(self):
+        rig = self.rig
+        rig.bot()
+        sent = rig.call("POST", "/api/v1/bots/wren/tasks", {"text": "draft the post", "session_id": "android-main"})
+        task_id = sent.json()["task"]["id"]
+        rig.pair("status-only device", capabilities=["status"])
+        resp = rig.call("GET", f"/api/v1/tasks/{task_id}/events")
+        self.assertEqual(resp.status, 403)
+        self.assertEqual(resp.json()["code"], "forbidden")
 
     def test_assign_a_task_from_the_app_end_to_end(self):
         rig = self.rig
