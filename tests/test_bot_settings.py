@@ -12,17 +12,21 @@ import base64
 import json
 import os
 import stat
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from tests.support import touch_cmd, assert_private, link_to_file, link_to_dir  # noqa: E402
 from unittest import mock
 
 from tests.test_crew import CrewRig, RecordingBrain
+from tolkienai import voice
 from tolkienai.crew import settings as S
 from tolkienai.crew.routines import RoutineStore, describe, next_run
 from tolkienai.crew.settings import BotFiles, SettingsError, SkillImporter, mentions, parse_repo, parse_skill
 from tolkienai.custom_commands import CustomCommands, expand
 from tolkienai.prompts import system_prompt
+from tolkienai.secrets import Secrets
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
 SECTIONS = {"identity", "soul", "model", "permissions", "access", "voice"}
@@ -656,6 +660,72 @@ class AvatarApiTests(unittest.TestCase):
         self.assertEqual(rig.err("GET", "/api/v1/bots/wren/avatar"), (404, "not_found"))
         self.assertEqual([e["event"] for e in rig.events() if e["event"].startswith("bot_avatar")],
                          ["bot_avatar_uploaded", "bot_avatar_removed"])
+
+
+# ------------------------------------------------------------------ voice (ElevenLabs text-to-speech)
+
+def _give_elevenlabs_key(rig, key="sk-test-only-0001"):
+    path = Path(tempfile.mkdtemp()) / "secrets.env"
+    path.write_text(f"ELEVENLABS_API_KEY={key}\n")
+    path.chmod(0o600)
+    rig.agent.secrets = Secrets(path)
+
+
+class VoiceSpeakApiTests(unittest.TestCase):
+    def test_playback_is_unavailable_without_a_key_and_speak_falls_back(self):
+        rig = SettingsRig()
+        rig.bot()
+        playback = rig.ok("GET", "/api/v1/bots/wren")["voice"]["playback"]
+        self.assertEqual((playback["available"], playback["provider"]), (False, None))
+        self.assertEqual(rig.err("POST", "/api/v1/bots/wren/speak", {"text": "hello"}),
+                         (503, "voice_unavailable"))
+
+    def test_playback_is_available_once_a_key_is_configured(self):
+        rig = SettingsRig()
+        rig.bot()
+        _give_elevenlabs_key(rig)
+        playback = rig.ok("GET", "/api/v1/bots/wren")["voice"]["playback"]
+        self.assertEqual((playback["available"], playback["provider"]), (True, "elevenlabs"))
+
+    def test_speak_returns_audio_bytes_from_the_configured_provider(self):
+        rig = SettingsRig()
+        rig.bot()
+        _give_elevenlabs_key(rig)
+        with mock.patch.object(voice, "synthesize", return_value=b"FAKE-MP3-BYTES") as synth:
+            answer = rig.call("POST", "/api/v1/bots/wren/speak", {"text": "hello there"})
+        self.assertEqual((answer.status, answer.content_type, answer.body), (200, "audio/mpeg", b"FAKE-MP3-BYTES"))
+        synth.assert_called_once()
+        self.assertEqual(synth.call_args.kwargs.get("voice_id"), "")
+
+    def test_speak_uses_the_bots_own_voice_id_when_set(self):
+        rig = SettingsRig()
+        rig.bot()
+        _give_elevenlabs_key(rig)
+        rig.ok("PUT", "/api/v1/bots/wren", {"voice": {"voice": "custom-voice-id"}})
+        with mock.patch.object(voice, "synthesize", return_value=b"X") as synth:
+            rig.call("POST", "/api/v1/bots/wren/speak", {"text": "hi"})
+        _, kwargs = synth.call_args
+        self.assertEqual(kwargs.get("voice_id"), "custom-voice-id")
+
+    def test_speak_rejects_empty_text_before_calling_the_provider(self):
+        rig = SettingsRig()
+        rig.bot()
+        _give_elevenlabs_key(rig)
+        with mock.patch.object(voice, "synthesize") as synth:
+            self.assertEqual(rig.err("POST", "/api/v1/bots/wren/speak", {"text": "  "}), (400, "bad_request"))
+        synth.assert_not_called()
+
+    def test_an_elevenlabs_failure_falls_back_cleanly_and_never_breaks_the_route(self):
+        rig = SettingsRig()
+        rig.bot()
+        _give_elevenlabs_key(rig)
+        with mock.patch.object(voice, "synthesize", side_effect=voice.VoiceError("ElevenLabs rejected the key")):
+            self.assertEqual(rig.err("POST", "/api/v1/bots/wren/speak", {"text": "hi"}), (502, "voice_failed"))
+
+    def test_speak_404s_for_a_bot_that_does_not_exist(self):
+        rig = SettingsRig()
+        _give_elevenlabs_key(rig)
+        self.assertEqual(rig.err("POST", "/api/v1/bots/ghost/speak", {"text": "hi"}), (404, "not_found"))
 
 
 # ------------------------------------------------------------------ usage and history

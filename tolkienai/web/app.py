@@ -23,7 +23,7 @@ Who may call what:
     approvals   POST /api/v1/plugins/<id>/enable|disable · POST /api/v1/skills/<name>/install
   the crew (Crew slice):
     chat        GET /api/v1/bots · GET /api/v1/bots/<id> · POST /api/v1/bots/<id>/tasks
-                POST /api/v1/bots/<id>/consult
+                POST /api/v1/bots/<id>/consult · POST /api/v1/bots/<id>/speak
     approvals   POST /api/v1/bots · PATCH /api/v1/bots/<id> · GET /api/v1/review
   a bot's settings and files, commands, library, routines (bot-settings slice):
     chat        GET /api/v1/bots/<id>/{usage,history,skills,skills/<name>,avatar,memory,memory/topics,
@@ -81,6 +81,7 @@ from ..crew.templates import TemplateError, TemplateImporter, TemplateStore
 from ..custom_commands import CommandError, CustomCommands
 from ..prompts import TOOL_FAMILIES
 from ..tools import SPECS
+from .. import voice as tts
 from ..tools.files import JailError, Workspace
 from ..nodes import NodeError, NodeStore
 from ..plugins.skillpack import PackImporter
@@ -115,6 +116,7 @@ _BUILD_PATH = re.compile(r"^/api/v1/builds/(build-\d{8}-[a-z0-9][a-z0-9.\-]{0,40
 _BOT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})$")
 _BOT_TASKS_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/tasks$")
 _BOT_CONSULT_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/consult$")
+_BOT_SPEAK_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/speak$")
 _TASK_EVENTS_PATH = re.compile(r"^/api/v1/tasks/([^/]+)/events$")
 _BOT_PART_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/(usage|history|skills|skills/import|avatar|memory|"
                             r"memory/topics|memory/logs|memory/changes)$")
@@ -133,7 +135,7 @@ _MEMBER_ROUTES = (
     ("DELETE", re.compile(r"^/api/v1/pair$")),
     ("POST", re.compile(r"^/api/v1/chat$")), ("GET", re.compile(r"^/api/v1/chat/history$")),
     ("GET", re.compile(r"^/api/v1/sessions$")), ("GET", re.compile(r"^/api/v1/bots$")),
-    ("GET", _BOT_PATH), ("GET", _BOT_AVATAR_PATH), ("POST", _BOT_TASKS_PATH),
+    ("GET", _BOT_PATH), ("GET", _BOT_AVATAR_PATH), ("POST", _BOT_TASKS_PATH), ("POST", _BOT_SPEAK_PATH),
     ("GET", re.compile(r"^/api/v1/settings/notifications$")),
 )
 _OTHERS_ACTIVITY = ("last_activity", "thread_count", "tasks", "usage", "status")   # a bot card's whole-team view
@@ -449,6 +451,9 @@ class WebApp:
         match = _BOT_CONSULT_PATH.match(path)
         if match and method == "POST":
             return self._bot_consult(req, self._node(req, "chat"), match.group(1))
+        match = _BOT_SPEAK_PATH.match(path)
+        if match and method == "POST":
+            return self._bot_speak(req, self._node(req, "chat"), match.group(1))
         match = _TASK_EVENTS_PATH.match(path)
         if match and method == "GET":
             return self._task_events(req, self._node(req, "chat"), match.group(1))
@@ -463,6 +468,7 @@ class WebApp:
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
         if path.startswith("/api/") and any(path == known or _APPROVAL_PATH.match(path) or _BUILD_PATH.match(path)
                                             or _BOT_PATH.match(path) or _BOT_TASKS_PATH.match(path) or _BOT_CONSULT_PATH.match(path)
+                                            or _BOT_SPEAK_PATH.match(path)
                                             or _BOT_PART_PATH.match(path) or _BOT_SKILL_PATH.match(path)
                                             or _BOT_TOPIC_PATH.match(path) or _BOT_UNDO_PATH.match(path)
                                             or _COMMAND_PATH.match(path) or _ROUTINE_PATH.match(path)
@@ -1020,6 +1026,30 @@ class WebApp:
                                  door=self.door_for(node))
         return _json(200, {"ok": True, "consulted": answer})
 
+    def _bot_speak(self, req: Request, node: dict, bot_id: str) -> Response:
+        """One spoken clip of `text` in this bot's voice. ElevenLabs when a key is configured
+        (`voice.playback.available` in the settings view already says so); otherwise 503, so the
+        caller falls back to its own local voice rather than treating this as a hard failure."""
+        bot = self._crew_call(self.crew.bots.get, bot_id)
+        body = self._body(req)
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ApiError(400, "bad_request", "Nothing to say: `text` is empty.")
+        if not tts.available(self.agent.secrets):
+            raise ApiError(503, "voice_unavailable", "No ElevenLabs key is configured on this service. Speak "
+                                                     "the text with the local voice instead.")
+        st = self._call(self.crew.files.settings, bot["id"])
+        voice_id = (st["voice"].get("voice") or "").strip()
+        if not voice_id:
+            voice_id = str((self.agent.cfg.get("voice") or {}).get("voice_id") or "").strip()
+        try:
+            audio = tts.synthesize(self.agent.secrets, text, voice_id=voice_id)
+        except tts.VoiceError as exc:
+            log.warning("elevenlabs tts failed for bot %s: %s", bot_id, exc)   # plain words, never the key
+            raise ApiError(502, "voice_failed", f"ElevenLabs could not speak that ({exc}). Speak the text with "
+                                                "the local voice instead.") from None
+        return Response(200, audio, "audio/mpeg", headers={"Cache-Control": "no-store"})
+
     def _handoff(self, routed, session_id: str, node: dict, door: WebDoor, shown: str | None = None) -> Response:
         task, said = self._crew_call(self.crew.handoff, routed, session_id=session_id, door=door.name,
                                      by=f"node:{node['id']}", confirm_warning=door.confirmed)
@@ -1159,11 +1189,17 @@ class WebApp:
                        "telegram": {"available": chief,
                                     "why": "The Telegram door talks to the chief." if chief else
                                            "The Telegram door talks to the chief only; it cannot hand work to a bot yet."}},
-            "voice": {**st["voice"], "playback": {
-                "available": False,
-                "why": "Read-aloud is not built yet: no speech synthesis is wired into TolkienAI. The choice is kept "
-                       "for when it is."}},
+            "voice": {**st["voice"], "playback": self._voice_playback()},
         }
+
+    def _voice_playback(self) -> dict:
+        if tts.available(self.agent.secrets):
+            return {"available": True, "provider": "elevenlabs",
+                    "why": "ElevenLabs is configured on this service: POST /api/v1/bots/<id>/speak speaks "
+                           "`voice` (this bot's own voice id, or this service's default)."}
+        return {"available": False, "provider": None,
+                "why": "No ElevenLabs key is configured on this service (owner action: add ELEVENLABS_API_KEY "
+                       "to secrets.env). Until then, read-aloud speaks with the client's own local voice."}
 
     def _bot_settings_put(self, req: Request, node: dict, bot_id: str) -> Response:
         body = self._body(req)
