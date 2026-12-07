@@ -1,0 +1,1443 @@
+{
+  ".claude/settings.json": {
+    "mtime": 1795504359.7414765,
+    "seen": 1795504541.8135858,
+    "ast_hash": "0a0ef578e59e2bb38c69f1dcb49a0e1a",
+    "semantic_hash": "0a0ef578e59e2bb38c69f1dcb49a0e1a",
+    "ast_empty": true
+  },
+  "bin/tolkienai": {
+    "mtime": 1794352905.3623936,
+    "seen": 1795504541.8136797,
+    "ast_hash": "cf1a9ebd886910e01a08f1656f90ddc3",
+    "semantic_hash": "cf1a9ebd886910e01a08f1656f90ddc3"
+  },
+  "config.default.json": {
+    "mtime": 1795736116.2775352,
+    "seen": 1795975287.6590786,
+    "ast_hash": "d5b50cc8128e677f515c205f96c84319",
+    "semantic_hash": ""
+  },
+  "policy/allowlist.v1.json": {
+    "mtime": 1795466586.7335825,
+    "seen": 1795504541.8145728,
+    "ast_hash": "921138e84400e8bdca8a5e7e92cfa5d6",
+    "semantic_hash": "921138e84400e8bdca8a5e7e92cfa5d6",
+    "ast_empty": true
+  },
+  "templates/bots/cram.json": {
+    "mtime": 1794961610.7354054,
+    "seen": 1795504541.8151066,
+    "ast_hash": "05fceb9c705f0b3b22ee530571d10940",
+    "semantic_hash": "05fceb9c705f0b3b22ee530571d10940",
+    "ast_empty": true
+  },
+  "templates/bots/roam.json": {
+    "mtime": 1794961610.7354054,
+    "seen": 1795504541.8151238,
+    "ast_hash": "f06381718b25751acfab21dc199a7b9b",
+    "semantic_hash": "f06381718b25751acfab21dc199a7b9b",
+    "ast_empty": true
+  },
+  "templates/bots/sprout.json": {
+    "mtime": 1794961610.7394054,
+    "seen": 1795504541.8151343,
+    "ast_hash": "01ea9dbbe986baf7609adf73ffd7b21b",
+    "semantic_hash": "01ea9dbbe986baf7609adf73ffd7b21b",
+    "ast_empty": true
+  },
+  "templates/teams/app-workshop.json": {
+    "mtime": 1794961610.7394054,
+    "seen": 1795504541.8151433,
+    "ast_hash": "373050bc0f66625d9a9a9c99adee79e4",
+    "semantic_hash": "373050bc0f66625d9a9a9c99adee79e4",
+    "ast_empty": true
+  },
+  "templates/teams/money-desk.json": {
+    "mtime": 1794961610.7394054,
+    "seen": 1795504541.815153,
+    "ast_hash": "e4a79f396695560d15966fdc88fc5f8f",
+    "semantic_hash": "e4a79f396695560d15966fdc88fc5f8f",
+    "ast_empty": true
+  },
+  "tests/__init__.py": {
+    "mtime": 1794353201.771328,
+    "seen": 1795504541.8151624,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "tests/support.py": {
+    "mtime": 1795364726.4456358,
+    "seen": 1795504541.81542,
+    "ast_hash": "49f555dc4e9983b92b092e4c2e1fc3c7",
+    "semantic_hash": "49f555dc4e9983b92b092e4c2e1fc3c7"
+  },
+  "tests/test_api.py": {
+    "mtime": 1795924672.99921,
+    "seen": 1795975287.6591382,
+    "ast_hash": "e8787177962e521fcf6cef8f7618ae72",
+    "semantic_hash": ""
+  },
+  "tests/test_attachments.py": {
+    "mtime": 1795466586.7335825,
+    "seen": 1795504541.8158264,
+    "ast_hash": "03c3968f55d3f03f5da8cef97bef151e",
+    "semantic_hash": "03c3968f55d3f03f5da8cef97bef151e"
+  },
+  "tests/test_backup_model.py": {
+    "mtime": 1795545839.6106164,
+    "seen": 1795975287.6591492,
+    "ast_hash": "f47a82ed639d565aadbe497b64b24cba",
+    "semantic_hash": ""
+  },
+  "tests/test_bot_delete.py": {
+    "mtime": 1795466586.7335825,
+    "seen": 1795504541.816212,
+    "ast_hash": "b3d8eb14784a7e2ea974303ad081ca39",
+    "semantic_hash": "b3d8eb14784a7e2ea974303ad081ca39"
+  },
+  "tests/test_bot_settings.py": {
+    "mtime": 1795723477.4052012,
+    "seen": 1795975287.6591601,
+    "ast_hash": "91477e9a1b0849704c0f4740f0baf6d7",
+    "semantic_hash": ""
+  },
+  "tests/test_calendar.py": {
+    "mtime": 1795482510.2157109,
+    "seen": 1795504541.8165915,
+    "ast_hash": "05ccfce2c986b4ddbab8e721322bc1c0",
+    "semantic_hash": "05ccfce2c986b4ddbab8e721322bc1c0"
+  },
+  "tests/test_cli_help.py": {
+    "mtime": 1795312474.344056,
+    "seen": 1795504541.8167784,
+    "ast_hash": "4f2c2d46a5ac58e1aff49c9fd2e03132",
+    "semantic_hash": "4f2c2d46a5ac58e1aff49c9fd2e03132"
+  },
+  "tests/test_crew.py": {
+    "mtime": 1795723477.4132013,
+    "seen": 1795975287.659186,
+    "ast_hash": "c5caaa4267c17e7656f6bdd04c704c44",
+    "semantic_hash": ""
+  },
+  "tests/test_crew_acceptance.py": {
+    "mtime": 1795364726.4536357,
+    "seen": 1795504541.817166,
+    "ast_hash": "4a59c26452677bdc6b89f2d7e2de3a12",
+    "semantic_hash": "4a59c26452677bdc6b89f2d7e2de3a12"
+  },
+  "tests/test_drive.py": {
+    "mtime": 1795482510.2197108,
+    "seen": 1795504541.8173556,
+    "ast_hash": "3d63d2ac00166962735f4299c4563d6f",
+    "semantic_hash": "3d63d2ac00166962735f4299c4563d6f"
+  },
+  "tests/test_git_plugins.py": {
+    "mtime": 1795364726.4536357,
+    "seen": 1795504541.8175483,
+    "ast_hash": "029159e8660ca7b92258cda5954d7e1a",
+    "semantic_hash": "029159e8660ca7b92258cda5954d7e1a"
+  },
+  "tests/test_gmail.py": {
+    "mtime": 1795364380.7854524,
+    "seen": 1795504541.8177383,
+    "ast_hash": "f41161f62fe49137a9fa960808105399",
+    "semantic_hash": "f41161f62fe49137a9fa960808105399"
+  },
+  "tests/test_injection_guard.py": {
+    "mtime": 1795723477.4332013,
+    "seen": 1795975287.6592212,
+    "ast_hash": "ae2e488a46feea760ac4754c4e6a5778",
+    "semantic_hash": ""
+  },
+  "tests/test_pair_qr.py": {
+    "mtime": 1795924673.0112097,
+    "seen": 1795975287.6592257,
+    "ast_hash": "f285e4580e1f639eefbaa064bcd21209",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_artifacts.py": {
+    "mtime": 1795576558.590914,
+    "seen": 1795975287.6592305,
+    "ast_hash": "f588a72b059b431f5d78c4b4f652c1d7",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_background.py": {
+    "mtime": 1795576558.590914,
+    "seen": 1795975287.6592348,
+    "ast_hash": "c5c88e5caef317ed046343c481b540bd",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_backup.py": {
+    "mtime": 1795576558.594914,
+    "seen": 1795975287.6592398,
+    "ast_hash": "d51a33c163ef8740411443966977b38c",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_browser.py": {
+    "mtime": 1795576558.594914,
+    "seen": 1795975287.659248,
+    "ast_hash": "1e060ae6bb03a48f88fb3c1519d44c70",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_checkpoints.py": {
+    "mtime": 1795576558.594914,
+    "seen": 1795975287.6592524,
+    "ast_hash": "e627494650a56eef0d97205e0e4362b2",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_compress.py": {
+    "mtime": 1795576558.594914,
+    "seen": 1795975287.659257,
+    "ast_hash": "b31c043d591b2c68f6ca70c56a2d4c35",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_delegation.py": {
+    "mtime": 1795576558.598914,
+    "seen": 1795975287.6592658,
+    "ast_hash": "5268ded7ead6b31827492f99e6e13680",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_discord.py": {
+    "mtime": 1795576558.598914,
+    "seen": 1795975287.6592703,
+    "ast_hash": "f702f8ab47d124c9223fc86c42e220b3",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_gateway.py": {
+    "mtime": 1795576558.598914,
+    "seen": 1795975287.659275,
+    "ast_hash": "cfb9fe63f46b1d6e9ee70bf94af2663a",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_handoff.py": {
+    "mtime": 1795576558.598914,
+    "seen": 1795975287.6592793,
+    "ast_hash": "58884618dab81e5b8fa68925ccd1fe0c",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_importers.py": {
+    "mtime": 1795576558.598914,
+    "seen": 1795975287.6592839,
+    "ast_hash": "d50a09b7381036ccec7dc1021030aea2",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_jobs.py": {
+    "mtime": 1795576558.598914,
+    "seen": 1795975287.6592884,
+    "ast_hash": "ece509b815f872c8085656af0c93f800",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_learning.py": {
+    "mtime": 1795576558.602914,
+    "seen": 1795975287.659293,
+    "ast_hash": "2ef068062ee4c80b2a3b55492d750e2a",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_mcp.py": {
+    "mtime": 1795576558.602914,
+    "seen": 1795975287.6592972,
+    "ast_hash": "b577e8095a63fac441467b914c39d880",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_music.py": {
+    "mtime": 1795576558.602914,
+    "seen": 1795975287.6593015,
+    "ast_hash": "df9a414197615eae8dc2bf017a23b905",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_projects.py": {
+    "mtime": 1795924673.0112097,
+    "seen": 1795975287.6593103,
+    "ast_hash": "35dd100d03547b7ec11e67bd16e841cf",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_prompt_cmds.py": {
+    "mtime": 1795576558.602914,
+    "seen": 1795975287.6593146,
+    "ast_hash": "104775c0efda8f0916dc700cb2377a40",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_review_fixes.py": {
+    "mtime": 1794979092.6281443,
+    "seen": 1795504541.8219318,
+    "ast_hash": "6089df339f005fb0be0d0db356454b38",
+    "semantic_hash": "6089df339f005fb0be0d0db356454b38"
+  },
+  "tests/test_parity_session_cmds.py": {
+    "mtime": 1795576558.606914,
+    "seen": 1795975287.6593246,
+    "ast_hash": "2ba791518f7a691b14898d641cb88bcd",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_settings.py": {
+    "mtime": 1795576558.606914,
+    "seen": 1795975287.6593297,
+    "ast_hash": "df6ab6be536ce788b2de0dbce8c7dc00",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_worktree.py": {
+    "mtime": 1795576558.606914,
+    "seen": 1795975287.659334,
+    "ast_hash": "57e0dffb5b881f1a4e19b48fc6275b9d",
+    "semantic_hash": ""
+  },
+  "tests/test_plugins.py": {
+    "mtime": 1795576558.606914,
+    "seen": 1795975287.6593478,
+    "ast_hash": "900ec1983dee43703c59ad9f76788215",
+    "semantic_hash": ""
+  },
+  "tests/test_providers.py": {
+    "mtime": 1795924691.355287,
+    "seen": 1795975287.659352,
+    "ast_hash": "75c48ea8a8829d6ec327b711aa3c82e0",
+    "semantic_hash": ""
+  },
+  "tests/test_relay.py": {
+    "mtime": 1795482510.2237108,
+    "seen": 1795504541.8231456,
+    "ast_hash": "7fe261d34b367d320be58d25d9da3aba",
+    "semantic_hash": "7fe261d34b367d320be58d25d9da3aba"
+  },
+  "tests/test_router.py": {
+    "mtime": 1795364068.569509,
+    "seen": 1795504541.8233354,
+    "ast_hash": "2115d22f537e19370155440aa30928e8",
+    "semantic_hash": "2115d22f537e19370155440aa30928e8"
+  },
+  "tests/test_second_look.py": {
+    "mtime": 1795466586.7415824,
+    "seen": 1795504541.8235211,
+    "ast_hash": "5d93df525280c4fdb9dd02ad557f7e3a",
+    "semantic_hash": "5d93df525280c4fdb9dd02ad557f7e3a"
+  },
+  "tests/test_sessions_close.py": {
+    "mtime": 1795364370.50545,
+    "seen": 1795504541.8237026,
+    "ast_hash": "f871b037a1033f6c490dc759ca57b47c",
+    "semantic_hash": "f871b037a1033f6c490dc759ca57b47c"
+  },
+  "tests/test_slack.py": {
+    "mtime": 1795482510.2237108,
+    "seen": 1795504541.8238814,
+    "ast_hash": "a03d7df11d16d098e3e0afa9d0421b5d",
+    "semantic_hash": "a03d7df11d16d098e3e0afa9d0421b5d"
+  },
+  "tests/test_slice0.py": {
+    "mtime": 1795648862.95377,
+    "seen": 1795975287.6593933,
+    "ast_hash": "e71e16f85d2cc7b7c85ca4ba7b6541a6",
+    "semantic_hash": ""
+  },
+  "tests/test_slice1.py": {
+    "mtime": 1795545839.6226165,
+    "seen": 1795975287.6593976,
+    "ast_hash": "5441e79a0240a5d120695fc7725c3897",
+    "semantic_hash": ""
+  },
+  "tests/test_slice2.py": {
+    "mtime": 1795924673.0112097,
+    "seen": 1795975287.659402,
+    "ast_hash": "2b466bdc1d9401e02995d3111e647624",
+    "semantic_hash": ""
+  },
+  "tests/test_slice3.py": {
+    "mtime": 1795924673.01521,
+    "seen": 1795975287.6594067,
+    "ast_hash": "8b1b7b0481b827ec630d2f158d47fd19",
+    "semantic_hash": ""
+  },
+  "tests/test_sliceB.py": {
+    "mtime": 1795364726.4616358,
+    "seen": 1795504541.8247726,
+    "ast_hash": "202ee00fac50fa83f1b9f0332ef17b3d",
+    "semantic_hash": "202ee00fac50fa83f1b9f0332ef17b3d"
+  },
+  "tests/test_splash.py": {
+    "mtime": 1795576558.606914,
+    "seen": 1795975287.659416,
+    "ast_hash": "a08d887499a99cf755e4bb7dc08e4fbf",
+    "semantic_hash": ""
+  },
+  "tests/test_team_bots.py": {
+    "mtime": 1795545839.6266167,
+    "seen": 1795975287.6594205,
+    "ast_hash": "a676503b884a4e63a043c22bb1e5b4bd",
+    "semantic_hash": ""
+  },
+  "tests/test_telegram_reply.py": {
+    "mtime": 1794729123.555972,
+    "seen": 1795504541.8253083,
+    "ast_hash": "0d42c041b48ebbee75de17029b2b23ea",
+    "semantic_hash": "0d42c041b48ebbee75de17029b2b23ea"
+  },
+  "tests/test_templates.py": {
+    "mtime": 1795364726.4656358,
+    "seen": 1795504541.8254879,
+    "ast_hash": "3d727bc2ca2a28f22c2c886e1ab86b4f",
+    "semantic_hash": "3d727bc2ca2a28f22c2c886e1ab86b4f"
+  },
+  "tests/test_terminal_delegation.py": {
+    "mtime": 1794979717.8197896,
+    "seen": 1795504541.8256679,
+    "ast_hash": "38b1ba5d71f477c6e62ff91d4fce726f",
+    "semantic_hash": "38b1ba5d71f477c6e62ff91d4fce726f"
+  },
+  "tests/test_vault.py": {
+    "mtime": 1795723477.4452014,
+    "seen": 1795975287.659441,
+    "ast_hash": "718c89d1f44180d6e9dc6c0302031aa0",
+    "semantic_hash": ""
+  },
+  "tests/test_walkthrough_and_defaults.py": {
+    "mtime": 1795723477.4452014,
+    "seen": 1795975287.6594458,
+    "ast_hash": "615b0e53489320d341a4cd88470a4aee",
+    "semantic_hash": ""
+  },
+  "tests/test_web_search.py": {
+    "mtime": 1795364380.5774522,
+    "seen": 1795504541.826226,
+    "ast_hash": "f015b5da08b0e77d948356f307c16c6c",
+    "semantic_hash": "f015b5da08b0e77d948356f307c16c6c"
+  },
+  "tests/test_windows_host.py": {
+    "mtime": 1795364726.4656358,
+    "seen": 1795504541.8264081,
+    "ast_hash": "d4d31882153a8669b2f37dc6a145a82e",
+    "semantic_hash": "d4d31882153a8669b2f37dc6a145a82e"
+  },
+  "tests/test_windows_twins.py": {
+    "mtime": 1795364726.4656358,
+    "seen": 1795504541.8265896,
+    "ast_hash": "ee5b615b9fbd2617442a53b41325b361",
+    "semantic_hash": "ee5b615b9fbd2617442a53b41325b361"
+  },
+  "tolkienai/__init__.py": {
+    "mtime": 1795576558.610914,
+    "seen": 1795975287.659467,
+    "ast_hash": "36623cf15bd764cd5e6f3008b8d6ec61",
+    "semantic_hash": ""
+  },
+  "tolkienai/__main__.py": {
+    "mtime": 1794352720.6098113,
+    "seen": 1795504541.8270648,
+    "ast_hash": "470ebc9c3d9621d3ace3882ed82730bd",
+    "semantic_hash": "470ebc9c3d9621d3ace3882ed82730bd"
+  },
+  "tolkienai/agent.py": {
+    "mtime": 1795929925.4211798,
+    "seen": 1795975287.659477,
+    "ast_hash": "af38378d8156e26898b2d305e93a48d2",
+    "semantic_hash": ""
+  },
+  "tolkienai/approvals.py": {
+    "mtime": 1795482510.227711,
+    "seen": 1795504541.8274746,
+    "ast_hash": "23199617480ab5efed070351a43429bb",
+    "semantic_hash": "23199617480ab5efed070351a43429bb"
+  },
+  "tolkienai/attachments.py": {
+    "mtime": 1795466586.7495825,
+    "seen": 1795504541.8276594,
+    "ast_hash": "4df1efaf1654a6e2a800b7b78426ba63",
+    "semantic_hash": "4df1efaf1654a6e2a800b7b78426ba63"
+  },
+  "tolkienai/audit.py": {
+    "mtime": 1795364726.4656358,
+    "seen": 1795504541.827837,
+    "ast_hash": "315cc50842ac3304f47956e9013c064b",
+    "semantic_hash": "315cc50842ac3304f47956e9013c064b"
+  },
+  "tolkienai/brains/__init__.py": {
+    "mtime": 1795645732.793095,
+    "seen": 1795975287.6594968,
+    "ast_hash": "12f8dd608c18da4f31709bb736de70c8",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/base.py": {
+    "mtime": 1795545839.6306167,
+    "seen": 1795975287.6595016,
+    "ast_hash": "50b2c9665570dde6e3a1c4856b9a5e36",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/chatgpt_codex.py": {
+    "mtime": 1795545839.6306167,
+    "seen": 1795975287.6595063,
+    "ast_hash": "1a778ec5dc103853629657745f77e719",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/claude_agent.py": {
+    "mtime": 1795545839.6306167,
+    "seen": 1795975287.6595109,
+    "ast_hash": "1c6367996f483310e2d5ac15897428b8",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/claude_cli.py": {
+    "mtime": 1795645732.2050917,
+    "seen": 1795975287.6595197,
+    "ast_hash": "79474d0613f1757eb49e062680f4a9f2",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/codex_direct.py": {
+    "mtime": 1795545839.6306167,
+    "seen": 1795975287.6595328,
+    "ast_hash": "58042eb78d75196fa0b241e82f9d069b",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/gemini.py": {
+    "mtime": 1795545839.6346166,
+    "seen": 1795975287.6595376,
+    "ast_hash": "d904f34bf9983ac580e6fc6f398c4100",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/openai_compat.py": {
+    "mtime": 1795545839.6346166,
+    "seen": 1795975287.6595426,
+    "ast_hash": "b9ab27a6674afd9c671b61e6272eae2b",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/providers.py": {
+    "mtime": 1795924691.355287,
+    "seen": 1795975287.659547,
+    "ast_hash": "a990b47687a8cb399f34559b7bff8bdb",
+    "semantic_hash": ""
+  },
+  "tolkienai/builder/__init__.py": {
+    "mtime": 1794436952.3158677,
+    "seen": 1795504541.8298388,
+    "ast_hash": "5da292744ca517907f794f2dec4f1e02",
+    "semantic_hash": "5da292744ca517907f794f2dec4f1e02"
+  },
+  "tolkienai/builder/claim_stat.py": {
+    "mtime": 1794426451.5628986,
+    "seen": 1795504541.8300533,
+    "ast_hash": "ef7494dc8ad7ad00e083951f94f27cb4",
+    "semantic_hash": "ef7494dc8ad7ad00e083951f94f27cb4"
+  },
+  "tolkienai/builder/commands.py": {
+    "mtime": 1795364726.4696357,
+    "seen": 1795504541.830259,
+    "ast_hash": "bb2e8f6b5c2f0b64d1b22e3a8537ccde",
+    "semantic_hash": "bb2e8f6b5c2f0b64d1b22e3a8537ccde"
+  },
+  "tolkienai/builder/driver.py": {
+    "mtime": 1795364726.4696357,
+    "seen": 1795504541.8304636,
+    "ast_hash": "bd5a0cf9005464d34afef3534160de47",
+    "semantic_hash": "bd5a0cf9005464d34afef3534160de47"
+  },
+  "tolkienai/builder/jail_exec.py": {
+    "mtime": 1794438678.8248992,
+    "seen": 1795504541.8306682,
+    "ast_hash": "2d4ecdf39500448289367bc19ba2b38d",
+    "semantic_hash": "2d4ecdf39500448289367bc19ba2b38d"
+  },
+  "tolkienai/builder/jobs.py": {
+    "mtime": 1795364726.4696357,
+    "seen": 1795504541.8308692,
+    "ast_hash": "bbc5687c0c79c9cee11c5b923977ae42",
+    "semantic_hash": "bbc5687c0c79c9cee11c5b923977ae42"
+  },
+  "tolkienai/builder/prompting.py": {
+    "mtime": 1794586177.1626697,
+    "seen": 1795504541.8311577,
+    "ast_hash": "4de72bb6c62abff228a37fbaa7b86f1c",
+    "semantic_hash": "4de72bb6c62abff228a37fbaa7b86f1c"
+  },
+  "tolkienai/builder/staging.py": {
+    "mtime": 1795736116.2815351,
+    "seen": 1795975287.6595876,
+    "ast_hash": "5c0682c5ad4861b0f443e8af084f45a6",
+    "semantic_hash": ""
+  },
+  "tolkienai/builder/tool_hook.py": {
+    "mtime": 1794426296.2864714,
+    "seen": 1795504541.8316252,
+    "ast_hash": "1e3f44a0079d98e38db6fb8a5954a86b",
+    "semantic_hash": "1e3f44a0079d98e38db6fb8a5954a86b"
+  },
+  "tolkienai/builder/verifier.py": {
+    "mtime": 1794586177.1626697,
+    "seen": 1795504541.8318365,
+    "ast_hash": "8af8c083b8ebd00176f67bba0068086a",
+    "semantic_hash": "8af8c083b8ebd00176f67bba0068086a"
+  },
+  "tolkienai/builder/watcher.py": {
+    "mtime": 1794586177.1626697,
+    "seen": 1795504541.8320363,
+    "ast_hash": "fc705b1f8929a16e0f0f7f6522523725",
+    "semantic_hash": "fc705b1f8929a16e0f0f7f6522523725"
+  },
+  "tolkienai/checkpoints.py": {
+    "mtime": 1795576558.610914,
+    "seen": 1795975287.659612,
+    "ast_hash": "20cb3218a9cf8d56e0f176fb17296b66",
+    "semantic_hash": ""
+  },
+  "tolkienai/cli.py": {
+    "mtime": 1795924673.01521,
+    "seen": 1795975287.6596165,
+    "ast_hash": "833dccf9450094bf58ee15c6e8361d12",
+    "semantic_hash": ""
+  },
+  "tolkienai/config.py": {
+    "mtime": 1795736116.2895353,
+    "seen": 1795975287.6596212,
+    "ast_hash": "e09e094c526331bedff86e231ae1afb7",
+    "semantic_hash": ""
+  },
+  "tolkienai/crew/__init__.py": {
+    "mtime": 1794663403.9345891,
+    "seen": 1795504541.8327887,
+    "ast_hash": "3deb10b6eef7a51da53d2d9a22132803",
+    "semantic_hash": "3deb10b6eef7a51da53d2d9a22132803"
+  },
+  "tolkienai/crew/bots.py": {
+    "mtime": 1795723477.4652014,
+    "seen": 1795975287.6596305,
+    "ast_hash": "00d7455760820905186c58856ee850c8",
+    "semantic_hash": ""
+  },
+  "tolkienai/crew/chief.py": {
+    "mtime": 1795545839.6386168,
+    "seen": 1795975287.6596348,
+    "ast_hash": "361ec5313899e3fd9f97b965ec3fbf3b",
+    "semantic_hash": ""
+  },
+  "tolkienai/crew/commands.py": {
+    "mtime": 1794979597.9468064,
+    "seen": 1795504541.8334138,
+    "ast_hash": "8fb607eea28aef7da7ad3d36abaee668",
+    "semantic_hash": "8fb607eea28aef7da7ad3d36abaee668"
+  },
+  "tolkienai/crew/routines.py": {
+    "mtime": 1795576558.614914,
+    "seen": 1795975287.659645,
+    "ast_hash": "f1d485844d69dcd1265104c5fff91d3c",
+    "semantic_hash": ""
+  },
+  "tolkienai/crew/settings.py": {
+    "mtime": 1795364726.4736357,
+    "seen": 1795504541.8338823,
+    "ast_hash": "2ccc06cb5783d4fa64c10d1371f6fc35",
+    "semantic_hash": "2ccc06cb5783d4fa64c10d1371f6fc35"
+  },
+  "tolkienai/crew/tasks.py": {
+    "mtime": 1795545839.6386168,
+    "seen": 1795975287.6596544,
+    "ast_hash": "04d72181e5eb003cd0a937060ea09585",
+    "semantic_hash": ""
+  },
+  "tolkienai/crew/templates.py": {
+    "mtime": 1795364726.4776356,
+    "seen": 1795504541.8342843,
+    "ast_hash": "7b5532f119a18dc89023a0a2752796ca",
+    "semantic_hash": "7b5532f119a18dc89023a0a2752796ca"
+  },
+  "tolkienai/cron.py": {
+    "mtime": 1795576558.614914,
+    "seen": 1795975287.6596644,
+    "ast_hash": "f3fff375f1cf6f5fbf4b15ff44850a53",
+    "semantic_hash": ""
+  },
+  "tolkienai/custom_commands.py": {
+    "mtime": 1794754122.2552216,
+    "seen": 1795504541.834669,
+    "ast_hash": "68a6464451f5a32ff58de5a094b79d6f",
+    "semantic_hash": "68a6464451f5a32ff58de5a094b79d6f"
+  },
+  "tolkienai/exporting.py": {
+    "mtime": 1795576558.618914,
+    "seen": 1795975287.6596785,
+    "ast_hash": "1d306a2b7fe7c0d26060ce5978484966",
+    "semantic_hash": ""
+  },
+  "tolkienai/gateway.py": {
+    "mtime": 1795576558.618914,
+    "seen": 1795975287.6596828,
+    "ast_hash": "4579df232f640b4de95a880278bfede7",
+    "semantic_hash": ""
+  },
+  "tolkienai/handoff.py": {
+    "mtime": 1795576558.618914,
+    "seen": 1795975287.6596875,
+    "ast_hash": "92e698f3e5da2f93e834d3870657cd97",
+    "semantic_hash": ""
+  },
+  "tolkienai/hostos.py": {
+    "mtime": 1795364726.4776356,
+    "seen": 1795504541.8356736,
+    "ast_hash": "5c7f14642447cb5c748c6caf3d8c1846",
+    "semantic_hash": "5c7f14642447cb5c748c6caf3d8c1846"
+  },
+  "tolkienai/injection_guard.py": {
+    "mtime": 1795723477.4732015,
+    "seen": 1795975287.659698,
+    "ast_hash": "122b887b28342aea628c00f4ee71f675",
+    "semantic_hash": ""
+  },
+  "tolkienai/logs.py": {
+    "mtime": 1794352720.6138115,
+    "seen": 1795504541.8360476,
+    "ast_hash": "ba2378aefb8346a55de2731ff87491f4",
+    "semantic_hash": "ba2378aefb8346a55de2731ff87491f4"
+  },
+  "tolkienai/nodes.py": {
+    "mtime": 1795482510.231711,
+    "seen": 1795504541.836237,
+    "ast_hash": "7e04b5028e905ea2fa411094eab07e8a",
+    "semantic_hash": "7e04b5028e905ea2fa411094eab07e8a"
+  },
+  "tolkienai/owner_settings.py": {
+    "mtime": 1795576558.618914,
+    "seen": 1795975287.6597133,
+    "ast_hash": "cc986a88650d55805810040b71b97855",
+    "semantic_hash": ""
+  },
+  "tolkienai/paths.py": {
+    "mtime": 1795736116.2935352,
+    "seen": 1795975287.6597178,
+    "ast_hash": "5409de8ca6baa82c1207a0cad2513300",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/__init__.py": {
+    "mtime": 1795576558.618914,
+    "seen": 1795975287.6597269,
+    "ast_hash": "7c64797cb165d53a1d755005598afe7a",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/artifacts.py": {
+    "mtime": 1795576558.622914,
+    "seen": 1795975287.6597314,
+    "ast_hash": "2e429ae17c32590ed57f15cce36f6ccc",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/base.py": {
+    "mtime": 1795576558.622914,
+    "seen": 1795975287.6597362,
+    "ast_hash": "1d80105986062c69b80abb24d8aba03d",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/browser.py": {
+    "mtime": 1795576558.622914,
+    "seen": 1795975287.6597407,
+    "ast_hash": "85eb51ec4ea2c76eadaca1d3e9987156",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/calendar.py": {
+    "mtime": 1795482510.2357109,
+    "seen": 1795504541.8376024,
+    "ast_hash": "7d47fd5f2942818dec5feae1f9b18796",
+    "semantic_hash": "7d47fd5f2942818dec5feae1f9b18796"
+  },
+  "tolkienai/plugins/catalog.py": {
+    "mtime": 1795576558.622914,
+    "seen": 1795975287.6597512,
+    "ast_hash": "a045958a604c23a6a95bdafc8557adc9",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/commands.py": {
+    "mtime": 1794980283.3035383,
+    "seen": 1795504541.838004,
+    "ast_hash": "0efa91f701fcff6ffa8bd2f8dad32377",
+    "semantic_hash": "0efa91f701fcff6ffa8bd2f8dad32377"
+  },
+  "tolkienai/plugins/delegation.py": {
+    "mtime": 1795576558.622914,
+    "seen": 1795975287.6597607,
+    "ast_hash": "db314de646093ddd26423759d46fd3a2",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/discord.py": {
+    "mtime": 1795576558.626914,
+    "seen": 1795975287.6597655,
+    "ast_hash": "bd7721648f67ee8361a6adf4d3fc03ae",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/drive.py": {
+    "mtime": 1795482510.239711,
+    "seen": 1795504541.8386216,
+    "ast_hash": "2c93e461b3caca1e71b7741284bac52b",
+    "semantic_hash": "2c93e461b3caca1e71b7741284bac52b"
+  },
+  "tolkienai/plugins/gitcode.py": {
+    "mtime": 1795364726.4816358,
+    "seen": 1795504541.838823,
+    "ast_hash": "617be85bff054601476c8a57c9c7965d",
+    "semantic_hash": "617be85bff054601476c8a57c9c7965d"
+  },
+  "tolkienai/plugins/gmail.py": {
+    "mtime": 1795364380.7854524,
+    "seen": 1795504541.8391635,
+    "ast_hash": "a01a494fd23d530ed53245ce164e1f34",
+    "semantic_hash": "a01a494fd23d530ed53245ce164e1f34"
+  },
+  "tolkienai/plugins/importers.py": {
+    "mtime": 1795576558.626914,
+    "seen": 1795975287.6597857,
+    "ast_hash": "72767b6c3c39c0bba92057e816990aad",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/mcp.py": {
+    "mtime": 1795576558.626914,
+    "seen": 1795975287.6597908,
+    "ast_hash": "54c6c6c7fb9e09f236b80108467a1f47",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/music.py": {
+    "mtime": 1795576558.626914,
+    "seen": 1795975287.6597953,
+    "ast_hash": "a535ba3e230859611db91ac639fdb38c",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/projects.py": {
+    "mtime": 1795576558.630914,
+    "seen": 1795975287.6597996,
+    "ast_hash": "2a2ac3aff1f610c81202d0a14e6d1c26",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/registry.py": {
+    "mtime": 1794980283.3075383,
+    "seen": 1795504541.8402753,
+    "ast_hash": "150ae54ce55a4e48c6da2f4e064c4a4f",
+    "semantic_hash": "150ae54ce55a4e48c6da2f4e064c4a4f"
+  },
+  "tolkienai/plugins/relay.py": {
+    "mtime": 1795482510.239711,
+    "seen": 1795504541.840477,
+    "ast_hash": "d0d04c3d7dafd5ec3b9fa94aa19a0687",
+    "semantic_hash": "d0d04c3d7dafd5ec3b9fa94aa19a0687"
+  },
+  "tolkienai/plugins/scheduler.py": {
+    "mtime": 1795576558.630914,
+    "seen": 1795975287.6598284,
+    "ast_hash": "cb84ead2e69a2f960016b2595e08d5f8",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/skills.py": {
+    "mtime": 1795576558.630914,
+    "seen": 1795975287.659832,
+    "ast_hash": "0af7872e09d0a18798bea78877d92142",
+    "semantic_hash": ""
+  },
+  "tolkienai/plugins/slack.py": {
+    "mtime": 1795482510.243711,
+    "seen": 1795504541.8410845,
+    "ast_hash": "2932e1c1e7d8acf5448921a8b242b193",
+    "semantic_hash": "2932e1c1e7d8acf5448921a8b242b193"
+  },
+  "tolkienai/prompts.py": {
+    "mtime": 1795723477.4852016,
+    "seen": 1795975287.6598403,
+    "ast_hash": "bcd8dbf26268ebb4d42bed2e467fb9f1",
+    "semantic_hash": ""
+  },
+  "tolkienai/qr.py": {
+    "mtime": 1795364726.4816358,
+    "seen": 1795504541.8414786,
+    "ast_hash": "9ec7846da9d554bf83324050adc23e01",
+    "semantic_hash": "9ec7846da9d554bf83324050adc23e01"
+  },
+  "tolkienai/router/__init__.py": {
+    "mtime": 1795364068.5775092,
+    "seen": 1795504541.8416712,
+    "ast_hash": "5bc625d12a01f97277227e6975b1e74d",
+    "semantic_hash": "5bc625d12a01f97277227e6975b1e74d"
+  },
+  "tolkienai/router/credits.py": {
+    "mtime": 1795364068.5775092,
+    "seen": 1795504541.8418763,
+    "ast_hash": "57fff0ce7dcaaa84950a87028e3133f5",
+    "semantic_hash": "57fff0ce7dcaaa84950a87028e3133f5"
+  },
+  "tolkienai/router/decision.py": {
+    "mtime": 1795364068.5775092,
+    "seen": 1795504541.8420763,
+    "ast_hash": "4be9ebbe4737541083e634d29a63d437",
+    "semantic_hash": "4be9ebbe4737541083e634d29a63d437"
+  },
+  "tolkienai/router/extract.py": {
+    "mtime": 1795364068.5775092,
+    "seen": 1795504541.8422737,
+    "ast_hash": "79459bb2a33dd186ad8cf65e670eddc2",
+    "semantic_hash": "79459bb2a33dd186ad8cf65e670eddc2"
+  },
+  "tolkienai/router/rooms.py": {
+    "mtime": 1795364068.5775092,
+    "seen": 1795504541.842469,
+    "ast_hash": "0c63cfb39b7fe61cc7e902943a9daf59",
+    "semantic_hash": "0c63cfb39b7fe61cc7e902943a9daf59"
+  },
+  "tolkienai/router/router.py": {
+    "mtime": 1795364068.5775092,
+    "seen": 1795504541.8426626,
+    "ast_hash": "c110019cf0711e9f82999701dba2f918",
+    "semantic_hash": "c110019cf0711e9f82999701dba2f918"
+  },
+  "tolkienai/safety.py": {
+    "mtime": 1794381805.3448608,
+    "seen": 1795504541.8428533,
+    "ast_hash": "0fc8e8438d40a975731d02a32e1db5b4",
+    "semantic_hash": "0fc8e8438d40a975731d02a32e1db5b4"
+  },
+  "tolkienai/secrets.py": {
+    "mtime": 1795364731.4016395,
+    "seen": 1795504541.8431299,
+    "ast_hash": "24c29b0889016e9c58d912936714252f",
+    "semantic_hash": "24c29b0889016e9c58d912936714252f"
+  },
+  "tolkienai/service.py": {
+    "mtime": 1795929925.4171798,
+    "seen": 1795975287.6598856,
+    "ast_hash": "71b5efd6ecf5182e534f585092438344",
+    "semantic_hash": ""
+  },
+  "tolkienai/sessions.py": {
+    "mtime": 1795576558.630914,
+    "seen": 1795975287.6598895,
+    "ast_hash": "3e95c71c10d1b315f8b3b3da0858b287",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/__init__.py": {
+    "mtime": 1795576558.630914,
+    "seen": 1795975287.6598938,
+    "ast_hash": "0851031827d3a97d071e10cc2ab684f2",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/background.py": {
+    "mtime": 1795576558.634914,
+    "seen": 1795975287.6598976,
+    "ast_hash": "b5d5db5c3e739586f23219ab75e95bb1",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/builder.py": {
+    "mtime": 1795576558.634914,
+    "seen": 1795975287.6599011,
+    "ast_hash": "0cfed552f1681e34d556d4f34a1d75d1",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/checkpoints.py": {
+    "mtime": 1795576558.634914,
+    "seen": 1795975287.6599047,
+    "ast_hash": "b9af1a281c883d3d1c395fc8074e6bb0",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/context.py": {
+    "mtime": 1795576558.634914,
+    "seen": 1795975287.6599083,
+    "ast_hash": "1ee5270e703eab8e8d5586e694a7b287",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/handoff.py": {
+    "mtime": 1795576558.634914,
+    "seen": 1795975287.6599119,
+    "ast_hash": "5babaf5698223f4708ae45eeaa6f508b",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/learning.py": {
+    "mtime": 1795576558.638914,
+    "seen": 1795975287.6599154,
+    "ast_hash": "1e7d81f7948ccb43cbfd6a999aa9cf7b",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/prompt.py": {
+    "mtime": 1795576558.638914,
+    "seen": 1795975287.6599193,
+    "ast_hash": "3c6673a68a13cf5a67a5ace0620a10b0",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/session.py": {
+    "mtime": 1795576558.638914,
+    "seen": 1795975287.6599233,
+    "ast_hash": "55a07a25e3df4c279c07bb6557fc3a76",
+    "semantic_hash": ""
+  },
+  "tolkienai/slash/ui.py": {
+    "mtime": 1795576558.638914,
+    "seen": 1795975287.6599264,
+    "ast_hash": "a0488a603dce1e823482d06eecdc5a80",
+    "semantic_hash": ""
+  },
+  "tolkienai/splash.py": {
+    "mtime": 1794980417.0162983,
+    "seen": 1795504541.845906,
+    "ast_hash": "4a28267fe2ab66fd90ca3e4b55b8419e",
+    "semantic_hash": "4a28267fe2ab66fd90ca3e4b55b8419e"
+  },
+  "tolkienai/storage.py": {
+    "mtime": 1795364726.4856358,
+    "seen": 1795504541.8460906,
+    "ast_hash": "ec275e2e864784ce943cc1ac6612351c",
+    "semantic_hash": "ec275e2e864784ce943cc1ac6612351c"
+  },
+  "tolkienai/team/__init__.py": {
+    "mtime": 1795365132.1461854,
+    "seen": 1795504541.8462768,
+    "ast_hash": "32ddfbfabe318ce73050b5701bdd6059",
+    "semantic_hash": "32ddfbfabe318ce73050b5701bdd6059"
+  },
+  "tolkienai/team/memory.py": {
+    "mtime": 1795365132.1461854,
+    "seen": 1795504541.8464906,
+    "ast_hash": "d098950e079ea7b22dfabbb88ed174cd",
+    "semantic_hash": "d098950e079ea7b22dfabbb88ed174cd"
+  },
+  "tolkienai/team/people.py": {
+    "mtime": 1795466586.7575824,
+    "seen": 1795504541.8466911,
+    "ast_hash": "a39517bcab83b5b422905700325c3984",
+    "semantic_hash": "a39517bcab83b5b422905700325c3984"
+  },
+  "tolkienai/team/threads.py": {
+    "mtime": 1795365132.1461854,
+    "seen": 1795504541.8468874,
+    "ast_hash": "36ec016c60766dc53eb2ebe7d44da1ba",
+    "semantic_hash": "36ec016c60766dc53eb2ebe7d44da1ba"
+  },
+  "tolkienai/telegram/__init__.py": {
+    "mtime": 1795314930.6075792,
+    "seen": 1795504541.8471854,
+    "ast_hash": "49b78cdcff2edb1ff09ff124469e1bb3",
+    "semantic_hash": "49b78cdcff2edb1ff09ff124469e1bb3"
+  },
+  "tolkienai/telegram/api.py": {
+    "mtime": 1794729123.559972,
+    "seen": 1795504541.8474133,
+    "ast_hash": "911f2dbf56f06f949a25c0b5ff983df5",
+    "semantic_hash": "911f2dbf56f06f949a25c0b5ff983df5"
+  },
+  "tolkienai/telegram/bot.py": {
+    "mtime": 1795576558.642914,
+    "seen": 1795975287.6599686,
+    "ast_hash": "6ed7bca2f69498770be1bdf1779ee8c6",
+    "semantic_hash": ""
+  },
+  "tolkienai/telegram/pairing.py": {
+    "mtime": 1795466586.7615826,
+    "seen": 1795504541.8478217,
+    "ast_hash": "8aeac5370c5d8ad21dfe151045fff478",
+    "semantic_hash": "8aeac5370c5d8ad21dfe151045fff478"
+  },
+  "tolkienai/telegram/text.py": {
+    "mtime": 1794729123.559972,
+    "seen": 1795504541.848047,
+    "ast_hash": "62d17cdb0d75bba2b3bf51132061daa7",
+    "semantic_hash": "62d17cdb0d75bba2b3bf51132061daa7"
+  },
+  "tolkienai/tools/__init__.py": {
+    "mtime": 1795723477.4932015,
+    "seen": 1795975287.6599803,
+    "ast_hash": "16222e72148b15c59efa0cb86f88a8e4",
+    "semantic_hash": ""
+  },
+  "tolkienai/tools/commands.py": {
+    "mtime": 1795736116.2975352,
+    "seen": 1795975287.6599839,
+    "ast_hash": "60ead113b52bb5984fb116f60daadb1c",
+    "semantic_hash": ""
+  },
+  "tolkienai/tools/files.py": {
+    "mtime": 1795364726.4856358,
+    "seen": 1795504541.848655,
+    "ast_hash": "d538f9f2bac5eb087d2f28ec83fea5e3",
+    "semantic_hash": "d538f9f2bac5eb087d2f28ec83fea5e3"
+  },
+  "tolkienai/tools/files_win.py": {
+    "mtime": 1795364726.4856358,
+    "seen": 1795504541.848857,
+    "ast_hash": "6149db6e0d18f377686821eb1d660a5d",
+    "semantic_hash": "6149db6e0d18f377686821eb1d660a5d"
+  },
+  "tolkienai/tools/sandbox_exec.py": {
+    "mtime": 1794381569.2201705,
+    "seen": 1795504541.8490615,
+    "ast_hash": "d56a037430a0001ef4cb2cd39f466cc5",
+    "semantic_hash": "d56a037430a0001ef4cb2cd39f466cc5"
+  },
+  "tolkienai/tools/sandbox_win.py": {
+    "mtime": 1795364726.4896357,
+    "seen": 1795504541.8492644,
+    "ast_hash": "48c91eab344f1573089cf7807000a11a",
+    "semantic_hash": "48c91eab344f1573089cf7807000a11a"
+  },
+  "tolkienai/tools/webfetch.py": {
+    "mtime": 1794382516.4130094,
+    "seen": 1795504541.849465,
+    "ast_hash": "381372cd84a0355032e80363f3295fc7",
+    "semantic_hash": "381372cd84a0355032e80363f3295fc7"
+  },
+  "tolkienai/tools/websearch.py": {
+    "mtime": 1795364380.5854523,
+    "seen": 1795504541.8496623,
+    "ast_hash": "4200cabd157a0a33c85419003c00e340",
+    "semantic_hash": "4200cabd157a0a33c85419003c00e340"
+  },
+  "tolkienai/usage.py": {
+    "mtime": 1795645812.453542,
+    "seen": 1795975287.660014,
+    "ast_hash": "a081e163bdb30d73ca41b82cd5d67276",
+    "semantic_hash": ""
+  },
+  "tolkienai/vault.py": {
+    "mtime": 1795723477.5012016,
+    "seen": 1795975287.660018,
+    "ast_hash": "c6358fcc12a1cb0397a679646e3a8680",
+    "semantic_hash": ""
+  },
+  "tolkienai/vendor/__init__.py": {
+    "mtime": 1795312468.8040237,
+    "seen": 1795504541.850227,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "tolkienai/vendor/qrcodegen.py": {
+    "mtime": 1795312468.8080237,
+    "seen": 1795504541.8504317,
+    "ast_hash": "25744be2e6e72a1a76572efa2e7c6d85",
+    "semantic_hash": "25744be2e6e72a1a76572efa2e7c6d85"
+  },
+  "tolkienai/web/__init__.py": {
+    "mtime": 1795314930.6115792,
+    "seen": 1795504541.8506322,
+    "ast_hash": "6a23d945bbfaf90a1728277b27fdcd22",
+    "semantic_hash": "6a23d945bbfaf90a1728277b27fdcd22"
+  },
+  "tolkienai/web/app.py": {
+    "mtime": 1795929925.4171798,
+    "seen": 1795975287.660034,
+    "ast_hash": "b69ee6edf497b0844404aad637ecc15e",
+    "semantic_hash": ""
+  },
+  "tolkienai/web/merges.py": {
+    "mtime": 1795364726.4896357,
+    "seen": 1795504541.8511162,
+    "ast_hash": "434ffafa67232083a031e3d314b7e60e",
+    "semantic_hash": "434ffafa67232083a031e3d314b7e60e"
+  },
+  "tolkienai/web/net.py": {
+    "mtime": 1795314930.6155791,
+    "seen": 1795504541.851322,
+    "ast_hash": "832cb8bbbc9d0519dc468fd654bd2a13",
+    "semantic_hash": "832cb8bbbc9d0519dc468fd654bd2a13"
+  },
+  "tolkienai/web/plugin_routes.py": {
+    "mtime": 1795723477.5132017,
+    "seen": 1795975287.6600502,
+    "ast_hash": "36fdd3b06c3193e275d0fb4bf56cb0fb",
+    "semantic_hash": ""
+  },
+  "tolkienai/web/provider_routes.py": {
+    "mtime": 1795312488.7681398,
+    "seen": 1795504541.851726,
+    "ast_hash": "6e599b3439c7dac2b0b184a819f7fbba",
+    "semantic_hash": "6e599b3439c7dac2b0b184a819f7fbba"
+  },
+  "tolkienai/web/router_routes.py": {
+    "mtime": 1795364068.585509,
+    "seen": 1795504541.8519258,
+    "ast_hash": "09950feafa73e1f756fa6e3c5851e630",
+    "semantic_hash": "09950feafa73e1f756fa6e3c5851e630"
+  },
+  "tolkienai/web/settings_routes.py": {
+    "mtime": 1795723477.5132017,
+    "seen": 1795975287.6600626,
+    "ast_hash": "827e148631a45fa8ee2f1eb02bda4ba2",
+    "semantic_hash": ""
+  },
+  "tolkienai/web/static/app.js": {
+    "mtime": 1795924673.01521,
+    "seen": 1795975287.6600664,
+    "ast_hash": "c44db47abd0f104917e68aa0866e1a1d",
+    "semantic_hash": ""
+  },
+  "tolkienai/web/team_routes.py": {
+    "mtime": 1795466586.7695825,
+    "seen": 1795504541.8525567,
+    "ast_hash": "cdb7148344f35774efcc0b9fad3bbba0",
+    "semantic_hash": "cdb7148344f35774efcc0b9fad3bbba0"
+  },
+  "tolkienai/web/vault_routes.py": {
+    "mtime": 1795723477.5172017,
+    "seen": 1795975287.6600742,
+    "ast_hash": "bf7beda918141cdedfaf36a41482781b",
+    "semantic_hash": ""
+  },
+  "tolkienai/winservice.py": {
+    "mtime": 1795364726.4896357,
+    "seen": 1795504541.8529587,
+    "ast_hash": "aff2a9a4ec32c301cea2ce7f46bb2095",
+    "semantic_hash": "aff2a9a4ec32c301cea2ce7f46bb2095"
+  },
+  "tolkienai/web/static/tolkienai-onboarding.mp4": {
+    "mtime": 1795490507.3092337,
+    "seen": 1795504541.8531456,
+    "ast_hash": "1190a17ada5307f1fb574467ee0569f5",
+    "semantic_hash": "1190a17ada5307f1fb574467ee0569f5"
+  },
+  "tests/test_canary.py": {
+    "mtime": 1795723477.4092014,
+    "seen": 1795975287.6591709,
+    "ast_hash": "c15500d0e88a82dee0389f20748870f3",
+    "semantic_hash": ""
+  },
+  "tests/test_claude_router.py": {
+    "mtime": 1795645853.9177635,
+    "seen": 1795975287.6591759,
+    "ast_hash": "aa7f3821b2f530b349749a8ce4cfde2a",
+    "semantic_hash": ""
+  },
+  "tests/test_daily_backup.py": {
+    "mtime": 1795736116.2815351,
+    "seen": 1795975287.659196,
+    "ast_hash": "ceda89a519f4e856e2ab6c5948eacafd",
+    "semantic_hash": ""
+  },
+  "tests/test_dispatch.py": {
+    "mtime": 1795924673.0032098,
+    "seen": 1795975287.6592,
+    "ast_hash": "8d21638297d5c7442614e11702221ba4",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_batch3_search_webhooks.py": {
+    "mtime": 1795924673.0112097,
+    "seen": 1795975287.6592436,
+    "ast_hash": "f97c9227a0093ef05bcd982145308972",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_consult.py": {
+    "mtime": 1795576558.594914,
+    "seen": 1795975287.6592612,
+    "ast_hash": "dd66e0193a710a219ade687e0b7a086e",
+    "semantic_hash": ""
+  },
+  "tests/test_parity_notes_prefs.py": {
+    "mtime": 1795576558.602914,
+    "seen": 1795975287.6593058,
+    "ast_hash": "63e3ad408749a7fbea12461b8beb8c95",
+    "semantic_hash": ""
+  },
+  "tests/test_pii_filter.py": {
+    "mtime": 1795723477.4332013,
+    "seen": 1795975287.6593385,
+    "ast_hash": "90f29f96374aef9fcdc4ee35ccfd565d",
+    "semantic_hash": ""
+  },
+  "tests/test_pii_filter_agent.py": {
+    "mtime": 1795723477.4332013,
+    "seen": 1795975287.659343,
+    "ast_hash": "e86b2f4bc09148213ea68fe46653c5b5",
+    "semantic_hash": ""
+  },
+  "tests/test_reasoning.py": {
+    "mtime": 1795545839.6186166,
+    "seen": 1795975287.6593566,
+    "ast_hash": "dd455ec569a39c55a9cbcc1d1896bbe7",
+    "semantic_hash": ""
+  },
+  "tests/test_routine_parity.py": {
+    "mtime": 1795576558.606914,
+    "seen": 1795975287.6593723,
+    "ast_hash": "4352fbeaa8dd40b5831c4ffee1e16c81",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/claude_api.py": {
+    "mtime": 1795645722.2610338,
+    "seen": 1795975287.6595151,
+    "ast_hash": "580992b0b8b4c53fcf8ad6548eeb5dab",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/claude_errors.py": {
+    "mtime": 1795645721.5490296,
+    "seen": 1795975287.6595242,
+    "ast_hash": "42afa07c952110be6314131245f300ee",
+    "semantic_hash": ""
+  },
+  "tolkienai/brains/claude_router.py": {
+    "mtime": 1795645761.2772582,
+    "seen": 1795975287.659528,
+    "ast_hash": "7f6a2683f9accdd2b79060a42695b8ba",
+    "semantic_hash": ""
+  },
+  "tolkienai/canary.py": {
+    "mtime": 1795723477.4572015,
+    "seen": 1795975287.659607,
+    "ast_hash": "e81cde59410c95c28923f968a0eb824a",
+    "semantic_hash": ""
+  },
+  "tolkienai/dailybackup.py": {
+    "mtime": 1795736116.2895353,
+    "seen": 1795975287.6596737,
+    "ast_hash": "955588c7a6483b408ee327ee5afdd953",
+    "semantic_hash": ""
+  },
+  "tolkienai/pii_filter.py": {
+    "mtime": 1795723477.4732015,
+    "seen": 1795975287.6597226,
+    "ast_hash": "fc6d531b96fd6c9664d71eeae12a4555",
+    "semantic_hash": ""
+  },
+  "tolkienai/reasoning.py": {
+    "mtime": 1795545839.6426167,
+    "seen": 1795975287.659848,
+    "ast_hash": "61b537c1b65f9fd693ebe8fb50c31180",
+    "semantic_hash": ""
+  },
+  "tolkienai/spend.py": {
+    "mtime": 1795645725.9610553,
+    "seen": 1795975287.6599302,
+    "ast_hash": "ee26d153c6a3423fb1bf34dc5840604b",
+    "semantic_hash": ""
+  },
+  "tolkienai/web/dispatch_routes.py": {
+    "mtime": 1795929925.4211798,
+    "seen": 1795975287.6600375,
+    "ast_hash": "409bdd0e4526debe62267a9957d32af6",
+    "semantic_hash": ""
+  },
+  "tolkienai/webhooks.py": {
+    "mtime": 1795576558.650914,
+    "seen": 1795975287.6600778,
+    "ast_hash": "68b7f3a8b886662fcdc56c6001bf9910",
+    "semantic_hash": ""
+  },
+  ".claude/CLAUDE.md": {
+    "mtime": 1795504359.7534766,
+    "seen": 1795975287.660086,
+    "ast_hash": "9b31786b637be3c13978bec4c2330752",
+    "semantic_hash": ""
+  },
+  "CLAUDE.md": {
+    "mtime": 1795504359.7374766,
+    "seen": 1795975287.6600895,
+    "ast_hash": "dfe5fa7939121e96d61b54077cc9ab84",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1795924672.9952097,
+    "seen": 1795975287.6600928,
+    "ast_hash": "9f21141a56cc3d42dbc4daeeb7a07d86",
+    "semantic_hash": ""
+  },
+  "SPEC.md": {
+    "mtime": 1795924672.9952097,
+    "seen": 1795975287.6600971,
+    "ast_hash": "6060047899170ac1ade672f5d992ccee",
+    "semantic_hash": ""
+  },
+  "docs/ALLOWLIST-APPROVED.md": {
+    "mtime": 1795466586.7295823,
+    "seen": 1795975287.6601005,
+    "ast_hash": "9c3d4f5c77325640628e1f654963700d",
+    "semantic_hash": ""
+  },
+  "docs/API-CONTRACT.md": {
+    "mtime": 1795924672.99921,
+    "seen": 1795975287.6601038,
+    "ast_hash": "4a3578b51269afeaac7a6bc6bb5ccb6a",
+    "semantic_hash": ""
+  },
+  "docs/ATTRIBUTION.md": {
+    "mtime": 1795924672.99921,
+    "seen": 1795975287.660107,
+    "ast_hash": "3b3a835809f055e154981dec7d4e60ae",
+    "semantic_hash": ""
+  },
+  "docs/BACKUPS.md": {
+    "mtime": 1795736116.2775352,
+    "seen": 1795975287.66011,
+    "ast_hash": "c72b8708b930c8c71ba6e3b71c0c92f4",
+    "semantic_hash": ""
+  },
+  "docs/BEST-OF-HERMES-OPENCLAW.md": {
+    "mtime": 1795924672.99921,
+    "seen": 1795975287.6601133,
+    "ast_hash": "ad2eb194732324e3d8a9176e68031a0e",
+    "semantic_hash": ""
+  },
+  "docs/BETA.md": {
+    "mtime": 1795924672.99921,
+    "seen": 1795975287.6601174,
+    "ast_hash": "705f24eaf8f7c0c632260d873f450ab0",
+    "semantic_hash": ""
+  },
+  "docs/BUILDER-STANDING-RULES.md": {
+    "mtime": 1795924672.99921,
+    "seen": 1795975287.6601207,
+    "ast_hash": "48d452a900cf8d01cf5b4914b4f0e53b",
+    "semantic_hash": ""
+  },
+  "docs/CALENDAR-SETUP.md": {
+    "mtime": 1795482510.211711,
+    "seen": 1795975287.660124,
+    "ast_hash": "fe5e565c585065b2d4b989a9e8950bfc",
+    "semantic_hash": ""
+  },
+  "docs/DRIVE-SETUP.md": {
+    "mtime": 1795482510.211711,
+    "seen": 1795975287.6601276,
+    "ast_hash": "07f604ac83b0785f35be8ab9d23392e1",
+    "semantic_hash": ""
+  },
+  "docs/GMAIL-SETUP.md": {
+    "mtime": 1795364380.7814522,
+    "seen": 1795975287.660131,
+    "ast_hash": "498d85ea74498c5564f1d523b9590e58",
+    "semantic_hash": ""
+  },
+  "docs/PHONE-SETUP.md": {
+    "mtime": 1795482510.2157109,
+    "seen": 1795975287.660135,
+    "ast_hash": "5047f8241ecd7cdaad65f6f29030bd27",
+    "semantic_hash": ""
+  },
+  "docs/PROTOCOL.md": {
+    "mtime": 1795924672.99921,
+    "seen": 1795975287.6601381,
+    "ast_hash": "f28c244fc4f59d5244e6adfea88c88a9",
+    "semantic_hash": ""
+  },
+  "docs/SLACK-SETUP.md": {
+    "mtime": 1795482510.2157109,
+    "seen": 1795975287.6601417,
+    "ast_hash": "1dea0f050334c65fcb59b65a9f15ff6f",
+    "semantic_hash": ""
+  },
+  "requirements.txt": {
+    "mtime": 1795364718.6536298,
+    "seen": 1795975287.660145,
+    "ast_hash": "dac9d9792feb9ffb29c35c6493b3110a",
+    "semantic_hash": ""
+  },
+  "skills/README.md": {
+    "mtime": 1794979092.6241443,
+    "seen": 1795975287.660149,
+    "ast_hash": "30825af4d29750779b34649351ce1019",
+    "semantic_hash": ""
+  },
+  "skills/decision-notes/SKILL.md": {
+    "mtime": 1794979092.6241443,
+    "seen": 1795975287.6601524,
+    "ast_hash": "a7d0d302883aa20d26cd3ebc86cc0379",
+    "semantic_hash": ""
+  },
+  "skills/plain-summary/SKILL.md": {
+    "mtime": 1794979092.6241443,
+    "seen": 1795975287.6601555,
+    "ast_hash": "8bfe64096524167cab4c1d9a02b5cda5",
+    "semantic_hash": ""
+  },
+  "skills/step-checklist/SKILL.md": {
+    "mtime": 1794979092.6241443,
+    "seen": 1795975287.6601589,
+    "ast_hash": "b2512202905f08b32ce4853246b3a66a",
+    "semantic_hash": ""
+  },
+  "tolkienai/web/static/index.html": {
+    "mtime": 1795924673.01521,
+    "seen": 1795975287.6601622,
+    "ast_hash": "7f5d4c714e2dc68f4a751a6db6fdcc1f",
+    "semantic_hash": ""
+  }
+}
