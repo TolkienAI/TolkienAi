@@ -151,7 +151,10 @@ class Crew:
         self.tasks = tasks or TaskStore()
         # Beside bots.json: ~/.tolkienai/bots/<id>/ and ~/.tolkienai/routines.json in the service.
         self.files = files or BotFiles(self.bots.path.parent / "bots")
-        self.routines = routines or RoutineStore(self.bots.path.parent / "routines.json", clock=self.tasks.now)
+        # Wired to the router's cooldown state so a `limit_reset` routine waits for the real reset
+        # instead of firing on its first check; an injected `routines` keeps whatever it was built with.
+        self.routines = routines or RoutineStore(self.bots.path.parent / "routines.json", clock=self.tasks.now,
+                                                 limit_active=self._limit_active)
         self.rooms = RoomStore(self.bots.path.parent / "rooms.json")      # group chats: Auto or manual, led by the chief
         self.audit = agent.tools.audit
         self.listeners: list[Callable[[str, dict, str], None]] = []   # (event, task, text)
@@ -318,6 +321,13 @@ class Crew:
                             f"(available: {', '.join(self.agent.brains) or 'none'}). Change its brain "
                             f"(tolkienai bot edit {bot['id']} --brain default) or switch that brain on.", "conflict")
         return self.agent.brains[name]
+
+    def _limit_active(self, brain: str | None) -> bool:
+        """For a `limit_reset` routine: is the limit it is waiting on still active? `brain=None` is the
+        engine's own limit (the chief's default brain); a named brain checks that provider. Reads the
+        router's cooldown state (a query only -- this never changes which brain gets picked)."""
+        pid = brain or self.agent.default_brain
+        return self.agent.router.limited(pid) is not None
 
     # ------------------------------------------------- rooms and extraction (the decision layer)
     def room_message(self, room_id: str, text: str, *, by: str = "owner", door: str = "cli") -> dict:

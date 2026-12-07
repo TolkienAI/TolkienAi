@@ -393,6 +393,34 @@ class RouterTests(unittest.TestCase):
         rows = {x["id"]: x for x in r.agent.router.table(1.0)}
         self.assertFalse(rows["claude"]["eligible"])
 
+    def test_a_pinned_brains_failure_is_also_rested_not_just_a_routed_pick(self):
+        # The crew hands a bot's own pinned brain straight to `turn(brain=...)`, bypassing the router
+        # entirely -- but a failure there must still rest the brain, so a `limit_reset` routine for it
+        # (Crew._limit_active) can see the limit instead of never hearing about it.
+        r = self.rig([], entries=[entry("claude", "cli-subscription"), entry("cheap", "cli-subscription")])
+        r.agent.brains["claude"].steps = [BrainNotReady("429: weekly limit")]
+        result = r.turn("hi", brain="claude")
+        self.assertEqual(result.brain, "gemini")                    # the backup answered; claude never asked
+        # the router's own pick path was never consulted (brain was pinned straight into `turn`)
+        self.assertEqual(r.events("router_pick") + r.events("router_off"), [])
+        rows = {x["id"]: x for x in r.agent.router.table(1.0)}
+        self.assertFalse(rows["claude"]["eligible"])
+        self.assertIn("resting until", rows["claude"]["skip"])
+
+    def test_limited_reports_the_real_reset_time_and_clears_itself(self):
+        r = self.rig([], entries=[entry("claude", "cli-subscription")])
+        self.assertIsNone(r.agent.router.limited("claude"))
+        failed_at = r.agent.router.now()
+        r.agent.router.note_failure("claude")
+        state = r.agent.router.limited("claude")
+        self.assertIsNotNone(state)
+        self.assertAlmostEqual(state["since"], failed_at, delta=1)
+        self.assertAlmostEqual(state["resets_at"], failed_at + 1800, delta=1)
+        rows = {x["id"]: x for x in r.agent.router.table(1.0)}
+        self.assertEqual(rows["claude"]["resets_at"], state["resets_at"])
+        r.agent.router.now = lambda: failed_at + 1801                # the window has passed
+        self.assertIsNone(r.agent.router.limited("claude"))
+
 
 # ----------------------------------------------------------------------------------------- extraction
 class ExtractionTests(unittest.TestCase):
