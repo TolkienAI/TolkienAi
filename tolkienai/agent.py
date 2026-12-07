@@ -413,11 +413,10 @@ class Agent:
                     if final is None:
                         raise BrainError("The brain ended the turn without a final answer.")
                 except BrainError as exc:
-                    if routed and routed.get("routed") and chosen.name == routed.get("brain"):
-                        try:                           # a limit or an error: rest this brain for a while
-                            self.router.note_failure(chosen.name)
-                        except Exception as note_exc:
-                            log.warning("router_failure_not_noted", extra={"error": str(note_exc)[:200]})
+                    try:                               # a limit or an error: rest this brain for a while,
+                        self.router.note_failure(chosen.name)  # whether the router picked it or a bot pinned it
+                    except Exception as note_exc:
+                        log.warning("router_failure_not_noted", extra={"error": str(note_exc)[:200]})
                     if failover is not None:
                         # The backup failed too: one attempt only, then a plain failure naming both.
                         failover["outcome"] = "backup failed"

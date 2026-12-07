@@ -85,6 +85,17 @@ class Router:
     def pick_for(self, key: str) -> dict | None:
         return self._state()["picks"].get(key)
 
+    def limited(self, pid: str) -> dict | None:
+        """Whether `pid` is currently resting from a recent failure, and when it is due back. None when it
+        is not resting. Additive only (a query): it changes nothing about which brain gets picked."""
+        since = self._state()["failures"].get(pid)
+        if not since:
+            return None
+        resets_at = float(since) + FAILURE_WINDOW_S
+        if self.now() >= resets_at:
+            return None
+        return {"since": float(since), "resets_at": resets_at}
+
     # -- the table ---------------------------------------------------------------------------------------
     def refresh_balances(self) -> None:
         """Read live balances for providers that have a verified endpoint and a key, if the last reading is old."""
@@ -116,7 +127,7 @@ class Router:
             row = {"id": pid, "label": entry["label"], "model": getattr(brain, "model", entry.get("model", "")),
                    "state": entry["state"], "balance_usd": view["balance_usd"],
                    "balance_source": view["source"], "ceiling": view["ceiling"], "price": price,
-                   "eligible": False, "skip": "", "cost_class": ""}
+                   "eligible": False, "skip": "", "cost_class": "", "resets_at": None}
             if brain is None:                  # only brains the running service has loaded are ever picked
                 row["skip"] = "not loaded in the running service (switched off, or added since it started)"
             elif entry["state"] != "ready":
@@ -124,7 +135,10 @@ class Router:
             elif brain.kind == "abliterated":
                 row["skip"] = "abliterated brains are never auto-picked"
             elif self.now() - float(failures.get(pid, 0)) < FAILURE_WINDOW_S:
-                row["skip"] = "it failed recently (a limit or an error); resting for a while"
+                resets_at = float(failures.get(pid, 0)) + FAILURE_WINDOW_S
+                row["resets_at"] = resets_at
+                row["skip"] = ("it failed recently (a limit or an error); resting until "
+                               f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(resets_at))}")
             elif entry["kind"] == "cli-subscription":
                 row.update(cost_class="subscription", eligible=True)
             elif price is None:

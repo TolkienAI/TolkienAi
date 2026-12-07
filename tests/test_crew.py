@@ -423,6 +423,40 @@ class RoutingTests(unittest.TestCase):
             rig.crew.assign("draft the post", bot="wren")
 
 
+# ---------------------------------------------------------------- limit_reset wiring
+
+class LimitActiveTests(unittest.TestCase):
+    """Crew._limit_active, wired into the RoutineStore it builds, reads the router's real cooldown."""
+
+    def setUp(self):
+        # The router's cooldown state lives at a fixed path (paths.state_dir()), shared by the whole
+        # test process -- clear it so an earlier test's note_failure() can't leak into this one.
+        (paths.state_dir() / "router.json").unlink(missing_ok=True)
+
+    def test_the_default_brain_s_limit_is_the_engine_s_own_limit(self):
+        rig = CrewRig()
+        default = rig.agent.default_brain
+        self.assertFalse(rig.crew._limit_active(None))
+        rig.agent.router.note_failure(default)
+        self.assertTrue(rig.crew._limit_active(None))
+        self.assertFalse(rig.crew._limit_active("some-other-brain"))
+
+    def test_a_named_brain_s_limit_is_checked_on_its_own(self):
+        claude = RecordingBrain([], name="claude")
+        rig = CrewRig(brains={"gemini": RecordingBrain([], name="gemini"), "claude": claude})
+        self.assertFalse(rig.crew._limit_active("claude"))
+        rig.agent.router.note_failure("claude")
+        self.assertTrue(rig.crew._limit_active("claude"))
+        self.assertFalse(rig.crew._limit_active(None))               # the default brain is unaffected
+
+    def test_an_injected_routines_store_is_left_alone(self):
+        from tolkienai.crew.routines import RoutineStore
+        sentinel = RoutineStore(CrewRig().dir / "elsewhere.json", clock=time.time)
+        rig = CrewRig()
+        rig.crew = Crew(rig.agent, bots=rig.crew.bots, tasks=rig.crew.tasks, routines=sentinel)
+        self.assertIs(rig.crew.routines, sentinel)
+
+
 # ---------------------------------------------------------------- a bot at work
 
 class BotAtWorkTests(unittest.TestCase):
