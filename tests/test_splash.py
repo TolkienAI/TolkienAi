@@ -103,7 +103,8 @@ class CollectTests(unittest.TestCase):
         with mock.patch.object(splash, "_telegram_paired", lambda cfg: True):
             info = splash.collect(agent, nodes=Nodes(), probe=lambda cfg: True)
         self.assertEqual(info["devices"], 2)
-        self.assertEqual(len(info["tools"]), 7)
+        self.assertEqual(len(info["tools"]), 8)
+        self.assertIn("cli_hub_search", info["tools"])
         doors = dict(info["doors"])
         self.assertEqual((doors["Telegram"], doors["Web"], doors["Android"], doors["Desktop"]),
                          ("live", "live", "live", "ready"))

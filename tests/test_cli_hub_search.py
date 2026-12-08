@@ -5,8 +5,10 @@ Run:  python3 -m unittest tests.test_cli_hub_search -v
 
 import json
 import os
+import stat
 import tempfile
 import unittest
+from unittest import mock
 
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("TOLKIENAI_HOME", _TMP.name)
@@ -18,7 +20,7 @@ from tolkienai.approvals import ApprovalQueue  # noqa: E402
 from tolkienai.audit import AuditLog  # noqa: E402
 from tolkienai.brains.base import ToolCall  # noqa: E402
 from tolkienai.tools import ToolContext, ToolGate  # noqa: E402
-from tolkienai.tools.clihub import CliHubSearcher, CliHubUnavailable  # noqa: E402
+from tolkienai.tools.clihub import CliHubSearcher, CliHubUnavailable, _is_installed  # noqa: E402
 from tolkienai.tools.commands import Outcome  # noqa: E402
 from tolkienai.tools.files import Workspace  # noqa: E402
 
@@ -105,6 +107,29 @@ class SearcherTests(unittest.TestCase):
         s = CliHubSearcher(StubRunner(timed_out=True), classification_file=classification_file([]))
         with self.assertRaisesRegex(CliHubUnavailable, "timed out"):
             s.search("x")
+
+
+class IsInstalledTests(unittest.TestCase):
+    """The `installed` field has to look past the service's own bare $PATH: both
+    ~/.local/bin (pipx/uv install target) and the npm global bin dir."""
+
+    def test_found_in_home_local_bin(self):
+        home = Path(tempfile.mkdtemp(dir=_TMP.name))
+        local_bin = home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        exe = local_bin / "a-real-harness"
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        with mock.patch("tolkienai.tools.clihub.Path.home", return_value=home), \
+                mock.patch("shutil.which", side_effect=lambda name, path=None: None):
+            self.assertTrue(_is_installed("a-real-harness"))
+
+    def test_genuinely_absent_harness_stays_false(self):
+        home = Path(tempfile.mkdtemp(dir=_TMP.name))
+        (home / ".local" / "bin").mkdir(parents=True)
+        with mock.patch("tolkienai.tools.clihub.Path.home", return_value=home), \
+                mock.patch("shutil.which", side_effect=lambda name, path=None: None):
+            self.assertFalse(_is_installed("nothing-installed-anywhere-xyz"))
 
 
 def gate(searcher):
