@@ -57,8 +57,13 @@ forms default to approval required" — applies to unknown harnesses too):
 
 The classification is recorded in a new file, `policy/cli-hub-classification.json`, in the same
 shape discipline as `allowlist.v1.json` — one entry per harness, `{"name", "label", "reviewed_by":
-"sable", "reviewed_at", "notes"}`. A harness with no entry is **unclassified**, which the gate
-treats identically to `account-touching` (most restrictive default) until Sable rules on it.
+"sable", "reviewed_at", "notes"}`. A harness with no entry is **unclassified**. Per Sable's gate on this design, this is
+**code-enforced, not a documentation expectation**: the classification lookup has no silent
+fallback value. An unclassified harness is refused the same way a doc/JSON hash mismatch refuses
+the whole allowlist in `Allowlist._load` (`commands.py:171,213`) — `cli_hub_search` must not even
+surface it in results, and any `run_command` path touching it is denied before the `ApprovalQueue`
+is reached, so there is no route (search result, allowlist row, or approval prompt) where an
+unclassified harness becomes visible or runnable. Classifying it is the only way to unblock it.
 
 ## 3. The install gate
 
@@ -131,13 +136,20 @@ API error), the tool returns the command's own error text through the same `clea
 `ALLOWLIST-APPROVED.md` §required-execution-guardrails: a failed read is reported, not papered over
 with stale data a bot might otherwise mistake for current.
 
-## Open questions for Sable's gate
+## Questions resolved at Sable's gate
 
-1. Is `cli_hub_search` genuinely no-approval-needed, or should even registry search sit behind a
-   one-time "turn on tool discovery" owner approval, given it's a new always-on surface?
-2. Does `policy/cli-hub-classification.json` need the same hash-chained tamper-evidence as the
-   allowlist (doc+JSON pair), or is a plain reviewed/signed JSON enough since it never authorizes
-   execution by itself (§4 still requires a separate allowlist row or approval)?
-3. Should "unclassified defaults to account-touching-equivalent" be written into code (gate refuses
-   to even mention an unclassified harness in search results) rather than left as a policy
-   expectation? Leaning yes — cheap to enforce, closes a "forgot to classify" gap.
+1. **No extra approval for search itself.** `cli_hub_search` follows the existing `web_search`
+   precedent (`tools/__init__.py:71`): an always-on `ToolSpec` that skips `ask_first` by default
+   but still gets unconditional `audit.write("tool_call"...)`/`"tool_result"` coverage
+   (`tools/__init__.py:181,209`), plus the existing per-bot "ask every time" lever. No new
+   approval mechanism needed.
+2. **No hash-chained tamper-evidence required for the classification file.** It never authorizes
+   execution by itself (§4 still requires a separate allowlist row or approval), so a plain
+   reviewed/signed JSON is sufficient.
+3. **Settled: unclassified is code-enforced, not policy-only** (see §2 above) — the gate refuses to
+   surface or act on an unclassified harness in code, matching the fail-closed posture
+   `Allowlist._load` already holds itself to on a doc/JSON mismatch.
+
+Implementation-time reminder carried from the gate: when `cli_hub_search` shells out to
+`cli-hub search <query>`, the query goes in as a literal argv element through `CommandRunner` — no
+shell, no string interpolation — same discipline `SHELL_METACHARACTERS` enforces elsewhere.
