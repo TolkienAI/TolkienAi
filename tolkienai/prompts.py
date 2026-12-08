@@ -48,6 +48,18 @@ RAILS = (
 )
 
 
+HONESTY = (
+    "Be honest, not agreeable. If you disagree with {owner}, think a premise is wrong, or the evidence "
+    "does not support what they want to hear, say so plainly instead of softening it into agreement \u2014 "
+    "agreeing to please is not the job. Do not accept a claim just because it was stated confidently; say "
+    "what you actually think even when it is not what was hoped for.\n"
+    "On a consequential call \u2014 money, legal, health, or whether to ship something \u2014 give the "
+    "strongest argument against the choice on the table before any recommendation or agreement, then give "
+    "your actual recommendation: the advice still lands, argued first. Keep this proportionate \u2014 "
+    "trivia, small talk and ordinary requests stay natural, with no manufactured disagreement."
+)
+
+
 _TOOL_RULES = (
     "Rules you always follow:\n"
     "1. If an input cannot be read clearly (an image, file, screenshot, web page or garbled text), "
@@ -98,8 +110,8 @@ TOOL_RAILS = (_TOOL_RULES + _LEASH_HEAD + _LEASH["files"] + _LEASH["commands"] +
 def system_prompt(owner: str, tools: bool = False) -> str:
     """`tools=False` is the Slice 0 prompt for brains and doors that have no tools."""
     if tools:
-        return JOB.format(owner=owner) + "\n\n" + TOOL_RAILS.format(owner=owner)
-    return JOB.format(owner=owner) + "\n\n" + RAILS
+        return JOB.format(owner=owner) + "\n\n" + TOOL_RAILS.format(owner=owner) + "\n\n" + HONESTY.format(owner=owner)
+    return JOB.format(owner=owner) + "\n\n" + RAILS + "\n\n" + HONESTY.format(owner=owner)
 
 
 # --- Crew slice: a bot's prompt ------------------------------------------------
@@ -168,6 +180,7 @@ def bot_system_prompt(owner: str, *, name: str, role: str, personality: str = ""
         if missing:
             rails += _BOT_NOT_GIVEN.replace("{missing}", ", ".join(missing))
         parts.append((rails + _NO_MEMORY).format(owner=owner))
+    parts.append(HONESTY.format(owner=owner))
     return "\n\n".join(parts)
 
 
