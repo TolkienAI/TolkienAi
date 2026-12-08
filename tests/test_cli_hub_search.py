@@ -83,7 +83,7 @@ class SearcherTests(unittest.TestCase):
         s.search("video; rm -rf /")
         exe, argv = runner.calls[0]
         self.assertEqual(exe, s.exe)
-        self.assertEqual(argv, ["search", "video; rm -rf /", "--json"])
+        self.assertEqual(argv, ["cli-hub", "search", "video; rm -rf /", "--json"])
 
     def test_blank_query_refused(self):
         s = CliHubSearcher(StubRunner(), classification_file=classification_file([]))

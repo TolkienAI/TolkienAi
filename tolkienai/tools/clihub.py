@@ -64,7 +64,7 @@ class CliHubSearcher:
         query = (query or "").strip()
         if not query:
             raise CliHubUnavailable("a search query is required")
-        outcome = self.runner.run_argv(self.exe, ["search", query, "--json"])
+        outcome = self.runner.run_argv(self.exe, ["cli-hub", "search", query, "--json"])
         if not outcome.ran:
             raise CliHubUnavailable(outcome.problem or "the cli-hub registry could not be run")
         if outcome.timed_out:
