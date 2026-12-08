@@ -74,6 +74,7 @@ def ensure_private_dir(path: Path) -> Path:
 
 ALLOWLIST_FILE = REPO_ROOT / "policy" / "allowlist.v1.json"
 ALLOWLIST_DOC = REPO_ROOT / "docs" / "ALLOWLIST-APPROVED.md"
+CLIHUB_CLASSIFICATION_FILE = REPO_ROOT / "policy" / "cli-hub-classification.json"
 SANDBOX_HELPER = REPO_ROOT / "tolkienai" / "tools" / "sandbox_exec.py"
 SANDBOX_HELPER_WIN = REPO_ROOT / "tolkienai" / "tools" / "sandbox_win.py"
 
