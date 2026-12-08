@@ -94,7 +94,7 @@ class BotSettingsApiTests(unittest.TestCase):
                          (["list_files", "read_file", "write_file"], []))
         self.assertEqual([t["name"] for t in one["permissions"]["available"]],
                          ["list_files", "read_file", "write_file", "run_command", "web_fetch", "web_search",
-                          "network_tools"])
+                          "cli_hub_search", "network_tools"])
         self.assertEqual(one["access"]["doors"], {"app": True, "web": True})
         self.assertIsNone(one["access"]["devices"])
         self.assertFalse(one["access"]["telegram"]["available"])

@@ -11,6 +11,8 @@ Tools in this slice:
   run_command                           approved allowlist runs; anything else asks first
   web_fetch                             GET a page the owner linked; anything else asks first
   web_search                            read-only keyless web search (titles, links, snippets); no page is opened
+  cli_hub_search                         read-only CLI-Hub registry lookup; only Sable-classified harnesses are
+                                         ever surfaced; installs nothing
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from ..brains.base import ToolCall, ToolResult, ToolSpec
 from ..storage import StorageError
 from .commands import Allowlist, CommandRunner, clean_text, shell_syntax_in
 from .files import JailError, Workspace
+from .clihub import CliHubSearcher, CliHubUnavailable
 from .webfetch import FetchFailed, FetchRefused, WebFetcher, check_url, linked_urls, normalise
 from .websearch import SearchFailed, WebSearcher
 
@@ -73,6 +76,11 @@ SPECS = [
                            "it opens no page (use web_fetch for that) and cannot log in or buy anything. Quote the "
                            "URL you relied on. Never put passwords or keys in the query.",
              _obj({"query": {"type": "string", "description": "What to search for, in plain words."}}, ["query"])),
+    ToolSpec("cli_hub_search", "Search the CLI-Hub registry of agent-ready CLI tool harnesses. Read-only: "
+                              "lists what exists and whether it is installed; installs nothing. Only harnesses "
+                              "Sable has reviewed and classified are ever shown; everything else is treated "
+                              "as not in the registry.",
+             _obj({"query": {"type": "string", "description": "What kind of tool you're looking for."}}, ["query"])),
     ToolSpec("network_tools", "Run the owner's machine's fixed set of local network diagnostics (adapter/interface "
                               "configuration, the routing table, active connections, and the LAN neighbor table) "
                               "and report them back. Read-only: these checks send no network traffic of their own "
@@ -107,7 +115,8 @@ class ToolContext:
 class ToolGate:
     def __init__(self, cfg: dict, *, audit: AuditLog | None = None, approvals: ApprovalQueue | None = None,
                  workspace: Workspace | None = None, runner: CommandRunner | None = None,
-                 allowlist: Allowlist | None = None, fetcher: WebFetcher | None = None, searcher: WebSearcher | None = None, redact=None):
+                 allowlist: Allowlist | None = None, fetcher: WebFetcher | None = None, searcher: WebSearcher | None = None,
+                 clihub: CliHubSearcher | None = None, redact=None):
         self.cfg = cfg
         tools_cfg = cfg.get("tools") or {}
         policy = cfg["policy"]
@@ -126,10 +135,12 @@ class ToolGate:
         self.runner = runner or CommandRunner(policy.get("sandbox") or {}, self.workspace.root)
         self.fetcher = fetcher or WebFetcher(tools_cfg.get("web_fetch") or {})
         self.searcher = searcher or WebSearcher(tools_cfg.get("web_search") or {})
+        self.clihub = clihub or CliHubSearcher(self.runner)
         self._redact = redact or (lambda text: text)
         self._handlers = {"list_files": self._list_files, "read_file": self._read_file,
                           "write_file": self._write_file, "run_command": self._run_command,
                           "web_fetch": self._web_fetch, "web_search": self._web_search,
+                          "cli_hub_search": self._cli_hub_search,
                           "network_tools": self._network_tools}
         # Told about every finished tool call (name, args, context, status, result) — e.g. the Artifacts
         # plugin noting which turn wrote which file. A listener can never change or stop a result.
@@ -273,6 +284,8 @@ class ToolGate:
                     "write_file": "creates or overwrites one file inside the workspace folder",
                     "web_fetch": "one read-only GET; no cookies, no login, no form data",
                     "web_search": "sends the query text to a search engine; read-only, opens no page",
+                    "cli_hub_search": "sends the query text to the local CLI-Hub registry lookup; read-only, "
+                                     "installs nothing",
                     "network_tools": "reads local network interfaces, routes, active connections and the LAN "
                                      "neighbor table; sends no network traffic of its own"}
 
@@ -315,6 +328,8 @@ class ToolGate:
             return f"GET {_no_credentials(args.get('url'))}"
         if name == "web_search":
             return f"search the web for: {str(args.get('query'))[:200]}"
+        if name == "cli_hub_search":
+            return f"search the CLI-Hub registry for: {str(args.get('query'))[:200]}"
         if name == "network_tools":
             return "run network diagnostics (interfaces, routes, connections, LAN neighbors)"
         if name in self._extra:
@@ -528,6 +543,32 @@ class ToolGate:
         return "ok", {"query": found["query"], "provider": found["provider"], "count": found["count"],
                       "results": found["results"], "text": "\n".join(lines)[: self.max_result_chars],
                       "note": _UNTRUSTED + " Snippets come from third-party pages."}
+
+    # -- cli-hub registry search ---------------------------------------------------
+    def _cli_hub_search(self, args, ctx, base, extra):
+        """Read-only CLI-Hub registry lookup: runs the pinned binary through the same no-shell,
+        sandboxed CommandRunner path run_command's allowlisted forms use \u2014 the query goes in as one
+        literal argv element, never shell text. Classification (policy/cli-hub-classification.json,
+        Sable-reviewed only) drops anything not explicitly cleared before a name ever reaches the bot."""
+        query = self._redact(args["query"]).strip()
+        extra.update(decision="allowed")
+        try:
+            found = self.clihub.search(query)
+        except CliHubUnavailable as exc:
+            extra["search_error"] = str(exc)
+            return "error", {"error": f"The CLI-Hub registry isn't reachable right now: {exc}. Tell the owner; "
+                                      "do not invent results and do not fall back to an older list."}
+        for item in found["results"]:
+            for key in ("name", "category", "runtime", "purpose"):
+                item[key] = self._redact(str(item[key]))
+        extra.update(results=found["count"])
+        lines = [f"{n}. {r['name']} [{r['category']}] {r['runtime']} ({r['classification']}"
+                f"{', installed' if r['installed'] else ''}) \u2014 {r['purpose']}"
+                for n, r in enumerate(found["results"], 1)]
+        return "ok", {"query": found["query"], "count": found["count"], "results": found["results"],
+                      "text": "\n".join(lines)[: self.max_result_chars],
+                      "note": _UNTRUSTED + " This only reads the registry; nothing is installed. To get a "
+                                           "harness installed, tell the owner \u2014 there is no install tool."}
 
     # -- network tools ---------------------------------------------------------------
     def _network_tools(self, args, ctx, base, extra):
