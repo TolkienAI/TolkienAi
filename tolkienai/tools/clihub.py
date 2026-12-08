@@ -10,6 +10,7 @@ reachable through this module, no matter what the registry itself reports about 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -46,6 +47,30 @@ def load_classification(path: Path | None = None) -> dict[str, str]:
                 and isinstance(reviewer, str) and reviewer.strip().lower() == "sable"):
             labels[name] = label
     return labels
+
+
+def _extra_search_dirs() -> list[str]:
+    """Directories a harness can land in that the service's own $PATH does not cover: the
+    user's pipx/uv install target, and (derived from wherever ``node`` actually lives) the
+    npm global bin dir an `npm install -g` package lands in without a ~/.local/bin symlink."""
+    dirs = [str(Path.home() / ".local" / "bin")]
+    search_path = os.pathsep.join(dirs + [os.environ.get("PATH", "")])
+    node = shutil.which("node", path=search_path)
+    if node:
+        node_bin_dir = os.path.dirname(os.path.realpath(node))
+        if node_bin_dir not in dirs:
+            dirs.append(node_bin_dir)
+    return dirs
+
+
+def _is_installed(entry_point: str) -> bool:
+    if shutil.which(entry_point):
+        return True
+    for directory in _extra_search_dirs():
+        candidate = os.path.join(directory, entry_point)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return True
+    return False
 
 
 class CliHubSearcher:
@@ -91,7 +116,7 @@ class CliHubSearcher:
                 "category": entry.get("category", ""),
                 "runtime": entry.get("package_manager") or entry.get("_source") or "",
                 "purpose": entry.get("description", ""),
-                "installed": shutil.which(entry_point) is not None,
+                "installed": _is_installed(entry_point),
                 "classification": label,
             })
         return {"query": query, "count": len(results), "results": results}

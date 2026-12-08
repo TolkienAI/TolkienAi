@@ -5,21 +5,21 @@
       "label": "account-touching",
       "reviewed_by": "sable",
       "reviewed_at": "2026-12-07",
-      "notes": "npm package; authenticates to the ElevenLabs API with ELEVENLABS_API_KEY or interactive login, holding a remote account credential. Proposed for Sable's review, not yet classified in code (reviewed_by must read 'sable' to take effect)."
+      "notes": "npm package; authenticates to the ElevenLabs API with ELEVENLABS_API_KEY or interactive login, holding a remote account credential."
     },
     {
       "name": "generate-veo-video",
       "label": "account-touching",
       "reviewed_by": "sable",
       "reviewed_at": "2026-12-07",
-      "notes": "uv CLI generating video via Google Veo 3.1 through Vertex AI; needs a Google Cloud credential. Proposed for Sable's review, not yet classified in code."
+      "notes": "uv CLI generating video via Google Veo 3.1 through Vertex AI; needs a Google Cloud credential."
     },
     {
       "name": "blender",
       "label": "read-only",
       "reviewed_by": "sable",
       "reviewed_at": "2026-12-07",
-      "notes": "Local 3D modeling/rendering via `blender --background`; writes only to its own output files on disk, touches no network account. Proposed for Sable's review, not yet classified in code."
+      "notes": "Local 3D modeling/rendering via `blender --background`; writes only to its own output files on disk, touches no network account."
     }
   ]
 }
