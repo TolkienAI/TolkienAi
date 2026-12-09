@@ -4,6 +4,8 @@ A personal agent service. One agent core, multiple model backends ("brains") beh
 interface, multiple interfaces ("doors"), tool use gated by ask-first approvals, an
 append-only audit log, and a token counter. The plan is `SPEC.md`.
 
+New here? Install and setup: `docs/BETA.md`.
+
 ## Architecture
 
 - **Slice 0:** the service runs. Two brains sit behind one interface, and the token

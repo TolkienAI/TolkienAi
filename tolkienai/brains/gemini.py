@@ -17,8 +17,6 @@ from .base import (Brain, BrainError, BrainNotReady, BrainStatus, Completed, Del
 
 KEY_NAME = "GEMINI_API_KEY"
 
-# Reasoning levels (item #0) -> Gemini's own thinking-token budget. `fast` always forces 0, whatever
-# the level says -- it means "answer quickly", not "think hard but briefly".
 _THINKING_BUDGETS = {"off": 0, "low": 1024, "medium": 8192, "high": 24576, "max": 32768}
 
 
@@ -29,7 +27,6 @@ def _thinking_budget(reasoning: str, fast: bool) -> int:
 
 
 def _schema(node):
-    """Our small JSON-schema objects -> Gemini's schema (upper-case type names)."""
     if isinstance(node, dict):
         return {k: (v.upper() if k == "type" and isinstance(v, str) else _schema(v)) for k, v in node.items()}
     if isinstance(node, list):
@@ -47,7 +44,7 @@ def _content(m: Message) -> dict:
             parts.append({"functionResponse": response})
         return {"role": "user", "parts": parts}
     if m.role == "assistant":
-        if m.raw:  # replay the model's own parts untouched (thought signatures included)
+        if m.raw:
             return {"role": "model", "parts": m.raw}
         return {"role": "model", "parts": [{"text": m.text}]}
     return {"role": "user", "parts": [{"text": m.text}]}
@@ -75,14 +72,12 @@ class GeminiBrain(Brain):
             raise BrainNotReady(st.detail, st.owner_action)
         body = {"contents": [_content(m) for m in messages],
                 "generationConfig": {"thinkingConfig": {"thinkingBudget": _thinking_budget(reasoning, fast)}}}
-        if system:                                   # private (Q&A-only) turns send no system prompt at all
+        if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         if tools:
             body["tools"] = [{"functionDeclarations": [
                 {"name": t.name, "description": t.description, "parameters": _schema(t.parameters)}
                 for t in tools]}]
-        # The main model first, then the other free-tier models listed in config.
-        # Every one of them is the same free key at $0 — this is never a paid fallback.
         models = [self.model] + [m for m in self.cfg.get("fallback_models", []) if m != self.model]
         response = None
         skipped: list[str] = []
@@ -109,7 +104,6 @@ class GeminiBrain(Brain):
         calls: list[ToolCall] = []
         usage_meta: dict | None = None
         finish = ""
-        model_version = requested
         with response:
             for raw in self._lines(response):
                 line = raw.decode("utf-8", errors="replace").strip()
@@ -126,7 +120,6 @@ class GeminiBrain(Brain):
                     raise BrainError(f"Gemini declined the prompt ({blocked}).")
                 if chunk.get("usageMetadata"):
                     usage_meta = chunk["usageMetadata"]
-                model_version = chunk.get("modelVersion") or model_version
                 for candidate in chunk.get("candidates") or []:
                     finish = candidate.get("finishReason") or finish
                     for part in (candidate.get("content") or {}).get("parts") or []:
@@ -151,7 +144,7 @@ class GeminiBrain(Brain):
             notes.append(f"reply ended early: {finish}")
         if skipped:
             notes.append(f"answered by {requested} (still free tier) because the main model was busy")
-        yield Completed(text=text, usage=self._usage(usage_meta), model=model_version,
+        yield Completed(text=text, usage=self._usage(usage_meta), model=requested,
                         status="complete" if complete else "incomplete", note="; ".join(notes),
                         tool_calls=calls, raw=raw_parts if calls else None)
 
@@ -185,8 +178,6 @@ class GeminiBrain(Brain):
         visible = int(meta.get("candidatesTokenCount", 0))
         thinking = int(meta.get("thoughtsTokenCount", 0))
         total = int(meta.get("totalTokenCount", inp + visible + thinking))
-        # Output = everything the model generated (visible reply + its thinking),
-        # so input + output always equals the provider's own total.
         return Usage(input_tokens=inp, output_tokens=max(total - inp, 0), total_tokens=total, known=True,
                      details={"reply_tokens": visible, "thinking_tokens": thinking,
                               "cached_input_tokens": int(meta.get("cachedContentTokenCount", 0))})
