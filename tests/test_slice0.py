@@ -13,21 +13,21 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 _TMP = tempfile.TemporaryDirectory()
-os.environ["TOLKIENAI_HOME"] = _TMP.name  # never touch the owner's real data
+os.environ["TOLKIENAI_HOME"] = _TMP.name
 
-from tests.support import (needs_command_sandbox, make_world_readable, assert_private, linux_only,  # noqa: E402
+from tests.support import (needs_command_sandbox, make_world_readable, assert_private, linux_only,
                            FREE_ARGV, NEAR_MISS)
-from tolkienai import config as config_mod  # noqa: E402
-from tolkienai.agent import Agent  # noqa: E402
-from tolkienai.brains import BrainError, BrainNotReady, Completed, Delta, Message, Usage  # noqa: E402
-from tolkienai.brains.base import Brain, BrainStatus  # noqa: E402
-from tolkienai.brains.chatgpt_codex import ChatGPTCodexBrain  # noqa: E402
-from tolkienai.brains.gemini import GeminiBrain  # noqa: E402
-from tolkienai.safety import AbliteratedGate, BrainBlocked  # noqa: E402
-from tolkienai.secrets import Secrets  # noqa: E402
-from tolkienai.sessions import SessionError, SessionStore  # noqa: E402
-from tolkienai.storage import StorageError  # noqa: E402
-from tolkienai.usage import UsageLedger, format_counter  # noqa: E402
+from tolkienai import config as config_mod
+from tolkienai.agent import Agent
+from tolkienai.brains import BrainError, BrainNotReady, Completed, Delta, Message, Usage
+from tolkienai.brains.base import Brain, BrainStatus
+from tolkienai.brains.chatgpt_codex import ChatGPTCodexBrain
+from tolkienai.brains.gemini import GeminiBrain
+from tolkienai.safety import AbliteratedGate, BrainBlocked
+from tolkienai.secrets import Secrets
+from tolkienai.sessions import SessionError, SessionStore
+from tolkienai.storage import StorageError
+from tolkienai.usage import UsageLedger, format_counter
 
 
 def tmpdir() -> Path:
@@ -105,18 +105,12 @@ class ConfigTests(unittest.TestCase):
     def test_defaults_are_strict_and_closed(self):
         cfg = self._load_with({})
         self.assertEqual(cfg["policy"]["command_policy"], "STRICT")
-        # Slice 2 added the command runner, so execution is on — still STRICT:
-        # unknown forms need approval and the sandbox has no host fallback.
         self.assertEqual(cfg["policy"]["unknown_forms"], "approval_required")
         self.assertFalse(cfg["policy"]["sandbox"]["host_fallback"])
         self.assertEqual(cfg["nodes"]["capabilities_default"], "deny")
         self.assertEqual(cfg["nodes"]["paired"], [])
         self.assertFalse(cfg["doors"]["public_tryit"]["enabled"])
         for brain in cfg["brains"].values():
-            # No price is ever invented: either an explicit 0.0 or no pricing block at all (unpriced),
-            # or a real metered price WITH caps (a monthly hard stop + a daily soft cap) — the guard
-            # that makes a metered brain safe to ship by default. Uncapped metered pricing is still
-            # forbidden. (The Claude brain is the metered-but-capped case: Haiku $1/$5 per MTok.)
             price = (brain.get("pricing") or {}).get("input_per_mtok_usd", 0.0)
             if price == 0.0:
                 continue
@@ -131,7 +125,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_loosened_rails_do_not_load(self):
         for bad in ({"policy": {"command_policy": "LOOSE"}},
-                    {"policy": {"unknown_forms": "allow"}},  # Slice 2: was "execution must be off"
+                    {"policy": {"unknown_forms": "allow"}},
                     {"policy": {"sandbox": {"host_fallback": True}}},
                     {"service": {"bind": "0.0.0.0"}},
                     {"service": {"bind": "192.168.1.5"}},
@@ -150,7 +144,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(view["turn"]["total_tokens"], 180)
         self.assertEqual(view["session"], {"turns": 2, "input_tokens": 250, "output_tokens": 50,
                                            "total_tokens": 300, "est_cost_usd": 0.0, "turns_usage_unknown": 0})
-        again = UsageLedger(path)  # a fresh process reading the same file
+        again = UsageLedger(path)
         self.assertEqual(again.session_total("s")["total_tokens"], 300)
         v3 = again.record(session_id="s", turn_id="t3", brain="chatgpt", model="c", usage=Usage(1, 1, 2, True))
         self.assertEqual(v3["session"]["total_tokens"], 302)
@@ -236,8 +230,6 @@ class AgentTests(unittest.TestCase):
 
     @needs_command_sandbox
     def test_command_policy_is_strict(self):
-        # Slice 0 asserted "blocks everything" because no runner existed. Slice 2 has one:
-        # an exact approved form is allowlisted, anything else needs approval, "off" blocks all.
         agent = make_agent({"gemini": FakeBrain()})
         self.assertEqual(agent.policy.name, "STRICT")
         self.assertEqual(agent.policy.decide(FREE_ARGV)[0], "allowlisted")
@@ -271,16 +263,16 @@ class AbliteratedGateTests(unittest.TestCase):
         door = FakeDoor()
         agent.turn(session_id="s", text="1", brain="abl", door=door)
         agent.turn(session_id="s", text="2", brain="abl", door=door)
-        self.assertEqual(len(door.confirms), 1)          # still the same selection
+        self.assertEqual(len(door.confirms), 1)
         agent.turn(session_id="s", text="3", brain="gemini", door=door)
         agent.turn(session_id="s", text="4", brain="abl", door=door)
-        self.assertEqual(len(door.confirms), 2)          # selected again -> warned again
+        self.assertEqual(len(door.confirms), 2)
 
     def test_token_reminder_and_one_tap_switch_back(self):
         agent = make_agent(self.brains)
         door = FakeDoor(switch="gemini")
-        agent.turn(session_id="s", text="1", brain="abl", door=door)   # 60k
-        agent.turn(session_id="s", text="2", brain="abl", door=door)   # 120k -> next turn reminds
+        agent.turn(session_id="s", text="1", brain="abl", door=door)
+        agent.turn(session_id="s", text="2", brain="abl", door=door)
         self.assertEqual(door.reminders, [])
         result = agent.turn(session_id="s", text="3", brain="abl", door=door)
         self.assertEqual(len(door.reminders), 1)
@@ -297,12 +289,12 @@ class AbliteratedGateTests(unittest.TestCase):
         for _ in range(10):
             gate.after_turn(session_id="s", total_tokens=10)
         gate.before_turn(session_id="s", brain="abl", kind="abliterated", door=door)
-        self.assertEqual(len(door.reminders), 1)         # 10 turns
+        self.assertEqual(len(door.reminders), 1)
         gate.before_turn(session_id="s", brain="abl", kind="abliterated", door=door)
-        self.assertEqual(len(door.reminders), 1)         # counters were reset
+        self.assertEqual(len(door.reminders), 1)
         now[0] += 15 * 60
         gate.before_turn(session_id="s", brain="abl", kind="abliterated", door=door)
-        self.assertEqual(len(door.reminders), 2)         # 15 minutes
+        self.assertEqual(len(door.reminders), 2)
 
 
 SSE_OK = (
@@ -360,15 +352,15 @@ class GeminiTests(unittest.TestCase):
         done = events[-1]
         self.assertEqual(done.text, "2 + 2 is 4.")
         self.assertEqual((done.usage.input_tokens, done.usage.output_tokens, done.usage.total_tokens), (8, 104, 112))
-        self.assertEqual(done.model, "gemini-test-1")
+        self.assertEqual(done.model, "ok-model")
         path, key, body = _FakeGemini.seen[0]
-        self.assertNotIn("sekretsekret", path)            # key in a header, never the URL
+        self.assertNotIn("sekretsekret", path)
         self.assertEqual(key, "sekretsekret")
         self.assertEqual(body["systemInstruction"]["parts"][0]["text"], "SYSTEM")
 
     def test_a_private_turn_sends_no_system_instruction_at_all(self):
         _FakeGemini.seen.clear()
-        list(self.brain("ok-model").send([Message("user", "What is 2+2?")], ""))   # bot-settings slice: private mode
+        list(self.brain("ok-model").send([Message("user", "What is 2+2?")], ""))
         _, _, body = _FakeGemini.seen[0]
         self.assertNotIn("systemInstruction", body)
         self.assertEqual([c["parts"][0]["text"] for c in body["contents"]], ["What is 2+2?"])
@@ -376,6 +368,7 @@ class GeminiTests(unittest.TestCase):
     def test_busy_model_falls_back_to_another_free_model(self):
         done = list(self.brain("busy-model", ["ok-model"]).send([Message("user", "hi")], "S"))[-1]
         self.assertIn("still free tier", done.note)
+        self.assertEqual(done.model, "ok-model")
 
     def test_all_busy_is_an_honest_error(self):
         with self.assertRaises(BrainError) as ctx:
@@ -389,7 +382,6 @@ class GeminiTests(unittest.TestCase):
 
 
 FAKE_CODEX = r'''#!/bin/sh
-# Stand-in for the Codex CLI: prints the JSONL event shapes TolkienAI parses.
 if [ "$1" = "login" ]; then
   [ -f "$CODEX_HOME/signed-in" ] && { echo "Logged in using ChatGPT"; exit 0; }
   [ -f "$CODEX_HOME/api-key" ] && { echo "Logged in using an API key - sk-***"; exit 0; }
@@ -453,7 +445,7 @@ class CodexBrainTests(unittest.TestCase):
         for needle in ("exec --json", "--sandbox read-only", "--ephemeral", "--disable shell_tool",
                        "--disable unified_exec", 'forced_login_method="chatgpt"', "SYSTEM RULES"):
             self.assertIn(needle, args)
-        self.assertNotIn("Sure?", args)                   # the conversation goes via stdin
+        self.assertNotIn("Sure?", args)
         self.assertIn("Sure?", (self.home / "stdin.txt").read_text())
         env = (self.home / "env.txt").read_text()
         self.assertNotIn("OPENAI_API_KEY", env)
@@ -464,7 +456,6 @@ class CodexBrainTests(unittest.TestCase):
         (self.home / "fail").touch()
         with self.assertRaises(BrainNotReady):
             list(self.brain.send([Message("user", "hi")], "S"))
-
 
 if __name__ == "__main__":
     unittest.main()
