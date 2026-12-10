@@ -110,6 +110,25 @@ def _words(text: str) -> dict[str, str]:
     return out
 
 
+_DONE_CONDITION_LINE = re.compile(r"^DONE-CONDITION:\s*(PASS|FAIL)\b\s*(?:[—:-]\s*(.*))?$", re.IGNORECASE)
+
+
+def _self_attestation(answer: str) -> tuple[bool, str | None]:
+    """Read the bot's own `DONE-CONDITION: PASS|FAIL — reason` line, bottom-up (its last line is
+    the attestation; anything after it would be a mistake, not a second verdict). No line, or a
+    FAIL, counts as not passed — never a silent pass on a missing self-check."""
+    for line in reversed(str(answer or "").strip().splitlines()):
+        match = _DONE_CONDITION_LINE.match(line.strip())
+        if match:
+            verdict, reason = match.group(1).upper(), (match.group(2) or "").strip()
+            if verdict == "PASS":
+                return True, None
+            return False, reason or "the bot marked its own answer FAIL against the done-condition"
+        if line.strip():
+            break         # the last non-empty line wasn't the attestation — stop, don't search further back
+    return False, "the answer had no DONE-CONDITION line to check"
+
+
 class CrewDoor:
     """The door a bot's turn is taken through. It has no screen of its own, so:
     an abliterated brain's warning must have been confirmed when the task was
@@ -433,7 +452,7 @@ class Crew:
     def assign(self, text: str, *, bot: str | dict | None = None, by: str = "owner", door: str = "cli",
                origin_session: str | None = None, thread: str | None = None, confirm_warning: bool = False,
                how: str | None = None, why: str | None = None, reasoning_level: str | None = None,
-               fast_mode: bool | None = None) -> tuple[dict, str]:
+               fast_mode: bool | None = None, done_condition: str | None = None) -> tuple[dict, str]:
         """Queue a task for one bot. Returns (the task, what the chief says about it).
         `bot=None` lets the chief pick by role match."""
         if not self.enabled:
@@ -460,7 +479,8 @@ class Crew:
         task = self.tasks.add(bot=record, text=text, by=by, how=how, routing=why, door=door,
                               origin_session=origin_session, thread=thread,
                               warning_confirmed=brain.kind == "abliterated" and bool(confirm_warning),
-                              delegation=delegation, reasoning_level=reasoning_level, fast_mode=fast_mode)
+                              delegation=delegation, reasoning_level=reasoning_level, fast_mode=fast_mode,
+                              done_condition=done_condition)
         try:
             self.audit.write("task_assigned", task_id=task["id"], bot=record["id"], title=task["title"],
                              how=how, why=why, decided_by=by, door=door, session=task["thread"],
@@ -584,6 +604,19 @@ class Crew:
         self.report(task)
         return self.tasks.get(task_id)
 
+    def rework(self, task_id: str, *, by: str) -> tuple[dict, str]:
+        """Send a `needs-rework` task back for another try, for the same bot, with its earlier
+        answer carried along as context."""
+        before = self.tasks.get(task_id)
+        bot = self.bots.find(before["bot"])
+        if bot is None:
+            raise CrewError(f"The bot {before['bot_name']} was removed before this could be reopened.")
+        task = self.tasks.reopen(task_id, bot)
+        self.audit.write("task_reopened", task_id=task["id"], bot=bot["id"], from_task=task_id,
+                         title=task["title"], decided_by=by)
+        self._wake.set()
+        return task, f"Reopened task {task_id} as {task['id']} for {bot['name']}. I will report back."
+
     # --------------------------------------------------------------- working
     def _emit(self, event: str, task: dict, text: str) -> None:
         for listener in list(self.listeners):
@@ -641,8 +674,15 @@ class Crew:
                                  tools=tools, task_id=task_id, is_chief=bot["is_chief"],
                                  ask_first=ask_first & tools, second_look=bot.get("second_look"),
                                  reasoning_level=task_reasoning, fast_mode=task_fast)
+            done_condition = task.get("done_condition")
+            turn_text = task["text"]
+            if done_condition:
+                turn_text += (f"\n\nBefore you finish, check your own work against this done-condition: "
+                             f"{done_condition}\nEnd your answer with exactly one line, with nothing after "
+                             "it: `DONE-CONDITION: PASS` if you fully satisfied it, or "
+                             "`DONE-CONDITION: FAIL — <short reason>` if you did not.")
             result = self.agent.turn(
-                session_id=task["thread"], text=task["text"], brain=brain.name if pinned else None,
+                session_id=task["thread"], text=turn_text, brain=brain.name if pinned else None,
                 door=CrewDoor(self, task),
                 door_name=DOOR, turn_id=f"task-{task_id}", bot=context,
                 on_tool=lambda used: self._progress(task_id, f"{used['tool']}: {used['status']} — {used['action']}"))
@@ -654,6 +694,11 @@ class Crew:
                       "est_cost_usd": result.counter["turn"]["est_cost_usd"],
                       "note": "; ".join(n for n in (result.note, "" if result.status == "complete" else
                                                     "the answer is incomplete") if n)}
+            if done_condition:
+                passed, reason = _self_attestation(result.text)
+                if not passed:
+                    status = T.NEEDS_REWORK
+                    fields["rework_reason"] = reason
         except (CrewError, BrainBlocked, BrainError, SessionError, StorageError, AuditError, SettingsError) as exc:
             fields = {"error": str(exc)[:600] or exc.__class__.__name__}
             action = getattr(exc, "owner_action", "")
@@ -691,6 +736,11 @@ class Crew:
         what = f"task {task['id']} — “{task['title']}”"
         if task["status"] == T.DONE:
             lines = [f"{who}{role} finished {what}:", "", task.get("result") or "(no answer text)"]
+        elif task["status"] == T.NEEDS_REWORK:
+            lines = [f"{who}{role} answered {what}, but it didn't meet the done-condition "
+                     f"({task.get('done_condition') or ''}):", "",
+                     task.get("rework_reason") or "No reason given.", "", "Its answer:",
+                     task.get("result") or "(no answer text)"]
         else:
             lines = [f"{who}{role} could not finish {what}:", "", task.get("error") or "It failed.",
                      "Nothing more ran."]
@@ -717,7 +767,7 @@ class Crew:
 
     def report(self, task: dict) -> bool:
         """Deliver the chief's report on a closed task — once, however often it is called."""
-        if task["status"] not in (T.DONE, T.FAILED):
+        if task["status"] not in T.CLOSED:
             return False
         text = self.report_text(task)
         if not self.tasks.mark_reported(task["id"], text):
@@ -747,7 +797,7 @@ class Crew:
         deadline = None if timeout_s is None else time.monotonic() + timeout_s
         while True:
             task = self.tasks.get(task_id)
-            if task["status"] in (T.DONE, T.FAILED):
+            if task["status"] in T.CLOSED:
                 self.report(task)             # in case its worker died before reporting
                 return self.tasks.get(task_id)
             claimed = self.tasks.claim(bot_id=task["bot"]) if task["status"] == T.QUEUED else None
@@ -887,3 +937,4 @@ class Crew:
             item["task"] = {"id": task["id"], "title": task["title"], "status": task["status"]} if task else None
             out.append(item)
         return out
+

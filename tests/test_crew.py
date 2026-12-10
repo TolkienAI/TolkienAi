@@ -265,7 +265,7 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual((task["status"], task["bot"], task["bot_name"], task["text"], task["title"]),
                          ("queued", "wren", "Wren", "draft the post", "draft the post"))
         self.assertEqual(task["thread"], f"crew-wren-{task['id']}")
-        self.assertEqual(T.STATUSES, ("queued", "running", "waiting-review", "done", "failed"))
+        self.assertEqual(T.STATUSES, ("queued", "running", "waiting-review", "done", "failed", "needs-rework"))
         for bad in ("", "   ", "x" * 32_001):
             with self.assertRaises(TaskError):
                 self.tasks.add(bot=self.wren, text=bad)
@@ -319,6 +319,31 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaises(TaskError) as caught:
             self.tasks.get("t-nope")
         self.assertEqual(caught.exception.code, "not_found")
+
+    def test_a_task_can_only_be_reopened_from_needs_rework(self):
+        task = self.tasks.add(bot=self.wren, text="one", done_condition="covers X")
+        self.assertEqual(task["done_condition"], "covers X")
+        with self.assertRaises(TaskError):               # still queued, nothing to rework yet
+            self.tasks.reopen(task["id"], self.wren)
+        self.tasks.claim()
+        self.tasks.finish(task["id"], "needs-rework", result="half an answer", rework_reason="missed X")
+        closed = self.tasks.get(task["id"])
+        self.assertEqual(closed["status"], "needs-rework")
+        self.assertIn("needs rework: missed X", [p["note"] for p in closed["progress"]])
+        fresh = self.tasks.reopen(task["id"], self.wren)
+        self.assertEqual(fresh["status"], "queued")
+        self.assertEqual(fresh["reopened_from"], task["id"])
+        self.assertEqual(fresh["done_condition"], "covers X")
+        self.assertIn("missed X", fresh["text"])
+        self.assertIn("half an answer", fresh["text"])
+        self.assertEqual(self.tasks.get(task["id"])["reopened_as"], fresh["id"])
+        with self.assertRaises(TaskError):                # not reopened twice
+            self.tasks.reopen(task["id"], self.wren)
+        with self.assertRaises(TaskError):                # a done task can't be "reworked" either
+            done = self.tasks.add(bot=self.wren, text="two")
+            self.tasks.claim()
+            self.tasks.finish(done["id"], "done", result="ok")
+            self.tasks.reopen(done["id"], self.wren)
 
     def test_a_report_is_recorded_once_and_a_queue_has_a_limit(self):
         task = self.tasks.add(bot=self.wren, text="one")
@@ -449,6 +474,40 @@ class BotAtWorkTests(unittest.TestCase):
         self.assertEqual([e for e, _, _ in rig.heard], ["started", "report"])
         self.assertEqual([p["note"] for p in done["progress"]], ["queued for Wren", "Wren started", "finished"])
         self.assertFalse(rig.crew.report(done))                               # a report is delivered once
+
+    def test_a_done_condition_that_fails_lands_as_needs_rework_and_can_be_reworked(self):
+        rig = CrewRig(["Here is the draft: owls are quiet.\nDONE-CONDITION: FAIL — missed the pun"])
+        rig.bot(personality="Dry wit.")
+        task, _ = rig.crew.assign("draft a post about owls", bot="wren", by="test-owner", door="test",
+                                  done_condition="the post has an owl pun")
+        done = rig.crew.run(task["id"])
+        self.assertEqual(done["status"], "needs-rework")
+        self.assertEqual(done["rework_reason"], "missed the pun")
+        self.assertEqual(done["result"], "Here is the draft: owls are quiet.\nDONE-CONDITION: FAIL — missed the pun")
+        self.assertIn("didn't meet the done-condition", done["report"])
+        self.assertIn("missed the pun", done["report"])
+        sent = rig.brain.seen[0]["texts"][0]
+        self.assertIn("the post has an owl pun", sent)
+        self.assertIn("DONE-CONDITION: PASS", sent)
+
+        rig.brain.steps = ["A hoot of a post about owls.\nDONE-CONDITION: PASS"]
+        reworked, said = rig.crew.rework(done["id"], by="test-owner")
+        self.assertEqual(reworked["status"], "queued")
+        self.assertIn(f"Reopened task {done['id']} as {reworked['id']}", said)
+        finished = rig.crew.run(reworked["id"])
+        self.assertEqual(finished["status"], "done")
+        self.assertIn("missed the pun", finished["text"])             # prior reason carried as context
+        with self.assertRaises(TaskError):
+            rig.crew.rework(done["id"], by="test-owner")              # already reopened once
+
+    def test_a_missing_done_condition_line_also_needs_rework(self):
+        rig = CrewRig(["Here is the draft, no attestation line."])
+        rig.bot(personality="Dry wit.")
+        task, _ = rig.crew.assign("draft a post", bot="wren", by="test-owner", door="test",
+                                  done_condition="mentions owls")
+        done = rig.crew.run(task["id"])
+        self.assertEqual(done["status"], "needs-rework")
+        self.assertEqual(done["rework_reason"], "the answer had no DONE-CONDITION line to check")
 
     def test_a_bot_speaks_with_its_own_role_and_personality_under_the_same_rails(self):
         rig = CrewRig(["ok"])
@@ -1291,3 +1350,4 @@ class CrewCliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

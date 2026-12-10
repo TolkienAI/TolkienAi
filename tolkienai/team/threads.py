@@ -335,12 +335,13 @@ class Threads:
                     self._append(th, "system", {"type": "system", "id": "system", "name": "TolkienAI"},
                                  "A task for this thread was lost; its answer will not appear.")
                     continue
-                if task["status"] not in (T.DONE, T.FAILED):
+                if task["status"] not in T.CLOSED:
                     still.append(entry)
                     continue
                 bot = self._bot(entry["bot"]) or {"id": entry["bot"], "name": task.get("bot_name") or entry["bot"]}
                 ok = task["status"] == T.DONE
-                body = (task.get("result") or "(no answer text)") if ok else (task.get("error") or "It failed.")
+                body = ((task.get("result") or "(no answer text)") if ok
+                        else (task.get("rework_reason") or task.get("error") or "It failed."))
                 self._append(th, "bot" if ok else "system",
                              {"type": "bot", "id": bot["id"], "name": bot["name"]} if ok
                              else {"type": "system", "id": "system", "name": "TolkienAI"},
@@ -376,3 +377,4 @@ class Threads:
                 self._append(th, "system", {"type": "system", "id": "system", "name": "TolkienAI"},
                              f"{source['name']} suggested a handoff that wasn't allowed, so nothing was handed on.")
             self.store.update(thread_id, say)
+

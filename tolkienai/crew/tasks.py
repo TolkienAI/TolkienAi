@@ -32,9 +32,11 @@ from ..storage import locked, read_json, write_json
 
 VERSION = 1
 QUEUED, RUNNING, WAITING, DONE, FAILED = "queued", "running", "waiting-review", "done", "failed"
-STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED)
+NEEDS_REWORK = "needs-rework"
+STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED, NEEDS_REWORK)
 ACTIVE = (RUNNING, WAITING)
 OPEN = (QUEUED, RUNNING, WAITING)
+CLOSED = (DONE, FAILED, NEEDS_REWORK)   # terminal: the bot's slot is free and a report is owed
 MAX_TEXT_CHARS = 32_000
 MAX_QUEUED_PER_BOT = 20
 _KEEP_CLOSED = 300
@@ -77,7 +79,7 @@ class TaskStore:
         return data
 
     def _save(self, data: dict) -> None:
-        closed = [t for t in data["tasks"] if t["status"] in (DONE, FAILED)]
+        closed = [t for t in data["tasks"] if t["status"] in CLOSED]
         if len(closed) > _KEEP_CLOSED:        # the threads and the audit log keep the history
             drop = {t["id"] for t in closed[:-_KEEP_CLOSED]}
             data["tasks"] = [t for t in data["tasks"] if t["id"] not in drop]
@@ -113,18 +115,28 @@ class TaskStore:
         now = self._clock()
         task.update(fields)
         task.update(status=status, finished_at=_iso(now), approval_id=None)
-        self._note(task, "finished" if status == DONE else f"failed: {str(task.get('error') or '')[:200]}")
+        if status == DONE:
+            note = "finished"
+        elif status == NEEDS_REWORK:
+            note = f"needs rework: {str(task.get('rework_reason') or '')[:200]}"
+        else:
+            note = f"failed: {str(task.get('error') or '')[:200]}"
+        self._note(task, note)
 
     # -- making and reading ------------------------------------------------
     def add(self, *, bot: dict, text: str, by: str = "owner", how: str = "explicit", routing: str = "",
             door: str = "", origin_session: str | None = None, thread: str | None = None,
             warning_confirmed: bool = False, delegation: dict | None = None,
-            reasoning_level: str | None = None, fast_mode: bool | None = None) -> dict:
+            reasoning_level: str | None = None, fast_mode: bool | None = None,
+            done_condition: str | None = None, reopened_from: str | None = None) -> dict:
         text = str(text or "").strip()
         if not text:
             raise TaskError("Nothing to do: the task is empty.")
         if len(text) > MAX_TEXT_CHARS:
             raise TaskError(f"That task is longer than {MAX_TEXT_CHARS:,} characters.")
+        done_condition = str(done_condition).strip() if done_condition else None
+        if done_condition and len(done_condition) > 2_000:
+            raise TaskError("The done-condition is longer than 2,000 characters.")
         if reasoning_level is not None and reasoning_level not in LEVELS:
             raise TaskError(f"`reasoning_level` is one of: {', '.join(LEVELS)}, or null.")
         if fast_mode is not None and not isinstance(fast_mode, bool):
@@ -152,6 +164,8 @@ class TaskStore:
             # Reasoning level (item #0, layer 4): this task's own override; None = the bot's own
             # setting, or the owner's global default below that. Same for fast_mode.
             "reasoning_level": reasoning_level, "fast_mode": fast_mode,
+            "done_condition": done_condition, "rework_reason": None,
+            "reopened_from": reopened_from, "reopened_as": None,
         }
         if delegation:                        # Advanced Delegation: the model route / profile the chief chose
             task["delegation"] = dict(delegation)
@@ -244,8 +258,8 @@ class TaskStore:
             return dict(task)
 
     def finish(self, task_id: str, status: str, **fields) -> dict:
-        if status not in (DONE, FAILED):
-            raise TaskError("A task ends as done or failed.")
+        if status not in (DONE, FAILED, NEEDS_REWORK):
+            raise TaskError("A task ends as done, failed, or needs-rework.")
         with locked(self.path):
             data = self._load()
             task = self._find(data, task_id)
@@ -259,14 +273,14 @@ class TaskStore:
         with locked(self.path):
             data = self._load()
             task = self._find(data, task_id)
-            if task.get("reported_at") or task["status"] not in (DONE, FAILED):
+            if task.get("reported_at") or task["status"] not in CLOSED:
                 return False
             task.update(report=report, reported_at=_iso(self._clock()))
             self._save(data)
             return True
 
     def unreported(self) -> list[dict]:
-        return [t for t in self.list(statuses=(DONE, FAILED)) if not t.get("reported_at")]
+        return [t for t in self.list(statuses=CLOSED) if not t.get("reported_at")]
 
     # -- the owner's side ----------------------------------------------------
     def reassign(self, task_id: str, bot: dict, routing: str = "") -> dict:
@@ -300,3 +314,48 @@ class TaskStore:
             self._close(task, FAILED, error=f"Cancelled by {by} before it started. Nothing ran.")
             self._save(data)
             return dict(task)
+
+    def reopen(self, task_id: str, bot: dict) -> dict:
+        """Respawn a `needs-rework` task as a fresh one for the same bot, carrying the prior
+        result (or rework reason) along as context. The old task stays closed, marked with
+        which new task replaced it; only a `needs-rework` task can be reopened."""
+        with locked(self.path):
+            data = self._load()
+            task = self._find(data, task_id)
+            if task["status"] != NEEDS_REWORK:
+                raise TaskError(f"Task {task_id} is {task['status']} — only a needs-rework task can be "
+                                "reopened.", "conflict")
+            if task.get("reopened_as"):
+                raise TaskError(f"Task {task_id} was already reopened as {task['reopened_as']}.", "conflict")
+            context = (f"{task['text']}\n\n"
+                      f"(This is a rework of task {task_id}. Its earlier answer did not meet the "
+                      f"done-condition — {task.get('rework_reason') or 'no reason given'}. Its earlier "
+                      f"answer was:\n{task.get('result') or '(no answer text)'}\nTry again, taking the "
+                      "done-condition into account.)")
+            now = self._clock()
+            new_id = "t-" + _random.token_hex(4)
+            fresh = {
+                "id": new_id, "status": QUEUED,
+                "bot": bot["id"], "bot_name": bot["name"],
+                "title": title_of(context), "text": context,
+                "owner": task["owner"], "by": task["by"], "how": task["how"], "routing": task["routing"],
+                "door": task["door"], "origin_session": task.get("origin_session"),
+                "thread": thread_id(bot["id"], new_id),
+                "created_at": _iso(now), "created_epoch": now, "updated_at": _iso(now), "updated_epoch": now,
+                "started_at": None, "finished_at": None,
+                "runner": None, "approval_id": None, "approvals": [],
+                "progress": [{"at": _iso(now), "note": f"queued for {bot['name']} (rework of {task_id})"}],
+                "result": None, "error": None, "brain": None, "model": None, "turn_id": None,
+                "tools_used": [], "total_tokens": None,
+                "report": None, "reported_at": None,
+                "warning_confirmed": task.get("warning_confirmed", False),
+                "reasoning_level": task.get("reasoning_level"), "fast_mode": task.get("fast_mode"),
+                "done_condition": task.get("done_condition"), "rework_reason": None,
+                "reopened_from": task_id, "reopened_as": None,
+            }
+            data["tasks"].append(fresh)
+            task["reopened_as"] = new_id
+            self._note(task, f"reopened as {new_id}")
+            self._save(data)
+            return dict(fresh)
+

@@ -12,7 +12,8 @@ ones the chief answers to.
 
 from .bots import CHIEF_ID, BotError, BotStore, parse_tools, tools_words
 from .chief import Crew, CrewError, WarningNeeded
-from .tasks import DONE, FAILED, QUEUED, RUNNING, WAITING, TaskError, TaskStore
+from .tasks import DONE, FAILED, NEEDS_REWORK, QUEUED, RUNNING, WAITING, TaskError, TaskStore
 
-__all__ = ["CHIEF_ID", "BotError", "BotStore", "Crew", "CrewError", "WarningNeeded", "DONE", "FAILED", "QUEUED",
-           "RUNNING", "WAITING", "TaskError", "TaskStore", "parse_tools", "tools_words"]
+__all__ = ["CHIEF_ID", "BotError", "BotStore", "Crew", "CrewError", "WarningNeeded", "DONE", "FAILED",
+           "NEEDS_REWORK", "QUEUED", "RUNNING", "WAITING", "TaskError", "TaskStore", "parse_tools", "tools_words"]
+
