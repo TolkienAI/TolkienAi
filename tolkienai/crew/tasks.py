@@ -159,7 +159,7 @@ class TaskStore:
             "progress": [{"at": _iso(now), "note": f"queued for {bot['name']}"}],
             "result": None, "error": None, "brain": None, "model": None, "turn_id": None,
             "tools_used": [], "total_tokens": None,
-            "report": None, "reported_at": None,
+            "report": None, "reported_at": None, "seen_at": None,
             "warning_confirmed": bool(warning_confirmed),
             # Reasoning level (item #0, layer 4): this task's own override; None = the bot's own
             # setting, or the owner's global default below that. Same for fast_mode.
@@ -282,6 +282,17 @@ class TaskStore:
     def unreported(self) -> list[dict]:
         return [t for t in self.list(statuses=CLOSED) if not t.get("reported_at")]
 
+    def mark_seen(self, task_id: str) -> dict:
+        """The owner read this task's detail or history. Idempotent — only the first call sets `seen_at`,
+        which is what the Inbox contract's `to_review` (finished, not yet opened) keys off."""
+        with locked(self.path):
+            data = self._load()
+            task = self._find(data, task_id)
+            if not task.get("seen_at"):
+                task["seen_at"] = _iso(self._clock())
+                self._save(data)
+            return dict(task)
+
     # -- the owner's side ----------------------------------------------------
     def reassign(self, task_id: str, bot: dict, routing: str = "") -> dict:
         with locked(self.path):
@@ -347,7 +358,7 @@ class TaskStore:
                 "progress": [{"at": _iso(now), "note": f"queued for {bot['name']} (rework of {task_id})"}],
                 "result": None, "error": None, "brain": None, "model": None, "turn_id": None,
                 "tools_used": [], "total_tokens": None,
-                "report": None, "reported_at": None,
+                "report": None, "reported_at": None, "seen_at": None,
                 "warning_confirmed": task.get("warning_confirmed", False),
                 "reasoning_level": task.get("reasoning_level"), "fast_mode": task.get("fast_mode"),
                 "done_condition": task.get("done_condition"), "rework_reason": None,

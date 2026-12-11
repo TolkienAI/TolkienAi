@@ -72,7 +72,8 @@ from .. import __version__, logs, paths
 from ..approvals import ApprovalError
 from ..audit import AuditError
 from ..brains import BrainError
-from ..crew import CHIEF_ID, DONE, FAILED, BotError, Crew, CrewError, TaskError, WarningNeeded, parse_tools
+from ..crew import CHIEF_ID, DONE, FAILED, QUEUED, RUNNING, WAITING, BotError, Crew, CrewError, TaskError, \
+    WarningNeeded, parse_tools
 from ..crew import settings as bot_settings
 from ..crew.bots import DEFAULT_CHIEF_SOUL, PALETTE, can_use
 from ..crew.routines import RoutineError
@@ -170,7 +171,7 @@ LIBRARY_MAX_DEPTH = 6
 _TASK_VIEW = ("id", "status", "bot", "bot_name", "title", "text", "owner", "by", "how", "routing", "door", "thread",
               "origin_session", "created_at", "started_at", "finished_at", "updated_at", "approval_id", "approvals",
               "progress", "result", "error", "note", "brain", "model", "tools_used", "total_tokens", "est_cost_usd",
-              "report", "reported_at")
+              "report", "reported_at", "seen_at")
 _BOT_FIELDS = ("name", "role", "avatar", "personality", "brain", "tools", "group")
 _BUILD_SUMMARY = ("id", "slice", "status", "status_detail", "failing_check", "merge", "merge_error", "model",
                   "created_at", "started_at", "finished_at", "diff_stat", "approval_id", "approval_expires_at",
@@ -467,6 +468,8 @@ class WebApp:
             self._node(req, "approvals")
             waiting = self._crew_call(self.crew.review)
             return _json(200, {"ok": True, "count": len(waiting), "review": waiting})
+        if path == "/api/v1/inbox" and method == "GET":
+            return self._inbox(self._node(req, "chat"))
         handled = self.router.dispatch(req, method, path)     # plugins, skills, and what each plugin adds
         if handled is not None:
             return handled
@@ -483,7 +486,7 @@ class WebApp:
                                             for known in (
                 "/api/health", "/api/status", "/api/v1/pair", "/api/v1/me", "/api/v1/chat", "/api/v1/chat/history",
                 "/api/v1/approvals", "/api/v1/usage", "/api/v1/usage/reset", "/api/v1/audit", "/api/v1/nodes",
-                "/api/v1/builds", "/api/v1/bots", "/api/v1/review", "/api/v1/commands", "/api/v1/library",
+                "/api/v1/builds", "/api/v1/bots", "/api/v1/review", "/api/v1/inbox", "/api/v1/commands", "/api/v1/library",
                 "/api/v1/library/file", "/api/v1/routines", "/api/v1/templates", "/api/v1/templates/import",
                 "/api/v1/chat/search", "/api/v1/webhooks")):
             raise ApiError(405, "bad_request", f"{method} is not supported on {path}.")
@@ -894,6 +897,8 @@ class WebApp:
         tasks = self.crew.tasks.list(bot=card["id"])[-100:]
         if member is not None:                       # a shared bot: only the member's own work with it
             tasks = self._tasks_of(member, tasks)
+        else:                                         # the owner reading this bot's detail/history opens
+            tasks = [self.crew.tasks.mark_seen(t["id"]) for t in tasks]   # every task shown (Inbox's to_review)
         threads: dict[str, dict] = {}
         for task in tasks:                           # oldest first: a thread is named after its first task
             thread = threads.setdefault(task["thread"], {"id": task["thread"], "title": task["title"],
@@ -908,6 +913,18 @@ class WebApp:
         if member is None:                           # the settings sections are the owner's to see and change
             view.update(self._settings_view(card))
         return _json(200, view)
+
+    def _inbox(self, node: dict) -> Response:
+        """The owner's single at-a-glance list (B2 contract, piece 2): open approvals, work in flight,
+        finished work not yet opened, and the existing routines list. `to_review` reads tasks, not marks
+        them seen -- only reading a bot's own detail/history (`_bot` above) does that."""
+        approvals = [self._approval_view(r) for r in self._queue().list()]
+        tasks = self.crew.tasks.list()
+        working = [self._task_view(t) for t in tasks if t["status"] in (QUEUED, RUNNING, WAITING)]
+        to_review = [self._task_view(t) for t in tasks if t["status"] == DONE and not t.get("seen_at")]
+        routines = self._call(self.crew.routines.list, None)
+        return _json(200, {"ok": True, "needs_you": approvals, "working": working, "to_review": to_review,
+                           "routines": routines})
 
     def _bot_fields(self, body: dict) -> dict:
         unknown = sorted(set(body) - set(_BOT_FIELDS))

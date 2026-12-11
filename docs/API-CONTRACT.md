@@ -539,6 +539,23 @@ defaults to on when unset.
   machine's clock. A routine missed while the service was off runs once when it is back. A routine never
   confirms an abliterated brain: that run records `last_error` and nothing is sent.
 
+### 10.9b Inbox
+
+Code: `tolkienai/web/app.py` (`_inbox`, `_bot`), `tolkienai/crew/tasks.py` (`seen_at`, `mark_seen`); tests:
+`tests/test_inbox.py`. The owner's single at-a-glance list — one `chat`-capability `GET`, no new storage of
+its own, built from what's already tracked elsewhere.
+
+- `GET /api/v1/inbox` (`chat`) → `{"ok", "needs_you": [approval, …], "working": [task, …],
+  "to_review": [task, …], "routines": [routine, …]}`.
+  - `needs_you`: every open approval (`GET /api/v1/approvals`' own shape).
+  - `working`: tasks whose `status` is `queued` or `running` or `waiting-review`.
+  - `to_review`: tasks whose `status` is `done` and whose `seen_at` is still `null` — finished work the
+    owner has not opened yet.
+  - `routines`: the same list `GET /api/v1/routines` returns.
+- `seen_at`: a new field on every task (`_TASK_VIEW`), `null` until the owner reads that task's own bot's
+  detail/history (`GET /api/v1/bots/{id}`) — the first such read sets it, for every task shown, and it never
+  moves back to `null`. A task's `seen_at` plays no part in anything but `to_review` above.
+
 ### 10.10 Private (Q&A-only) chat
 
 `POST /api/v1/chat` accepts `"private": true`: the brain gets this one message and nothing else — no system
