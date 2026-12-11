@@ -207,11 +207,13 @@ app. Install Tailscale on the Windows PC too, and enter your server's
 `https://<your-machine>.<tailnet>.ts.net` address when the app asks where to
 connect.
 
-- Needs the **.NET 8 Desktop Runtime** on the PC.
+- Needs the **.NET 8 SDK** on the PC (build from source — see below).
 - The beta build is unsigned, so Windows SmartScreen will warn the first time
   you run it.
-- **Download: TBD — pending the beta release. No public download link exists
-  yet.**
+- **No installer yet.** Build it yourself: clone the `clients` repo, then
+  from `windows/` run `dotnet build TolkienAI.Clients.sln -c Release` and
+  launch `TolkienAI.Windows/bin/Release/net8.0-windows/TolkienAI.exe`. See
+  the clients repo README for the full build steps.
 
 ## The Android app
 
