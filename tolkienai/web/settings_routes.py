@@ -212,6 +212,35 @@ def _standing_preferences(app, req, node, match):
                     "private door — the chief and every crew bot alike. Never shown on a public door."}
 
 
+def _since(text) -> int:
+    try:
+        value = int(str(text))
+    except (TypeError, ValueError):
+        return 0
+    return value if value >= 0 else 0
+
+
+def _alerts(app, req, node, match):
+    """B2 contract: a cursor poll over the audit log (item lin-contracts-dec11, piece 1). Android long-polls
+    this instead of holding a socket. Read-only, `chat` capability."""
+    from ..alerts import poll
+    from ..crew.settings import resolve_notifications
+    since = _since(req.query.get("since"))
+    bot_filter = req.query.get("bot") or None
+    owner_prefs = _owner(app).all()["notifications"]
+    bot_ids = [bot_filter] if bot_filter else [b["id"] for b in app.crew.bots.list()]
+    allowed = {}
+    for bot_id in bot_ids:
+        try:
+            bot_prefs = app.crew.files.settings(bot_id)["notifications"]
+        except Exception:
+            continue
+        resolved = resolve_notifications(bot_prefs, owner_prefs)
+        allowed[bot_id] = {name for name, on in resolved["alerts"].items() if on}
+    result = poll(app.agent.tools.audit, since=since, bot=bot_filter, allowed=allowed)
+    return {"ok": True, **result}
+
+
 def _notifications(app, req, node, match):
     from ..owner_settings import ALERTS, SOUND_PRESETS
     if req.method.upper() == "PUT":
@@ -475,6 +504,7 @@ def _session_delete(app, req, node, match):
 SETTINGS_ROUTES += [
     route("GET", r"/api/v1/settings", "status", _settings_all, "every settings section"),
     route("GET", r"/api/v1/settings/notifications", "chat", _notifications, "sounds and alerts"),
+    route("GET", r"/api/v1/alerts", "chat", _alerts, "poll for alerts since a cursor (Android background)"),
     route("PUT", r"/api/v1/settings/notifications", "approvals", _notifications, "change sounds and alerts"),
     route("GET", r"/api/v1/settings/safety", "status", _safety, "approval rules and the allowlist"),
     route("PUT", r"/api/v1/settings/safety", "approvals", _safety, "tighten (never widen)"),

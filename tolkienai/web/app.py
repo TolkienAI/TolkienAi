@@ -125,7 +125,7 @@ _TASK_EVENTS_KEEPALIVE_S = 15.0    # a comment frame sent when nothing changed, 
 _TASK_EVENTS_MAX_S = 600.0         # a cap on one connection's life; the client reconnects (same
                                    # fallback the old 501 already told callers to expect)
 _BOT_PART_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/(usage|history|skills|skills/import|avatar|memory|"
-                            r"memory/topics|memory/logs|memory/changes)$")
+                            r"memory/topics|memory/logs|memory/changes|notifications)$")
 _BOT_SKILL_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/skills/([a-z0-9][a-z0-9._-]{0,47})$")
 _BOT_TOPIC_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/topics/([a-z0-9][a-z0-9._-]{0,47})$")
 _BOT_UNDO_PATH = re.compile(r"^/api/v1/bots/([a-z0-9][a-z0-9-]{0,31})/memory/changes/(c-[0-9a-f]{8})/undo$")
@@ -1338,9 +1338,10 @@ class WebApp:
                            **self._settings_view(card)})
 
     def _bot_part(self, req: Request, method: str, bot_id: str, part: str) -> Response:
-        reads = {"usage", "history", "skills", "avatar", "memory", "memory/topics", "memory/logs", "memory/changes"}
+        reads = {"usage", "history", "skills", "avatar", "memory", "memory/topics", "memory/logs", "memory/changes",
+                 "notifications"}
         writes = {("skills/import", "POST"), ("avatar", "PUT"), ("avatar", "DELETE"), ("memory", "PUT"),
-                  ("memory/topics", "POST")}
+                  ("memory/topics", "POST"), ("notifications", "PUT")}
         if method == "GET" and part in reads:
             self._node(req, "chat")
             bot = self._call(self.crew.bots.get, bot_id)
@@ -1420,6 +1421,24 @@ class WebApp:
             return _json(200, {"ok": True, "logs": self._call(files.logs, ident),
                                "how": "Written by the service: one line for each turn this bot answered. Never added "
                                       "to a conversation."})
+        if part == "notifications":
+            from ..owner_settings import OwnerSettings
+            owner = OwnerSettings(self.crew.bots.path.parent).all()["notifications"]
+            if method == "PUT":
+                body = self._body(req)
+                current = self._call(files.settings, ident)["notifications"]
+                clean = self._call(bot_settings.clean_notifications, body, current)
+                saved = self._call(files.save_settings, ident, {"notifications": clean})
+                self._record("bot_notifications_changed", node, bot=ident, keys=sorted(body))
+                return _json(200, {"ok": True, "notifications": saved["notifications"],
+                                   "resolved": bot_settings.resolve_notifications(saved["notifications"], owner)})
+            current = self._call(files.settings, ident)["notifications"]
+            return _json(200, {"ok": True, "notifications": current,
+                               "resolved": bot_settings.resolve_notifications(current, owner),
+                               "alerts": list(bot_settings.BOT_ALERTS),
+                               "note": "null (in notifications, or any one alert) follows the owner's own "
+                                       f"/api/v1/settings/notifications default. `message` is this bot's own "
+                                       "kind (a Room message routed to it) and has no owner-wide default."})
         return _json(200, {"ok": True, "changes": self._call(files.changes, ident)})     # memory/changes
 
     def _bot_skill(self, req: Request, method: str, bot_id: str, name: str) -> Response:

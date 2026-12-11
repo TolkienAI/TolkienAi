@@ -463,6 +463,22 @@ ships removes the override. `PATCH` (section 7) still works as before.
   that change, undoing it would also lose the later changes: that is a `409` too (its message says "has changed
   since"), unless the body is `{"force": true}` — send it only after the owner agreed.
 
+### 10.5 Notifications
+
+Code: `tolkienai/crew/settings.py` (`clean_notifications`, `resolve_notifications`), `tolkienai/web/app.py`
+(`_bot_part`); tests: `tests/test_alerts.py`. This bot's own override of the owner-wide
+`/api/v1/settings/notifications` (10.3 §29 below) — any field left `null` follows the owner's current default.
+`message` (a Room message routed to this bot) is this bot's own kind; it has no owner-wide default and
+defaults to on when unset.
+
+- `GET /api/v1/bots/{id}/notifications` (`chat`) → `{"ok", "notifications": {"mute_interface_sounds",
+  "completion_sound", "alerts": {"approval_needed", "task_done", "task_failed", "turn_done", "job_done",
+  "message"}}` (each value `null` or the bot's own override), `"resolved"` (the same shape with every `null`
+  replaced by the owner's default, or `true` for an unset `message`), `"alerts"` (the six valid names), `"note"`.
+- `PUT /api/v1/bots/{id}/notifications` (`approvals`) with any of those keys, `null` to go back to following
+  the owner default → the same shape as the `GET`. `400 bad_request` for an unknown alert name or a
+  wrong-typed value. Audit-logged (`bot_notifications_changed`).
+
 ### 10.5 Skills
 
 - `GET /api/v1/bots/{id}/skills` → `{"ok", "skills": [{"name", "description", "source", "enabled",
@@ -988,6 +1004,14 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   "sound_presets": ["none", "soft-chime", "three-note", "bell", "pop", "wood-block"], "alerts", "note"}`.
   `PUT /api/v1/settings/notifications` (`approvals`) with any of those keys. The service stores the choice;
   the apps play the sound.
+- `GET /api/v1/alerts?since=<cursor>&bot=<id>` (`chat`) → `{"ok", "alerts": [{"id", "event", "bot", "title",
+  "body", "at", "task_id", "approval_id"}], "next_since"}`. A cursor poll over the audit log — Android
+  long-polls this for background notifications instead of holding a socket; pass back the previous
+  `next_since` to get only what's new. `bot` narrows to one bot's own alerts (10.5 above resolves that bot's
+  prefs); omit it to poll every bot the caller can see, each filtered by its own resolved prefs. `event` is
+  one of `approval_needed`, `task_done`, `task_failed`, `message` today — `job_done` and `turn_done` are
+  valid kinds in a bot's notification prefs but never emitted yet: a scheduled job's audit record carries no
+  bot id, and nothing audits an ordinary chat turn finishing.
 - `GET /api/v1/settings/safety` (`status`) → `{"ok", "safety": {"policy": "STRICT", "unknown_commands",
   "auto_approve", "commands": {"enabled", "config_allows"}, "approval_timeout_s", "approval_timeout_max_s",
   "allowlist": {"version", "problem", "forms": [{"id", "command", "purpose", "net", "usable", "on"}], "note"},
