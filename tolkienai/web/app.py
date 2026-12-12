@@ -739,6 +739,11 @@ class WebApp:
             stored_attachments = attach.store(self.agent.sessions.dir, session_id, result.turn_id, checked)
             self._record("attachments_received", node, session=shown, turn=result.turn_id,
                          attachments=stored_attachments)
+        if not private:
+            # turn_done (lin-contracts-dec11, piece 1): an ordinary owner<->chief chat turn finishing,
+            # the one B2 alert kind nothing audited before -- never the reply text, just that it ended.
+            self._record("chat_turn_finished", node, bot=CHIEF_ID, session=shown, turn=result.turn_id,
+                         status=result.status)
         note = result.note
         if checked:
             extra = attach.unsupported_note(checked)

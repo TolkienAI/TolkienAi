@@ -1026,9 +1026,9 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   long-polls this for background notifications instead of holding a socket; pass back the previous
   `next_since` to get only what's new. `bot` narrows to one bot's own alerts (10.5 above resolves that bot's
   prefs); omit it to poll every bot the caller can see, each filtered by its own resolved prefs. `event` is
-  one of `approval_needed`, `task_done`, `task_failed`, `message` today — `job_done` and `turn_done` are
-  valid kinds in a bot's notification prefs but never emitted yet: a scheduled job's audit record carries no
-  bot id, and nothing audits an ordinary chat turn finishing.
+  one of `approval_needed`, `task_done`, `task_failed`, `message`, `job_done` (an `act` job finishing; a
+  `chat`-kind routine still carries no bot and so still never surfaces here) and `turn_done` (an ordinary
+  owner<->chief chat turn finishing; never the reply text, just that it ended).
 - `GET /api/v1/settings/safety` (`status`) → `{"ok", "safety": {"policy": "STRICT", "unknown_commands",
   "auto_approve", "commands": {"enabled", "config_allows"}, "approval_timeout_s", "approval_timeout_max_s",
   "allowlist": {"version", "problem", "forms": [{"id", "command", "purpose", "net", "usable", "on"}], "note"},

@@ -8,6 +8,7 @@ Run:  python3 -m unittest tests.test_alerts -v
 import unittest
 
 from tests.test_bot_settings import SettingsRig
+from tolkienai.crew import CHIEF_ID
 from tolkienai.crew.settings import BOT_ALERTS
 
 
@@ -97,6 +98,36 @@ class AlertsPollTests(unittest.TestCase):
         self.rig.audit.write("approval_requested", approval_id="ap-2", bot="sable", action="y")
         got = self.rig.ok("GET", "/api/v1/alerts?since=0&bot=sable")
         self.assertEqual([a["bot"] for a in got["alerts"]], ["sable"])
+
+    def test_a_bot_scoped_job_ran_now_surfaces_job_done(self):
+        """The gap alerts.py used to carry: a scheduled `act` job's audit record now names its bot,
+        so job_done can pass the per-bot filter (a `chat`-kind routine still has no bot and still
+        never surfaces -- that one is not bot-scoped, by design)."""
+        self.rig.ok("PUT", "/api/v1/bots/wren/notifications", {"alerts": {"job_done": True}})
+        self.rig.audit.write("job_ran", job="j-1", kind="act", status="done", bot="wren")
+        self.rig.audit.write("job_ran", job="j-2", kind="chat", status="done", bot=None)
+        got = self.rig.ok("GET", "/api/v1/alerts?since=0")
+        kinds = {(a["bot"], a["event"]) for a in got["alerts"]}
+        self.assertEqual(kinds, {("wren", "job_done")})
+
+    def test_an_ordinary_chat_turn_emits_turn_done_with_no_reply_text(self):
+        """The other half of the same gap: nothing audited a plain chat turn finishing before."""
+        self.rig.ok("PUT", f"/api/v1/bots/{CHIEF_ID}/notifications", {"alerts": {"turn_done": True}})
+        self.rig.ok("POST", "/api/v1/chat", {"session_id": "web", "text": "hello there"})
+        events = [r for r in self.rig.events() if r["event"] == "chat_turn_finished"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["bot"], CHIEF_ID)
+        self.assertNotIn("hello there", str(events[0]))
+        got = self.rig.ok("GET", "/api/v1/alerts?since=0")
+        hit = next(a for a in got["alerts"] if a["event"] == "turn_done")
+        self.assertEqual((hit["bot"], hit["body"]), (CHIEF_ID, ""))
+
+    def test_a_private_chat_turn_emits_no_turn_done(self):
+        """A private turn keeps the same 'nothing kept' guarantee as its text (#55) -- that includes
+        not telling the alerts feed it happened."""
+        self.rig.ok("PUT", f"/api/v1/bots/{CHIEF_ID}/notifications", {"alerts": {"turn_done": True}})
+        self.rig.ok("POST", "/api/v1/chat", {"session_id": "web", "text": "hello there", "private": True})
+        self.assertNotIn("chat_turn_finished", [r["event"] for r in self.rig.events()])
 
 
 if __name__ == "__main__":

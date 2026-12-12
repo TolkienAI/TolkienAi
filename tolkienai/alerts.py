@@ -3,13 +3,11 @@ notifications (no socket). Reads what `_record`/`AuditLog.write` already wrote; 
 record that maps to one of the six kinds (crew.settings.BOT_ALERTS) and that the asking bot's resolved
 notification prefs allow.
 
-Three kinds carry a bot id in their own audit record today, so only these can ever be emitted:
-`approval_needed` (approval_requested), `task_done` / `task_failed` (task_finished, split by status), and
-`message` (room_message_routed, `answered_by` as the bot). `job_ran` (meant for `job_done`) records no bot
-at all — a scheduled job is not bot-scoped — so it never passes the per-bot filter below; that is a known
-gap, not a silent success, until scheduler.py records which bot a job belongs to. `turn_done` (an ordinary
-chat turn finishing) is not audited anywhere in the service — it never appears here until something writes
-that event.
+All six kinds now carry a bot id in their own audit record: `approval_needed` (approval_requested),
+`task_done` / `task_failed` (task_finished, split by status), `message` (room_message_routed,
+`answered_by` as the bot), `job_done` (job_ran, `bot` as set when the job was created -- a `chat`-kind
+routine still carries no bot, since it is not bot-scoped, and so still never surfaces), and `turn_done`
+(chat_turn_finished, written by app.py._chat when an ordinary owner<->bot chat turn completes).
 """
 
 from __future__ import annotations
@@ -21,9 +19,11 @@ _KINDS = {
     "task_finished": lambda r: "task_done" if r.get("status") == "done" else "task_failed",
     "job_ran": lambda r: "job_done" if r.get("status") == "done" else None,
     "room_message_routed": lambda r: "message",
+    "chat_turn_finished": lambda r: "turn_done",
 }
 
-_BOT_FIELD = {"approval_requested": "bot", "task_finished": "bot", "job_ran": None, "room_message_routed": "answered_by"}
+_BOT_FIELD = {"approval_requested": "bot", "task_finished": "bot", "job_ran": "bot", "room_message_routed": "answered_by",
+             "chat_turn_finished": "bot"}
 
 
 def _title_body(event: str, kind: str, record: dict) -> tuple[str, str]:
@@ -36,6 +36,8 @@ def _title_body(event: str, kind: str, record: dict) -> tuple[str, str]:
         return "Scheduled job finished", str(record.get("job") or "")[:200]
     if event == "room_message_routed":
         return "New room message", f"Routed to {record.get('answered_by') or 'the chief'}"[:200]
+    if event == "chat_turn_finished":
+        return "Turn finished", ""      # never the reply text: an alert is a nudge, not a transcript
     return event, ""
 
 
