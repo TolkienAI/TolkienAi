@@ -377,7 +377,7 @@ class Scheduler(Plugin):
             self.store.mutate(job["id"], done)
         except PluginError:                         # deleted while it ran
             pass
-        self.host.audit.write("job_ran", job=job["id"], kind=job["kind"], status=record["status"],
+        self.host.audit.write("job_ran", job=job["id"], kind=job["kind"], status=record["status"], bot=job.get("bot"),
                               task_id=record.get("task_id"), turn_id=record.get("turn_id"), error=record.get("error"))
         return record
 

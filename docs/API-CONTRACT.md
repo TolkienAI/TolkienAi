@@ -463,6 +463,22 @@ ships removes the override. `PATCH` (section 7) still works as before.
   that change, undoing it would also lose the later changes: that is a `409` too (its message says "has changed
   since"), unless the body is `{"force": true}` — send it only after the owner agreed.
 
+### 10.5 Notifications
+
+Code: `tolkienai/crew/settings.py` (`clean_notifications`, `resolve_notifications`), `tolkienai/web/app.py`
+(`_bot_part`); tests: `tests/test_alerts.py`. This bot's own override of the owner-wide
+`/api/v1/settings/notifications` (10.3 §29 below) — any field left `null` follows the owner's current default.
+`message` (a Room message routed to this bot) is this bot's own kind; it has no owner-wide default and
+defaults to on when unset.
+
+- `GET /api/v1/bots/{id}/notifications` (`chat`) → `{"ok", "notifications": {"mute_interface_sounds",
+  "completion_sound", "alerts": {"approval_needed", "task_done", "task_failed", "turn_done", "job_done",
+  "message"}}` (each value `null` or the bot's own override), `"resolved"` (the same shape with every `null`
+  replaced by the owner's default, or `true` for an unset `message`), `"alerts"` (the six valid names), `"note"`.
+- `PUT /api/v1/bots/{id}/notifications` (`approvals`) with any of those keys, `null` to go back to following
+  the owner default → the same shape as the `GET`. `400 bad_request` for an unknown alert name or a
+  wrong-typed value. Audit-logged (`bot_notifications_changed`).
+
 ### 10.5 Skills
 
 - `GET /api/v1/bots/{id}/skills` → `{"ok", "skills": [{"name", "description", "source", "enabled",
@@ -522,6 +538,23 @@ ships removes the override. `PATCH` (section 7) still works as before.
   `door: "routine"`), so approvals, the token counter and the audit log apply. Times are the service
   machine's clock. A routine missed while the service was off runs once when it is back. A routine never
   confirms an abliterated brain: that run records `last_error` and nothing is sent.
+
+### 10.9b Inbox
+
+Code: `tolkienai/web/app.py` (`_inbox`, `_bot`), `tolkienai/crew/tasks.py` (`seen_at`, `mark_seen`); tests:
+`tests/test_inbox.py`. The owner's single at-a-glance list — one `chat`-capability `GET`, no new storage of
+its own, built from what's already tracked elsewhere.
+
+- `GET /api/v1/inbox` (`chat`) → `{"ok", "needs_you": [approval, …], "working": [task, …],
+  "to_review": [task, …], "routines": [routine, …]}`.
+  - `needs_you`: every open approval (`GET /api/v1/approvals`' own shape).
+  - `working`: tasks whose `status` is `queued` or `running` or `waiting-review`.
+  - `to_review`: tasks whose `status` is `done` and whose `seen_at` is still `null` — finished work the
+    owner has not opened yet.
+  - `routines`: the same list `GET /api/v1/routines` returns.
+- `seen_at`: a new field on every task (`_TASK_VIEW`), `null` until the owner reads that task's own bot's
+  detail/history (`GET /api/v1/bots/{id}`) — the first such read sets it, for every task shown, and it never
+  moves back to `null`. A task's `seen_at` plays no part in anything but `to_review` above.
 
 ### 10.10 Private (Q&A-only) chat
 
@@ -988,6 +1021,14 @@ tests: `tests/test_parity_settings.py`. Every change is audit-logged (`settings_
   "sound_presets": ["none", "soft-chime", "three-note", "bell", "pop", "wood-block"], "alerts", "note"}`.
   `PUT /api/v1/settings/notifications` (`approvals`) with any of those keys. The service stores the choice;
   the apps play the sound.
+- `GET /api/v1/alerts?since=<cursor>&bot=<id>` (`chat`) → `{"ok", "alerts": [{"id", "event", "bot", "title",
+  "body", "at", "task_id", "approval_id"}], "next_since"}`. A cursor poll over the audit log — Android
+  long-polls this for background notifications instead of holding a socket; pass back the previous
+  `next_since` to get only what's new. `bot` narrows to one bot's own alerts (10.5 above resolves that bot's
+  prefs); omit it to poll every bot the caller can see, each filtered by its own resolved prefs. `event` is
+  one of `approval_needed`, `task_done`, `task_failed`, `message`, `job_done` (an `act` job finishing; a
+  `chat`-kind routine still carries no bot and so still never surfaces here) and `turn_done` (an ordinary
+  owner<->chief chat turn finishing; never the reply text, just that it ended).
 - `GET /api/v1/settings/safety` (`status`) → `{"ok", "safety": {"policy": "STRICT", "unknown_commands",
   "auto_approve", "commands": {"enabled", "config_allows"}, "approval_timeout_s", "approval_timeout_max_s",
   "allowlist": {"version", "problem", "forms": [{"id", "command", "purpose", "net", "usable", "on"}], "note"},

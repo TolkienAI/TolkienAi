@@ -30,6 +30,25 @@ class ChatSearchTests(unittest.TestCase):
         self.assertEqual(body["hits"][0]["session_id"], "web")
         self.assertIn("lighthouse", body["hits"][0]["snippet"].lower())
 
+    def test_a_hit_from_a_bot_note_carries_the_bot_field(self):
+        rig = self.rig
+        rig.agent.sessions.append_note("web", door="test", domain="private",
+                                       text="the lighthouse audit passed", bot="sable")
+        resp = rig.call("GET", "/api/v1/chat/search?q=lighthouse")
+        self.assertEqual(resp.status, 200)
+        hit = resp.json()["hits"][0]
+        self.assertEqual(hit["bot"], "sable")
+
+    def test_a_hit_from_the_owner_has_no_bot_field_value(self):
+        rig = self.rig
+        rig.agent.sessions.append_turn(
+            rig.agent.sessions.load("web", door="test", domain="private"),
+            turn_id="t-owner", brain="gemini", user_text="what's the plan for the lighthouse project?",
+            reply_text="Ship the lighthouse beta Friday.", status="complete")
+        resp = rig.call("GET", "/api/v1/chat/search?q=lighthouse")
+        hit = resp.json()["hits"][0]
+        self.assertIsNone(hit["bot"])
+
     def test_no_match_is_an_empty_list_not_an_error(self):
         resp = self.rig.call("GET", "/api/v1/chat/search?q=nothing-like-this-anywhere")
         self.assertEqual(resp.status, 200)

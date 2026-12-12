@@ -70,6 +70,10 @@ FEATURES = ("light", "dark")
 IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
 DOORS = ("app", "web")       # the doors a bot can be reached through; Telegram talks to the chief only
 ALERTS = ("approval_needed", "task_done", "task_failed")
+# The B2 alerts contract's kinds: the owner's five (owner_settings.ALERTS) plus `message`, the new kind
+# for a Room message routed to this bot. Unlike `voice.alerts` above, each of a bot's own switches may be
+# None ("follow the owner's default") — resolve_notifications() below works out the live value.
+BOT_ALERTS = ("approval_needed", "task_done", "task_failed", "turn_done", "job_done", "message")
 
 _STOP = {"about", "after", "again", "their", "there", "these", "those", "which", "while", "would", "could",
          "should", "where", "being", "other", "every", "using", "used", "with", "from", "into", "that", "this",
@@ -211,6 +215,8 @@ def default_settings() -> dict:
         "permissions": {"ask_first": []},
         "access": {"doors": {door: True for door in DOORS}, "devices": None},
         "voice": {"read_aloud": False, "voice": "", "alerts": {name: True for name in ALERTS}},
+        "notifications": {"mute_interface_sounds": None, "completion_sound": None,
+                          "alerts": {name: None for name in BOT_ALERTS}},
     }
 
 
@@ -247,6 +253,15 @@ def _merged(stored: dict) -> dict:
     for name in ALERTS:
         if isinstance((voice.get("alerts") or {}).get(name), bool):
             out["voice"]["alerts"][name] = voice["alerts"][name]
+    notif = stored.get("notifications") or {}
+    if notif.get("mute_interface_sounds") is None or isinstance(notif.get("mute_interface_sounds"), bool):
+        out["notifications"]["mute_interface_sounds"] = notif.get("mute_interface_sounds")
+    if notif.get("completion_sound") is None or isinstance(notif.get("completion_sound"), str):
+        out["notifications"]["completion_sound"] = notif.get("completion_sound")
+    for name in BOT_ALERTS:
+        value = (notif.get("alerts") or {}).get(name)
+        if value is None or isinstance(value, bool):
+            out["notifications"]["alerts"][name] = value
     return out
 
 
@@ -338,6 +353,58 @@ def clean_voice(value: object, current: dict) -> dict:
                 raise SettingsError(f"`alerts.{name}` must be true or false.")
             out["alerts"][name] = on
     return out
+
+
+def clean_notifications(value: object, current: dict) -> dict:
+    """A bot's own override of the B2 alerts contract. Each field may be `null` ("follow the owner's
+    default") as well as its real value — that is the whole point of a bot-level override."""
+    from ..owner_settings import SOUND_PRESETS
+    if not isinstance(value, dict):
+        raise SettingsError('Notifications is an object: {"mute_interface_sounds": null, "completion_sound": '
+                            'null, "alerts": {…}}.')
+    unknown = sorted(set(value) - {"mute_interface_sounds", "completion_sound", "alerts"})
+    if unknown:
+        raise SettingsError(f"Not a notifications setting: {', '.join(unknown)}. Settings: "
+                            "mute_interface_sounds, completion_sound, alerts.")
+    out = {"mute_interface_sounds": current.get("mute_interface_sounds"),
+           "completion_sound": current.get("completion_sound"), "alerts": dict(current.get("alerts") or {})}
+    if "mute_interface_sounds" in value:
+        v = value["mute_interface_sounds"]
+        if v is not None and not isinstance(v, bool):
+            raise SettingsError("`mute_interface_sounds` is true, false, or null to follow the owner's default.")
+        out["mute_interface_sounds"] = v
+    if "completion_sound" in value:
+        v = value["completion_sound"]
+        if v is not None and v not in SOUND_PRESETS:
+            raise SettingsError(f"`completion_sound` is one of: {', '.join(SOUND_PRESETS)}, or null to follow "
+                                "the owner's default.")
+        out["completion_sound"] = v
+    if "alerts" in value:
+        alerts = value["alerts"]
+        if not isinstance(alerts, dict):
+            raise SettingsError("`alerts` is an object of true/false/null switches.")
+        for name, on in alerts.items():
+            if name not in BOT_ALERTS:
+                raise SettingsError(f"Unknown alert {name!r}. Alerts: {', '.join(BOT_ALERTS)}.")
+            if on is not None and not isinstance(on, bool):
+                raise SettingsError(f"`alerts.{name}` must be true, false, or null to follow the owner's default.")
+            out["alerts"][name] = on
+    return out
+
+
+def resolve_notifications(bot_section: dict, owner_section: dict) -> dict:
+    """The live view of a bot's B2 alert prefs: every field the bot left `null` falls back to the
+    owner-wide default (owner_settings.DEFAULTS["notifications"]). `message` has no owner-wide
+    equivalent (it is new in this contract) — left unset, it defaults to on."""
+    owner_alerts = owner_section.get("alerts") or {}
+    mute = bot_section.get("mute_interface_sounds")
+    sound = bot_section.get("completion_sound")
+    alerts = bot_section.get("alerts") or {}
+    resolved = {name: (alerts.get(name) if alerts.get(name) is not None else owner_alerts.get(name, True))
+                for name in BOT_ALERTS}
+    return {"mute_interface_sounds": mute if mute is not None else owner_section.get("mute_interface_sounds", False),
+            "completion_sound": sound if sound is not None else owner_section.get("completion_sound", "soft-chime"),
+            "alerts": resolved}
 
 
 def sniff_image(data: bytes) -> str | None:

@@ -193,6 +193,7 @@ class SessionStore:
                     continue
                 hits.append({"session_id": path.stem, "title": data.get("title") or "",
                             "role": message.get("role"), "at": message.get("at"),
+                            "bot": message.get("bot"),
                             "snippet": _snippet(text, needle)})
         hits.sort(key=lambda h: h["at"] or "", reverse=True)
         return hits[:limit]
